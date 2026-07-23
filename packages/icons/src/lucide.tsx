@@ -282,6 +282,10 @@ export const AtSign = taskless("mention");
 
 /* ── фоллбэки: в фирменном сете глифа пока нет — остаётся lucide ── */
 export {
+  // PRJ-99: выравнивание ячеек таблицы в редакторе; align-left уже есть в
+  // фирменном сете (выше), center/right — пока lucide.
+  AlignCenter,
+  AlignRight,
   AppWindow,
   BellOff,
   // TAS-308: стрелки направления звонка в DM-чате; в фирменном сете пока
