@@ -326,6 +326,9 @@ export {
   Music,
   OctagonXIcon,
   Palmtree,
+  // PRJ-104: кнопка-триггер мобильной выдвижной панели (оглавление/комменты
+  // документа) — в фирменном сете пока нет.
+  PanelRight,
   Pill,
   PinOff,
   Plane,
