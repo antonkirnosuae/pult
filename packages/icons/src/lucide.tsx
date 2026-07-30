@@ -297,6 +297,10 @@ export {
   Captions,
   CheckCheck,
   ChevronsUpDown,
+  // Пара к ChevronsUpDown: стрелки навстречу = «свернуть всё». Нужна на доске,
+  // где иконка «свернуть все дорожки» стоит рядом с обычным ChevronDown
+  // («свернуть одну») — одинаковые глифы там неразличимы.
+  ChevronsDownUp,
   CircleX,
   Compass,
   DollarSign,
