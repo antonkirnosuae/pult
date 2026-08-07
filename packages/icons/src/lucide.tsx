@@ -9,16 +9,23 @@
 import * as React from "react";
 import type { LucideIcon, LucideProps } from "lucide-react";
 import { TasklessIcon } from "./TasklessIcon";
+import { canAnimateOnMount } from "./entranceAnimation";
 import type { IconName } from "./tasklessIconsData";
 
 export type { LucideIcon, LucideProps } from "lucide-react";
 
 // Анимация по наведению — только там, где есть настоящий hover (десктоп,
 // мышь/трекпад); на таче :hover липнет и реплеи выглядят случайными.
-const CAN_HOVER =
-  typeof window !== "undefined" &&
-  !!window.matchMedia &&
-  window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+//
+// PRJ3-95: тем же признаком гейтим и анимацию ПОЯВЛЕНИЯ. На телефоне её не
+// видно (иконки выезжают во время скролла), а стоит она построения SVG-маски
+// и reflow на каждую иконку: 360 иконок на замедленном вчетверо CPU — 1718 мс
+// отрисовки против 857 мс и лишняя тысяча узлов в DOM.
+const CAN_HOVER = canAnimateOnMount(
+  typeof window !== "undefined" && window.matchMedia
+    ? (q: string) => window.matchMedia(q).matches
+    : null,
+);
 
 // Явно окрашенная иконка красится ЦЕЛИКОМ. Если на самой иконке задан
 // хроматический цвет (color-проп, style.color или text-*-класс) — акцентные
@@ -73,7 +80,7 @@ export function taskless(name: IconName, extraStyle?: React.CSSProperties): Luci
         // дефолтные 24px с зумом распирают мелкие контейнеры (чипы задач).
         zoom={Number.isFinite(px)}
         accentColor={tinted ? "currentColor" : undefined}
-        animate
+        animate={CAN_HOVER}
         animateOnHover={CAN_HOVER}
         style={extraStyle ? { ...extraStyle, ...style } : style}
       />
