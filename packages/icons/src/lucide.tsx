@@ -14,14 +14,14 @@ import type { IconName } from "./tasklessIconsData";
 
 export type { LucideIcon, LucideProps } from "lucide-react";
 
-// Анимация по наведению — только там, где есть настоящий hover (десктоп,
+// Анимации иконок — только там, где есть настоящий hover (десктоп,
 // мышь/трекпад); на таче :hover липнет и реплеи выглядят случайными.
 //
 // PRJ3-95: тем же признаком гейтим и анимацию ПОЯВЛЕНИЯ. На телефоне её не
 // видно (иконки выезжают во время скролла), а стоит она построения SVG-маски
 // и reflow на каждую иконку: 360 иконок на замедленном вчетверо CPU — 1718 мс
 // отрисовки против 857 мс и лишняя тысяча узлов в DOM.
-const CAN_HOVER = canAnimateOnMount(
+const CAN_ANIMATE = canAnimateOnMount(
   typeof window !== "undefined" && window.matchMedia
     ? (q: string) => window.matchMedia(q).matches
     : null,
@@ -80,8 +80,8 @@ export function taskless(name: IconName, extraStyle?: React.CSSProperties): Luci
         // дефолтные 24px с зумом распирают мелкие контейнеры (чипы задач).
         zoom={Number.isFinite(px)}
         accentColor={tinted ? "currentColor" : undefined}
-        animate={CAN_HOVER}
-        animateOnHover={CAN_HOVER}
+        animate={CAN_ANIMATE}
+        animateOnHover={CAN_ANIMATE}
         style={extraStyle ? { ...extraStyle, ...style } : style}
       />
     );
