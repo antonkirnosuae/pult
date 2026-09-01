@@ -290,6 +290,18 @@ export const ICONS: Record<string, IconDef> = {
     "folder-plus": [p("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z", [[13, 9], [58, 9]]), p("M12 11.5v5M9.5 14h5", null, { accent: true })],
     "folder-input": [p("M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1", [[13, 9], [60, 9]]), p("M2 13h10", [[45, 14]], { accent: true }), p("m9 16 3-3-3-3", null, { accent: true })],
     "folder-tree": [p("M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z", [[13, 9], [60, 9]]), p("M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z", [[42, 14]]), p("M3 5a2 2 0 0 0 2 2h3", null, { accent: true }), p("M3 3v13a2 2 0 0 0 2 2h3", [[45, 14]], { accent: true })],
+
+    // ── new: player (TASWM-545) ──
+    // Corner brackets share a grid (3/8/16/21) so the two read as a mirrored
+    // pair: fullscreen's apex sits at the true corner with arms pulled to the
+    // 8/16 grid, fullscreen-exit's apex sits at that same 8/16 grid with arms
+    // reaching back out to the corner — same footprint, opposite direction.
+    "fullscreen": [p("M8 3H3v5", [[42, 16]]), p("M16 3h5v5", [[42, 16]]), p("M8 21H3v-5", [[42, 16]]), p("M16 21h5v-5", [[42, 16]])],
+    "fullscreen-exit": [p("M8 3v5H3", [[42, 16]]), p("M16 3v5h5", [[42, 16]]), p("M8 21v-5H3", [[42, 16]]), p("M16 21v-5h5", [[42, 16]])],
+    // Same speaker body as `volume`, waves dropped (they *are* the volume
+    // cue) plus the set's standard mute slash — same accent/gaps mic-off and
+    // video-off use.
+    "volume-off": [p("M11 5 6.5 9H3v6h3.5L11 19z", [[14, 9], [58, 9]]), p("M20 4 4 20", [[42, 16]], { accent: true })],
 };
 
 export const ANIM: Record<string, AnimCfg> = {
@@ -343,7 +355,8 @@ export const SOLID_BY_DEFAULT: string[] = [
   // calls / devices
   "phone", "phone-off", "phone-missed", "phone-outgoing", "phone-incoming",
   "mic", "mic-off", "video", "video-off", "screen-share", "screen-share-off",
-  "monitor-off", "captions", "signal-low", "hand", "volume", "disc", "play", "pause",
+  "monitor-off", "captions", "signal-low", "hand", "volume", "volume-off", "disc", "play", "pause",
+  "fullscreen", "fullscreen-exit",
   // task statuses
   "status-backlog", "status-todo", "status-progress", "status-done", "status-canceled",
 ];
