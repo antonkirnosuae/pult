@@ -329,7 +329,13 @@ export {
   GanttChart,
   GitPullRequestClosed,
   Hash,
+  // TASWM-543/TASWM-545: органы управления видеоплеером. play/pause/volume/
+  // captions в фирменном сете есть (выше), а fullscreen, fullscreen-exit и
+  // volume-off — нет; дизайн заводит их в TASWM-545, до тех пор здесь lucide.
+  // Рисовать эти три глифа на месте нельзя — набор должен остаться один.
   Maximize2,
+  Minimize2,
+  VolumeX,
   Minus,
   Monitor,
   MonitorIcon,
