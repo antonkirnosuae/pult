@@ -98,6 +98,7 @@ export const Bell = taskless("bell");
 export const BellRing = taskless("bell-active");
 export const Settings = taskless("settings");
 export const Settings2 = taskless("settings");
+export const Cog = taskless("cog");
 export const Calendar = taskless("calendar");
 export const CalendarDays = taskless("calendar");
 export const CalendarClock = taskless("calendar-clock");
@@ -186,6 +187,9 @@ export const Sparkle = taskless("sparkles");
 export const Phone = taskless("phone");
 export const PhoneOff = taskless("phone-off");
 export const PhoneOffIcon = PhoneOff;
+// Нет lucide-имени — телефон-с-трубкой-на-рычаге для кнопки завершения
+// звонка, не путать с PhoneOff («звонки отключены»).
+export const PhoneHangUp = taskless("phone-hang-up");
 export const PhoneMissed = taskless("phone-missed");
 export const Mic = taskless("mic");
 export const MicIcon = Mic;
