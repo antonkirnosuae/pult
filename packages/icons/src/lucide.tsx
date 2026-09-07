@@ -108,7 +108,8 @@ export const User = taskless("user");
 export const UserIcon = User;
 export const Building2 = taskless("building");
 export const LayoutGrid = taskless("layout-grid");
-export const Folder = taskless("folder-kanban");
+// TAS-641: обычная папка (документы) — свой глиф, отдельный от проекта-доски.
+export const Folder = taskless("folder");
 export const FolderKanban = taskless("folder-kanban");
 export const Layers = taskless("layers");
 export const Columns3 = taskless("columns");
@@ -140,7 +141,9 @@ export const Rocket = taskless("rocket");
 export const Star = taskless("star");
 export const Pin = taskless("pin");
 export const Clock = taskless("clock");
-export const AlarmClock = taskless("timer");
+// TAS-641: дедлайн/напоминание на время — свой глиф, а не отсчёт; до TAS-639
+// делили один "timer" за неимением alarm-clock.
+export const AlarmClock = taskless("alarm-clock");
 export const Timer = taskless("timer");
 export const History = taskless("history");
 export const Smile = taskless("smile");
@@ -159,7 +162,9 @@ export const Bolt = taskless("zap");
 export const Palette = taskless("palette");
 export const FileText = taskless("composition");
 export const Activity = taskless("activity");
-export const BarChart3 = taskless("activity");
+// TAS-641: столбчатая аналитика — свой глиф, а не пульс во времени; до
+// TAS-639 делили один "activity" за неимением bar-chart.
+export const BarChart3 = taskless("bar-chart");
 export const Gauge = taskless("gauge");
 export const MemoryStick = taskless("memory");
 export const AudioLines = taskless("waveform");
@@ -180,6 +185,8 @@ export const KeyRound = taskless("key");
 export const Plug = taskless("plug");
 export const Wrench = taskless("wrench");
 export const Bot = taskless("bot");
+// TAS-641: CLI/MCP-клиент — не участник-бот, отдельный глиф.
+export const Terminal = taskless("terminal");
 export const Sparkles = taskless("sparkles");
 export const Sparkle = taskless("sparkles");
 
@@ -218,6 +225,9 @@ export const Edit = taskless("edit");
 export const Edit3 = taskless("edit");
 export const Pencil = taskless("edit");
 export const Copy = taskless("copy");
+// TAS-641: буфер обмена — отдельный глиф от Copy («дублировать сущность»),
+// см. заголовок файла про перенос имён из фоллбэков.
+export const Clipboard = taskless("clipboard");
 export const Trash2 = taskless("trash");
 export const Link = taskless("link");
 export const Link2 = taskless("link");
@@ -240,7 +250,9 @@ export const LogIn = taskless("log-in");
 export const LogOut = taskless("log-out");
 export const UserPlus = taskless("user-plus");
 export const UserX = taskless("user-x");
-export const UserMinus = taskless("user-x");
+// TAS-641: «нет участника» (пусто/фильтр «без исполнителя») — не «отозвать
+// доступ»; раньше делили один глиф с UserX за неимением своего.
+export const UserMinus = taskless("user-minus");
 export const Crown = taskless("crown");
 export const GripVertical = taskless("grip");
 export const MoreHorizontal = taskless("more-h");
