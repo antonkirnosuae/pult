@@ -331,6 +331,11 @@ export {
   AlignRight,
   AppWindow,
   BellOff,
+  // TAS-635: ключи SECTION_ICONS (иконки секций сайдбара), которых в
+  // фирменном сете пока нет.
+  Bookmark,
+  Coffee,
+  Heart,
   // TAS-308: стрелки направления звонка в DM-чате; в фирменном сете пока
   // нет — в списке «дорисовать» у дизайнера.
   PhoneOutgoing,
