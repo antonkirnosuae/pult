@@ -121,7 +121,7 @@ export const Globe = taskless("globe");
 export const ListChecks = taskless("list-checks");
 export const CheckSquare = taskless("list-todo");
 export const Circle = taskless("circle");
-export const CircleDashed = taskless("circle");
+export const CircleDashed = taskless("circle-dashed");
 export const CircleDot = taskless("circle-dot");
 export const CirclePlus = taskless("circle-plus");
 export const CheckCircle2 = taskless("check-circle");
@@ -287,6 +287,26 @@ export const AlignLeft = taskless("align-left");
 export const AlignJustify = taskless("align-justify");
 export const AtSign = taskless("mention");
 
+/* ── TAS-639: сентябрьская поставка Tacet — эти имена раньше были в блоке
+   фоллбэков ниже, дизайн дорисовал глиф, переносим наверх ── */
+export const Undo2 = taskless("undo");
+export const Maximize2 = taskless("maximize");
+export const Minimize2 = taskless("minimize");
+export const PanelRight = taskless("panel-right");
+// Пара к ChevronsUpDown (см. блок фоллбэков): стрелки навстречу = «свернуть
+// всё». Нужна на доске, где иконка «свернуть все дорожки» стоит рядом с
+// обычным ChevronDown («свернуть одну») — одинаковые глифы там неразличимы.
+export const ChevronsDownUp = taskless("chevrons-down-up");
+export const GanttChart = taskless("gantt");
+export const Flame = taskless("flame");
+export const Trophy = taskless("trophy");
+export const FileCode2 = taskless("file-code");
+export const Type = taskless("type");
+export const TypeIcon = Type;
+export const ShieldOff = taskless("shield-off");
+export const SkipForward = taskless("skip-forward");
+export const VolumeX = taskless("volume-off");
+
 /* ── фоллбэки: в фирменном сете глифа пока нет — остаётся lucide ── */
 export {
   // PRJ-99: выравнивание ячеек таблицы в редакторе; align-left уже есть в
@@ -304,10 +324,6 @@ export {
   Captions,
   CheckCheck,
   ChevronsUpDown,
-  // Пара к ChevronsUpDown: стрелки навстречу = «свернуть всё». Нужна на доске,
-  // где иконка «свернуть все дорожки» стоит рядом с обычным ChevronDown
-  // («свернуть одну») — одинаковые глифы там неразличимы.
-  ChevronsDownUp,
   CircleX,
   Compass,
   DollarSign,
@@ -316,26 +332,16 @@ export {
   FileIcon,
   FileArchive,
   FileAudio,
-  FileCode2,
   FileImage,
   FileSpreadsheet,
   FileUp,
   FileVideo,
-  Flame,
   FolderInput,
   FolderOpen,
   FolderPlus,
   FolderTree,
-  GanttChart,
   GitPullRequestClosed,
   Hash,
-  // TASWM-543/TASWM-545: органы управления видеоплеером. play/pause/volume/
-  // captions в фирменном сете есть (выше), а fullscreen, fullscreen-exit и
-  // volume-off — нет; дизайн заводит их в TASWM-545, до тех пор здесь lucide.
-  // Рисовать эти три глифа на месте нельзя — набор должен остаться один.
-  Maximize2,
-  Minimize2,
-  VolumeX,
   Minus,
   Monitor,
   MonitorIcon,
@@ -343,26 +349,17 @@ export {
   Music,
   OctagonXIcon,
   Palmtree,
-  // PRJ-104: кнопка-триггер мобильной выдвижной панели (оглавление/комменты
-  // документа) — в фирменном сете пока нет.
-  PanelRight,
   Pill,
   PinOff,
   Plane,
   Presentation,
   ScreenShareOff,
-  ShieldOff,
   Shirt,
   SignalLow,
-  SkipForward,
   Smartphone,
   Square,
   Thermometer,
   Train,
-  Trophy,
-  Type,
-  TypeIcon,
-  Undo2,
   Unlink,
   UserCheck,
   UserCog,

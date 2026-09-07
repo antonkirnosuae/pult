@@ -302,6 +302,61 @@ export const ICONS: Record<string, IconDef> = {
     // cue) plus the set's standard mute slash — same accent/gaps mic-off and
     // video-off use.
     "volume-off": [p("M11 5 6.5 9H3v6h3.5L11 19z", [[14, 9], [58, 9]]), p("M20 4 4 20", [[42, 16]], { accent: true })],
+
+    // ── new: September 2026 Tacet batch (TAS-639) — copied as-is from
+    // ilyasmurov/tacet packages/core/src/data.ts (9c9632a, d155c40) ──
+    "alarm-clock": [c(12, 13, 7.5, [[13, 9], [62, 9]]), p("M12 9.5v3.5l2.3 1.5", null, { accent: true }), p("M5.5 3.5 2.5 6M18.5 3.5l3 2.5"), p("M6 19.5 4.5 21.5M18 19.5l1.5 2")],
+    "arrow-down": [p("M12 5v14", [[30, 18]]), p("M12 19 6 13M12 19l6-6", null, { accent: true })],
+    "bar-chart": [p("M3 3v16a2 2 0 0 0 2 2h16", [[42, 14]]), p("M8 17v-3"), p("M13 17V6", null, { accent: true }), p("M18 17v-7")],
+    "bluetooth": [p("M12 2v20", [[45, 14]]), p("M7 7l10 10-5 5M7 17 17 7l-5-5", null, { accent: true })],
+    "chevrons-down-up": [p("m7 20 5-5 5 5", [[42, 14]]), p("m7 4 5 5 5-5", [[42, 14]])],
+    // Dashed via `dashArray`, not `gaps`: with a solid stroke, gaps here would
+    // collapse the ring into a plain `circle` — same shape, no cuts to hide it in.
+    "circle-dashed": [c(12, 12, 8.5, null, { dashArray: "7 5.5" })],
+    "clipboard": [p("M9 4.5H6.5a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15", [[13, 9], [60, 9]]), rc(9, 2.5, 6, 4, 1.4, null, { accent: true })],
+    "cog": [p("M10.6 2.5h2.8l.5 2.3 1.6.7 2-1.3 2 2-1.3 2 .7 1.6 2.3.5v2.8l-2.3.5-.7 1.6 1.3 2-2 2-2-1.3-1.6.7-.5 2.3h-2.8l-.5-2.3-1.6-.7-2 1.3-2-2 1.3-2-.7-1.6-2.3-.5v-2.8l2.3-.5.7-1.6-1.3-2 2-2 2 1.3 1.6-.7z", [[12, 6], [62, 6]]), c(12, 12, 3, [[22, 16]], { accent: true })],
+    "credit-card": [rc(2, 5, 20, 14, 2, [[13, 9], [62, 9]]), p("M2 10h20", [[42, 16]], { accent: true }), p("M6 15h4")],
+    "file-code": [p(FB, [[13, 9], [58, 9]]), p(FF, [[42, 14]]), p("m10 13-2 2 2 2", null, { accent: true }), p("m14 13 2 2-2 2", null, { accent: true })],
+    "file-text": [p(FB, [[13, 9], [58, 9]]), p(FF, [[42, 14]]), p("M9 13h6"), p("M9 17h4", null, { accent: true })],
+    "flame": [p("M12 3c.5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3", [[40, 14]]), p("M6 12a2.5 2.5 0 0 0 2.5 2.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6", null, { accent: true })],
+    "folder": [p("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z", [[13, 9], [58, 9]])],
+    "gantt": [p("M3 3v16a2 2 0 0 0 2 2h16", [[42, 14]]), p("M8 7h6"), p("M11 11.5h7", null, { accent: true }), p("M6 16h6")],
+    "heading-4": [p("M4 6v12", [[45, 14]]), p("M12 6v12", [[45, 14]]), p("M4 12h8", [[52, 14]], { accent: true }), p("M19.4 18V9.6l-3.2 5.2h4.4", null, { accent: true })],
+    "heading-5": [p("M4 6v12", [[45, 14]]), p("M12 6v12", [[45, 14]]), p("M4 12h8", [[52, 14]], { accent: true }), p("M19.6 9.6h-3.1l-.4 3.7c.5-.4 1.1-.6 1.7-.6a2.5 2.5 0 0 1 0 5c-.7 0-1.3-.2-1.8-.7", null, { accent: true })],
+    "heading-6": [p("M4 6v12", [[45, 14]]), p("M12 6v12", [[45, 14]]), p("M4 12h8", [[52, 14]], { accent: true }), c(18, 15.5, 2.5, null, { accent: true }), p("M19.5 9.6l-3.5 4.5", null, { accent: true })],
+    "maximize": [p("M21 3l-7 7", [[42, 16]]), p("M3 21l7-7", [[42, 16]]), p("M15 3h6v6", null, { accent: true }), p("M9 21H3v-6", null, { accent: true })],
+    "minimize": [p("M14 10l7-7", [[42, 16]]), p("M3 21l7-7", [[42, 16]]), p("M20 10h-6V4", null, { accent: true }), p("M4 14h6v6", null, { accent: true })],
+    "move": [p("M12 3.5v17", [[44, 12]]), p("M3.5 12h17", [[44, 12]]), p("M9.5 6 12 3.5 14.5 6M9.5 18 12 20.5 14.5 18", null, { accent: true }), p("M6 9.5 3.5 12 6 14.5M18 9.5 20.5 12 18 14.5", null, { accent: true })],
+    "panel-left": [rc(3, 4, 18, 16, 2, [[13, 9], [62, 9]]), p("M9 4v16", [[45, 14]], { accent: true })],
+    "panel-right": [rc(3, 4, 18, 16, 2, [[13, 9], [62, 9]]), p("M15 4v16", [[45, 14]], { accent: true })],
+    "phone-hang-up": [p("M2.6 14.4a1.6 1.6 0 0 1 .1-2.3A13.5 13.5 0 0 1 12 8.5a13.5 13.5 0 0 1 9.3 3.6 1.6 1.6 0 0 1 .1 2.3l-1.6 1.9a1.6 1.6 0 0 1-2 .3l-2.3-1.4a1.6 1.6 0 0 1-.8-1.7l.2-1.3a9 9 0 0 0-5.8 0l.2 1.3a1.6 1.6 0 0 1-.8 1.7l-2.3 1.4a1.6 1.6 0 0 1-2-.3z", [[13, 9], [62, 9]])],
+    "printer": [rc(2.5, 8, 19, 8, 2, [[13, 9], [62, 9]]), p("M7 8V3.5h10V8", [[45, 14]]), rc(7, 14.5, 10, 6, 1, null, { accent: true })],
+    "qr-code": [rc(3, 3, 6, 6, 1.2, [[15, 12]]), rc(15, 3, 6, 6, 1.2, [[15, 12]]), rc(3, 15, 6, 6, 1.2, [[15, 12]]), dot(6, 6, 1), dot(18, 6, 1), dot(6, 18, 1), rc(14.5, 14.5, 3.5, 3.5, 0.8, null, { accent: true }), p("M21 14.5v3.5M21 21h-3.5M14.5 21v-1", null, { accent: true })],
+    "receiver": [p("M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0", [[14, 9], [60, 9]]), p("M15 8.5a2.5 2.5 0 0 0-5 0v1a2 2 0 1 1 0 4", null, { accent: true })],
+    "redo": [p("M20 9H9.5a5.5 5.5 0 0 0 0 11H13", [[42, 14]]), p("M15 14l5-5-5-5", null, { accent: true })],
+    "repeat": [p("M5 17.5V8a2 2 0 0 1 2-2h11", [[40, 16]]), p("m15 3 3 3-3 3", null, { accent: true }), p("M19 6.5V16a2 2 0 0 1-2 2H6", [[40, 16]]), p("m9 15-3 3 3 3", null, { accent: true })],
+    "save": [p("M4.5 3.5h11L20.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V5a1.5 1.5 0 0 1 1-1.5z", [[13, 9], [60, 9]]), p("M8 3.5v4.5h6V3.5", [[45, 14]]), rc(8, 13.5, 8, 7, 1, null, { accent: true })],
+    "scissors": [p("M8.2 15.8 18.5 4", [[42, 14]]), p("M15.8 15.8 5.5 4", [[42, 14]]), c(6.5, 18, 2.8, [[20, 16]], { accent: true }), c(17.5, 18, 2.8, [[20, 16]], { accent: true })],
+    "shield-alert": [p("M12 2.5 4.5 5.5v6c0 5 3.5 8 7.5 10 4-2 7.5-5 7.5-10v-6z", [[13, 9], [60, 9]]), p("M12 6.5v6", null, { accent: true }), dot(12, 16.2, 1.35, { accent: true })],
+    "shield-off": [p("M12 2.5 4.5 5.5v6c0 5 3.5 8 7.5 10 4-2 7.5-5 7.5-10v-6z", [[13, 9], [60, 9]]), p("M20 4 4 20", [[42, 16]], { accent: true })],
+    "shuffle": [p("M2.5 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7h5", [[42, 14]]), p("M18 2.5 21.5 6 18 9.5", null, { accent: true }), p("M2.5 6h1.9c1.5 0 2.9.9 3.6 2.2"), p("M21.6 18h-5.4c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"), p("M18 14.5 21.5 18 18 21.5", null, { accent: true })],
+    "signal": [p("M4 20.5v-2", null, { accent: true }), p("M9 20.5v-5", null, { accent: true }), p("M14 20.5v-9", null, { accent: true }), p("M19 20.5v-14", null, { accent: true })],
+    "signal-off": [p("M4 20.5v-2"), p("M9 20.5v-5"), p("M14 20.5v-9"), p("M19 20.5v-14"), p("M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5", null, { accent: true })],
+    "skip-back": [p("M19 5.5v13a1 1 0 0 1-1.5.9l-9-6.5a1 1 0 0 1 0-1.8l9-6.5A1 1 0 0 1 19 5.5z", [[14, 10], [62, 10]]), p("M5 5.5v13", null, { accent: true })],
+    "skip-forward": [p("M5 5.5v13a1 1 0 0 0 1.5.9l9-6.5a1 1 0 0 0 0-1.8l-9-6.5A1 1 0 0 0 5 5.5z", [[14, 10], [62, 10]]), p("M19 5.5v13", null, { accent: true })],
+    "sort": [p("M4 6.5h12"), p("M4 12h8"), p("M4 17.5h4"), p("M19 8v11", [[45, 14]], { accent: true }), p("M16.5 16.5 19 19l2.5-2.5", null, { accent: true })],
+    "speaker": [rc(6.5, 2.5, 11, 19, 2.5, [[13, 9], [62, 9]]), c(12, 15, 3.6, [[22, 16]], { accent: true }), dot(12, 7, 1.1, { accent: true })],
+    "switch-camera": [p("M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5", [[42, 14]]), p("M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5", [[42, 14]]), c(12, 12, 3, [[22, 16]], { accent: true }), p("m18 22-3-3 3-3", null, { accent: true }), p("m6 2 3 3-3 3", null, { accent: true })],
+    "tablet": [rc(2, 4, 20, 16, 2.5, [[13, 9], [62, 9]]), dot(19, 12, 1, { accent: true })],
+    "terminal": [rc(3, 4, 18, 16, 2, [[13, 9], [62, 9]]), p("M7 9l3 3-3 3", null, { accent: true }), p("M12 15h5")],
+    "translate": [p("M3.5 6h9", [[50, 14]]), p("M8 4v2"), p("M10.5 6c0 4.5-2.5 7.5-6 9.5", [[42, 14]]), p("M5.5 11c1.2 2.2 3 3.8 5.5 4.8"), p("M13 20.5 17 11l4 9.5", null, { accent: true }), p("M14.4 17.5h5.2", null, { accent: true })],
+    "trophy": [p("M18 2.5H6v6.5a6 6 0 0 0 12 0z", [[13, 9], [62, 9]]), p("M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18"), p("M10 14.7V17c0 .6-.5 1-1 1.2C7.9 18.8 7 20.2 7 21.5M14 14.7V17c0 .6.5 1 1 1.2 1.1.6 2 2 2 3.3"), p("M4 21.5h16", null, { accent: true })],
+    "type": [p("M4.5 7.5V4.5h15v3", [[42, 14]]), p("M12 4.5v15", [[45, 14]]), p("M8.5 19.5h7", null, { accent: true })],
+    "undo": [p("M4 9h10.5a5.5 5.5 0 0 1 0 11H11", [[42, 14]]), p("M9 14 4 9l5-5", null, { accent: true })],
+    "unlock": [rc(4, 11, 16, 10, 2, [[16, 11], [64, 11]]), p("M8 11V7a4 4 0 0 1 7.5-1.9", [[42, 14]]), dot(12, 16, 1.4, { accent: true })],
+    "user-minus": [c(9, 7.5, 4, [[15, 14]]), p("M2.5 20.5v-1a5.5 5.5 0 0 1 5.5-5.5h2", [[42, 14]]), p("M14.5 16h6", null, { accent: true })],
+    "volume-low": [p("M11 5 6.5 9H3v6h3.5L11 19z", [[14, 9], [58, 9]]), p("M15.5 8.5a5 5 0 0 1 0 7", null, { accent: true })],
+    "wallet": [p("M17 9.5v-4H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H5a2 2 0 0 1-2-2", [[13, 9], [60, 9]]), dot(17.2, 15, 1.2, { accent: true })],
 };
 
 export const ANIM: Record<string, AnimCfg> = {
@@ -359,6 +414,10 @@ export const SOLID_BY_DEFAULT: string[] = [
   "fullscreen", "fullscreen-exit",
   // task statuses
   "status-backlog", "status-todo", "status-progress", "status-done", "status-canceled",
+  // September 2026: audio routes, call controls, signal bars, player transport (TAS-639)
+  "speaker", "receiver", "bluetooth",
+  "phone-hang-up", "switch-camera", "volume-low",
+  "signal", "signal-off", "skip-back", "skip-forward",
 ];
 
 // ── helpers (imported by the component — keep as-is) ──
