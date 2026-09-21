@@ -81,6 +81,14 @@ export interface TasklessIconProps
    */
   zoom?: boolean | undefined;
   /**
+   * CSS-трансформ САМОГО ГЛИФА (`rotate(180deg)`, `scale(-1, 1)`) — для иконок,
+   * которых в сете нет своим глифом: ArrowDown = перевёрнутая ArrowUp.
+   * Ложится на внутреннюю группу `g.ic-glyph`, которой анимации не касаются;
+   * в `style.transform` у <svg> такому повороту не место — его стирает
+   * подготовка появления и переписывает режим spin (TAS-734).
+   */
+  glyphTransform?: string | undefined;
+  /**
    * Форсит цельный (сплошной) контур, игнорируя разрезы «broken outline»
    * (данные `gaps` при этом не меняются). Не передан → зоны из
    * SOLID_BY_DEFAULT рисуются сплошными, остальные с разрезами; `solid={false}`
@@ -186,6 +194,22 @@ const FILL_SEL =
   "circle[fill]:not([fill='none']):not([data-mk]):not([data-rev]), rect[fill]:not([fill='none']):not([data-mk]):not([data-rev]), path[fill]:not([fill='none']):not([data-mk]):not([data-rev])";
 const SCALE_SEL = FILL_SEL + ", g.ic-body [data-pop]";
 
+// Инлайновый transform у <svg> — рабочая поверхность анимации (режим spin
+// пишет туда поворот), но не только её: поворот может прийти и снаружи —
+// глифом (`glyphTransform`) или style вызывающего кода. Поэтому чистим ровно
+// то, что писали сами: до TAS-734 подготовка появления затирала здесь поворот
+// глифа ArrowDown, и на десктопе (где анимация включена) стрелка смотрела вверх.
+function setAnimTransform(svg: SVGSVGElement, value: string) {
+  svg.dataset.animTf = "1";
+  svg.style.transform = value;
+}
+
+function clearAnimTransform(svg: SVGSVGElement) {
+  if (!svg.dataset.animTf) return;
+  delete svg.dataset.animTf;
+  svg.style.transform = "";
+}
+
 function prefersReduced() {
   return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -242,7 +266,7 @@ function prep(svg: SVGSVGElement, cfg: ResolvedCfg) {
   if (prefersReduced()) return;
   const body = svg.querySelector<SVGGElement>("g.ic-body");
   if (!body) return;
-  svg.style.transform = ""; svg.style.opacity = "";
+  clearAnimTransform(svg); svg.style.opacity = "";
   if (cfg.mode === "pop") {
     body.style.transformBox = "fill-box"; body.style.transformOrigin = "center";
     body.style.transition = "none"; body.style.transform = "scale(0.2)"; body.style.opacity = "0";
@@ -261,7 +285,7 @@ function prep(svg: SVGSVGElement, cfg: ResolvedCfg) {
   });
   if (cfg.mode === "spin") {
     svg.style.transformOrigin = "center"; svg.style.transition = "none";
-    svg.style.transform = `rotate(-${cfg.deg}deg)`;
+    setAnimTransform(svg, `rotate(-${cfg.deg}deg)`);
   }
 }
 
@@ -306,10 +330,10 @@ function play(svg: SVGSVGElement, cfg: ResolvedCfg) {
   });
   if (cfg.mode === "spin") {
     svg.style.transformOrigin = "center"; svg.style.transition = "none";
-    svg.style.transform = `rotate(-${cfg.deg}deg)`;
+    setAnimTransform(svg, `rotate(-${cfg.deg}deg)`);
     void svg.getBoundingClientRect();
     svg.style.transition = `transform ${DUR}ms cubic-bezier(.3,0,.2,1) ${delay}ms`;
-    svg.style.transform = "rotate(0deg)";
+    setAnimTransform(svg, "rotate(0deg)");
   }
   const bAny = body as unknown as { __revT?: number };
   if (bAny.__revT) clearTimeout(bAny.__revT);
@@ -347,6 +371,7 @@ export const TasklessIcon = React.forwardRef<SVGSVGElement, TasklessIconProps>(f
     name, size = 24, variant: variantProp, color, accentColor = DEFAULT_ACCENT, strokeWidth,
     animate = false, animateOnHover = false, replayKey, animationDelay,
     animationMode, duration, spinDeg, stagger, seq, title, zoom = true, solid: solidProp,
+    glyphTransform,
     style, onMouseEnter, ...rest
   },
   forwardedRef
@@ -457,7 +482,20 @@ export const TasklessIcon = React.forwardRef<SVGSVGElement, TasklessIconProps>(f
     >
       {title ? <title>{title}</title> : null}
       {holeMaskId ? renderHoleMask(def, holeMaskId) : null}
-      <g className="ic-body">{renderParts(def, variant, sw, holeMaskId, solidResolved)}</g>
+      {glyphTransform ? (
+        // Центр вращения — 12,12 (центр исходного бокса 24×24), тот же, что был
+        // у <svg>. transform-box: view-box кладёт начало reference box в НАЧАЛО
+        // координат вьюбокса (0,0), а не в его min-x/min-y — поэтому origin
+        // задан абсолютом, а не `center`: при зуме вьюбокс равен
+        // `inset inset (24-2*inset) (24-2*inset)`, и `center` дал бы
+        // (12-inset, 12-inset) — глиф уезжал бы на 2*inset вверх-влево
+        // (проверено в Chromium: size-3 → сдвиг ~1px при 12px иконки).
+        <g className="ic-glyph" style={{ transform: glyphTransform, transformBox: "view-box", transformOrigin: "12px 12px" }}>
+          <g className="ic-body">{renderParts(def, variant, sw, holeMaskId, solidResolved)}</g>
+        </g>
+      ) : (
+        <g className="ic-body">{renderParts(def, variant, sw, holeMaskId, solidResolved)}</g>
+      )}
     </svg>
   );
 });

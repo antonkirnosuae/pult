@@ -58,12 +58,30 @@ function sizeFromClassName(className: unknown): number | undefined {
   return m ? Math.round(Number(m[1]) * 4) : undefined;
 }
 
+export interface TasklessIconOptions {
+  /**
+   * Поворот/зеркало самого глифа — для имён, которых в сете нет отдельной
+   * картинкой (ArrowDown = перевёрнутая ArrowUp). Уезжает на внутреннюю группу
+   * иконки, а НЕ в style у <svg>: тем распоряжаются анимации — prep() чистит
+   * его на маунте, spin переписывает (TAS-734: стрелка «Создана» смотрела
+   * вверх на десктопе, где анимация включена).
+   */
+  glyphTransform?: string;
+  /**
+   * Статический style иконки. Без `transform` намеренно: поворот глифа
+   * задаётся только через `glyphTransform` — правило держится типами, а не
+   * памятью следующего, кто добавит зеркальную иконку.
+   */
+  style?: Omit<React.CSSProperties, "transform">;
+}
+
 /**
  * Фабрика lucide-совместимого компонента поверх TasklessIcon. Экспортирована
  * для мест, где иконка выбирается по данным (PRIORITY_META и т.п.) и API
  * ожидает LucideIcon-компонент.
  */
-export function taskless(name: IconName, extraStyle?: React.CSSProperties): LucideIcon {
+export function taskless(name: IconName, opts?: TasklessIconOptions): LucideIcon {
+  const extraStyle = opts?.style as React.CSSProperties | undefined;
   const Icon = React.forwardRef<SVGSVGElement, LucideProps>(function Icon(props, ref) {
     // strokeWidth/absoluteStrokeWidth — lucide-шкала (2px базовые), к нашему
     // сету неприменимы: вес штриха выбирает strokeFor(size).
@@ -82,6 +100,7 @@ export function taskless(name: IconName, extraStyle?: React.CSSProperties): Luci
         accentColor={tinted ? "currentColor" : undefined}
         animate={CAN_ANIMATE}
         animateOnHover={CAN_ANIMATE}
+        glyphTransform={opts?.glyphTransform}
         style={extraStyle ? { ...extraStyle, ...style } : style}
       />
     );
@@ -268,7 +287,9 @@ export const ChevronUpIcon = ChevronUp;
 export const ArrowLeft = taskless("arrow-left");
 export const ArrowRight = taskless("arrow-right");
 export const ArrowUp = taskless("arrow-up");
-export const ArrowDown = taskless("arrow-up", { transform: "rotate(180deg)" });
+// Своего глифа arrow-down в сете нет — берём arrow-up и переворачиваем;
+// поворот живёт на группе внутри svg, иначе его стирает prep() (TAS-734).
+export const ArrowDown = taskless("arrow-up", { glyphTransform: "rotate(180deg)" });
 export const Info = taskless("info");
 export const InfoIcon = Info;
 export const AlertTriangle = taskless("alert");
