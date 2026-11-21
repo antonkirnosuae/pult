@@ -357,6 +357,9 @@ export const ICONS: Record<string, IconDef> = {
     "user-minus": [c(9, 7.5, 4, [[15, 14]]), p("M2.5 20.5v-1a5.5 5.5 0 0 1 5.5-5.5h2", [[42, 14]]), p("M14.5 16h6", null, { accent: true })],
     "volume-low": [p("M11 5 6.5 9H3v6h3.5L11 19z", [[14, 9], [58, 9]]), p("M15.5 8.5a5 5 0 0 1 0 7", null, { accent: true })],
     "wallet": [p("M17 9.5v-4H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H5a2 2 0 0 1-2-2", [[13, 9], [60, 9]]), dot(17.2, 15, 1.2, { accent: true })],
+
+    // ── TAS-1046: ноябрьская поставка Tacet ──
+    "share": [c(18, 5, 2.6, [[18, 20]]), c(6, 12, 2.6, [[18, 20]], { accent: true }), c(18, 19, 2.6, [[18, 20]]), p("M8.4 10.8l7.2-4.2M8.4 13.2l7.2 4.2")],
 };
 
 export const ANIM: Record<string, AnimCfg> = {

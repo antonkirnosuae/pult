@@ -247,6 +247,8 @@ export const Copy = taskless("copy");
 // TAS-641: буфер обмена — отдельный глиф от Copy («дублировать сущность»),
 // см. заголовок файла про перенос имён из фоллбэков.
 export const Clipboard = taskless("clipboard");
+export const Square = taskless("square");
+export const Trash = taskless("trash");
 export const Trash2 = taskless("trash");
 export const Link = taskless("link");
 export const Link2 = taskless("link");
@@ -255,6 +257,7 @@ export const Download = taskless("download");
 export const Upload = taskless("upload");
 export const ExternalLink = taskless("external");
 export const Send = taskless("send");
+export const Share = taskless("share");
 export const Reply = taskless("reply");
 export const Mail = taskless("mail");
 export const Paperclip = taskless("paperclip");
@@ -290,6 +293,9 @@ export const ArrowUp = taskless("arrow-up");
 // Своего глифа arrow-down в сете нет — берём arrow-up и переворачиваем;
 // поворот живёт на группе внутри svg, иначе его стирает prep() (TAS-734).
 export const ArrowDown = taskless("arrow-up", { glyphTransform: "rotate(180deg)" });
+// временно, пока Илья не нарисует отдельные глифы «Выбор» и «Стрелка».
+export const MousePointer = taskless("move");
+export const ArrowTool = taskless("arrow-up", { glyphTransform: "rotate(45deg)" });
 export const Info = taskless("info");
 export const InfoIcon = Info;
 export const AlertTriangle = taskless("alert");
@@ -326,6 +332,8 @@ export const AtSign = taskless("mention");
 
 /* ── TAS-639: сентябрьская поставка Tacet — эти имена раньше были в блоке
    фоллбэков ниже, дизайн дорисовал глиф, переносим наверх ── */
+export const Redo = taskless("redo");
+export const Undo = taskless("undo");
 export const Undo2 = taskless("undo");
 export const Maximize2 = taskless("maximize");
 export const Minimize2 = taskless("minimize");
@@ -399,7 +407,6 @@ export {
   Shirt,
   SignalLow,
   Smartphone,
-  Square,
   Thermometer,
   Train,
   Unlink,
