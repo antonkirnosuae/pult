@@ -1,4 +1,4 @@
-// Совместимый слой lucide-react → TasklessIcon (design/handoff 3).
+// Совместимый слой lucide-react → TasklessIcon (хендофф «handoff 3»).
 // Весь код приложения импортирует иконки отсюда (кодмод 2026-07-08), а не из
 // lucide-react напрямую. Имена и пропсы — lucide-совместимые, под капотом
 // рендерится TasklessIcon из фирменного сета «broken outline».
