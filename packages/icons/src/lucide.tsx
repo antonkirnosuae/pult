@@ -396,6 +396,9 @@ export {
   Monitor,
   MonitorIcon,
   MonitorOff,
+  // TAS-1256: третья ширина кадра рядом с Monitor и Smartphone. Глиф tablet
+  // в фирменном сете есть, но эти двое ещё lucide по всему приложению.
+  Tablet,
   Music,
   OctagonXIcon,
   Palmtree,
