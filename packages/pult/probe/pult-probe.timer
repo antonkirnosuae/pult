@@ -1,0 +1,11 @@
+[Unit]
+Description=Пульт: сбор замеров сервера
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=pult-probe.service
+
+[Install]
+WantedBy=timers.target

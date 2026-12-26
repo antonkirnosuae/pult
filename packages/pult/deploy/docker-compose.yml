@@ -1,0 +1,49 @@
+name: pult
+
+services:
+  pult:
+    image: ${PULT_IMAGE:-ghcr.io/ilyasmurov/taskless-pult}:${PULT_VERSION:?PULT_VERSION не задан в .env}
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      PULT_HOST: 0.0.0.0
+      PULT_PORT: "3030"
+      PULT_DB_PATH: /data/pult.sqlite
+      PULT_WEB_DIR: /app/packages/pult/dist/web
+      PULT_VERSION: ${PULT_VERSION:?PULT_VERSION не задан в .env}
+    volumes:
+      - pult_data:/data
+    expose:
+      - "3030"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3030/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - pult
+    ports:
+      - "${PULT_BIND_ADDR:-0.0.0.0}:${PULT_HTTP_PORT:-80}:80"
+      - "${PULT_BIND_ADDR:-0.0.0.0}:${PULT_HTTPS_PORT:-443}:443"
+    environment:
+      PULT_DOMAIN: ${PULT_DOMAIN:?PULT_DOMAIN не задан в .env}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL не задан в .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pult_data:
+  caddy_data:
+  caddy_config:

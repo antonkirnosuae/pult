@@ -1,0 +1,14 @@
+[Unit]
+Description=Пульт: сбор замеров сервера
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+NoNewPrivileges=yes
+@PULT_SANDBOX@
+@PULT_USER@
+@PULT_GROUP@
+@PULT_ENV@
+ExecStart=@PULT_EXEC@

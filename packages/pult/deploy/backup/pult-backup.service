@@ -1,0 +1,10 @@
+[Unit]
+Description=Пульт: ежедневная копия базы
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30min
+WorkingDirectory=/opt/pult
+ExecStart=/opt/pult/backup/pult-backup.sh

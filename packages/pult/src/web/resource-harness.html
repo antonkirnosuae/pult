@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Пульт — панель ресурса</title>
+    <script>
+      (function () {
+        try {
+          var params = new URLSearchParams(location.search);
+          var theme = params.get("theme");
+          if (theme === "light" || theme === "dark") {
+            document.documentElement.dataset.theme = theme;
+          }
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/resource-harness.tsx"></script>
+  </body>
+</html>

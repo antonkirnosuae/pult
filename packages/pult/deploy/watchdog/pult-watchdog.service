@@ -1,0 +1,11 @@
+[Unit]
+Description=Пульт: сторож /healthz
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/pult-watchdog.env
+StateDirectory=pult-watchdog
+Environment=PULT_WATCHDOG_STATE_DIR=/var/lib/pult-watchdog
+ExecStart=/usr/local/bin/pult-watchdog.sh

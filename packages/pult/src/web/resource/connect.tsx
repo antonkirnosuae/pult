@@ -1,0 +1,379 @@
+// TAS-1364: подключение сервера вынесено из вида «Сроки» в общую панель
+// ресурса, чтобы раздел «Подключить сервер» работал из всех трёх видов.
+// TAS-1357: ключ виден один раз, новый ключ отменяет старый (предупреждаем и
+// спрашиваем до запроса), --docker добавляется только по включённому
+// переключателю, а после выдачи команды ждём первый замер.
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Resource } from "../../contract/index";
+import { Icon } from "../icons";
+import { fetchWithTimeout } from "../http";
+import { findCreatedResource, type PendingResourceCreate } from "./pendingCreate";
+
+export type CreatedResource = { id?: unknown };
+export type BuilderKeyResponse = { installCommand?: unknown };
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string) {
+    super(code || `HTTP ${status}`);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export async function postJson<T>(url: string, body?: unknown): Promise<T> {
+  if (typeof fetch !== "function") throw new Error("Сеть недоступна");
+  const init: RequestInit = {
+    method: "POST",
+    credentials: "same-origin",
+    headers:
+      body === undefined
+        ? { Accept: "application/json" }
+        : { "Content-Type": "application/json", Accept: "application/json" },
+  };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const response = await fetchWithTimeout((input, requestInit) => fetch(input, requestInit), url, init);
+  if (!response.ok) {
+    let code = "";
+    try {
+      const data = (await response.json()) as { error?: unknown };
+      if (typeof data?.error === "string") code = data.error;
+    } catch {
+      // тело ответа не JSON — достаточно статуса
+    }
+    throw new ApiError(response.status, code);
+  }
+  return (await response.json()) as T;
+}
+
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Сессия истекла — войдите заново";
+    if (error.status === 409) return "Такой ресурс уже есть";
+    if (error.status === 400) return "Проверьте поля формы";
+    if (error.code === "forbidden_origin") return "Запрос отклонён сервером";
+  }
+  return fallback;
+}
+
+export type ServerConnectOptions = {
+  /** Как часто перечитывать состояние в ожидании первого замера. */
+  pollIntervalMs?: number;
+  /** Текущие ресурсы из уже загруженного состояния — база для поиска созданного. */
+  getResources?: () => readonly Resource[] | null;
+  /** Перечитать состояние и вернуть ресурсы; null — перечитать не удалось. */
+  reloadResources?: () => Promise<readonly Resource[] | null>;
+};
+
+export type ServerConnectState = {
+  hasResource: boolean;
+  command: string | null;
+  /** Команда с учётом переключателя «Считать контейнеры». */
+  displayCommand: string | null;
+  provisioning: boolean;
+  error: string | null;
+  copyState: "idle" | "copied" | "error";
+  docker: boolean;
+  setDocker: (value: boolean) => void;
+  provision: () => Promise<void>;
+  copy: () => Promise<void>;
+};
+
+export const NEW_KEY_WARNING =
+  "Новый ключ отменяет старый: подключённый сервер перестанет присылать замеры.";
+
+export function useServerConnect(
+  initialResourceId: string | null,
+  onRefresh?: () => unknown,
+  options?: ServerConnectOptions,
+): ServerConnectState {
+  const [resourceId, setResourceId] = useState(initialResourceId);
+  const [command, setCommand] = useState<string | null>(null);
+  const [provisioning, setProvisioning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+  const [docker, setDockerState] = useState(false);
+  const resourceIdRef = useRef(initialResourceId);
+  // Ответ на создание ресурса потерян: перед повтором перечитываем состояние и
+  // не шлём второй POST, если сервер уже создал «Сервер».
+  const pendingCreateRef = useRef<PendingResourceCreate | null>(null);
+  const runningRef = useRef(false);
+  const mountedRef = useRef(true);
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+  const getResourcesRef = useRef(options?.getResources);
+  getResourcesRef.current = options?.getResources;
+  const reloadResourcesRef = useRef(options?.reloadResources);
+  reloadResourcesRef.current = options?.reloadResources;
+  const pollIntervalMs = options?.pollIntervalMs ?? 2000;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Пока команда выдана и замер не пришёл, сами перечитываем состояние:
+  // экран должен смениться без перезагрузки, не дожидаясь общего опроса.
+  useEffect(() => {
+    if (!command) return;
+    if (!onRefreshRef.current) return;
+    // Новый запрос состояния отменяет предыдущий. Пока прошлый не ответил,
+    // следующий не шлём: иначе на медленной связи ответ не применится никогда.
+    let waiting = false;
+    const timer = setInterval(() => {
+      if (waiting) return;
+      waiting = true;
+      void Promise.resolve(onRefreshRef.current?.())
+        .catch(() => {})
+        .finally(() => {
+          waiting = false;
+        });
+    }, pollIntervalMs);
+    return () => clearInterval(timer);
+  }, [command, pollIntervalMs]);
+
+  const setDocker = useCallback((value: boolean) => {
+    setDockerState(value);
+    setCopyState("idle");
+  }, []);
+
+  const displayCommand = command ? (docker ? `${command} --docker` : command) : null;
+
+  const provision = useCallback(async () => {
+    if (runningRef.current) return;
+    // Повторный выпуск для уже существующего ресурса отзывает прежний ключ:
+    // предупреждаем и просим подтверждение ДО запроса.
+    if (resourceIdRef.current) {
+      if (typeof window === "undefined" || typeof window.confirm !== "function") return;
+      if (!window.confirm(NEW_KEY_WARNING)) return;
+    }
+    runningRef.current = true;
+    setProvisioning(true);
+    setError(null);
+    try {
+      let id = resourceIdRef.current;
+      if (!id) {
+        const pending = pendingCreateRef.current;
+        if (pending) {
+          const resources = reloadResourcesRef.current
+            ? await reloadResourcesRef.current().catch(() => null)
+            : null;
+          if (!resources) {
+            if (mountedRef.current) {
+              setCommand(null);
+              setError("Не удалось проверить, создан ли сервер: нет связи. Попробуйте ещё раз.");
+            }
+            return;
+          }
+          const created = findCreatedResource(resources, pending);
+          pendingCreateRef.current = null;
+          if (created) {
+            id = created.id;
+            resourceIdRef.current = id;
+            if (mountedRef.current) setResourceId(id);
+            onRefreshRef.current?.();
+          }
+        }
+        if (!id) {
+          const pendingCreate: PendingResourceCreate = {
+            kind: "server",
+            name: "Сервер",
+            hoster: null,
+            baselineIds: new Set((getResourcesRef.current?.() ?? []).map((item) => item.id)),
+          };
+          let resource: CreatedResource;
+          try {
+            resource = await postJson<CreatedResource>("/api/resources", {
+              kind: "server",
+              name: "Сервер",
+            });
+          } catch (cause: unknown) {
+            // 5xx — такой же неопределённый исход, как обрыв связи: сервер мог
+            // создать ресурс, а прокси вернуть ошибку. Явные 4xx — отказ.
+            if (!(cause instanceof ApiError) || cause.status >= 500) {
+              pendingCreateRef.current = pendingCreate;
+            }
+            throw cause;
+          }
+          if (typeof resource?.id !== "string" || resource.id.length === 0) {
+            pendingCreateRef.current = pendingCreate;
+            throw new Error("missing resource id");
+          }
+          id = resource.id;
+          resourceIdRef.current = id;
+          pendingCreateRef.current = null;
+          if (mountedRef.current) setResourceId(id);
+          onRefreshRef.current?.();
+        }
+      }
+      const key = await postJson<BuilderKeyResponse>(
+        `/api/resources/${encodeURIComponent(id)}/builder-key`,
+      );
+      if (typeof key?.installCommand !== "string" || key.installCommand.length === 0) {
+        throw new Error("missing install command");
+      }
+      if (!mountedRef.current) return;
+      setCommand(key.installCommand);
+      setCopyState("idle");
+    } catch (cause: unknown) {
+      if (!mountedRef.current) return;
+      setCommand(null);
+      setError(apiErrorMessage(cause, "Не удалось получить команду подключения"));
+    } finally {
+      runningRef.current = false;
+      if (mountedRef.current) setProvisioning(false);
+    }
+  }, []);
+
+  const copy = async () => {
+    if (!displayCommand) return;
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        throw new Error("clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(displayCommand);
+      if (mountedRef.current) setCopyState("copied");
+    } catch {
+      if (mountedRef.current) setCopyState("error");
+    }
+  };
+
+  return {
+    hasResource: resourceId !== null,
+    command,
+    displayCommand,
+    provisioning,
+    error,
+    copyState,
+    docker,
+    setDocker,
+    provision,
+    copy,
+  };
+}
+
+function ConnectOptions({ connect }: { connect: ServerConnectState }) {
+  const { docker, setDocker } = connect;
+  return (
+    <div className="connect-docker">
+      <button
+        className="tg"
+        type="button"
+        role="switch"
+        aria-checked={docker}
+        onClick={() => setDocker(!docker)}
+      >
+        <span>Считать контейнеры</span>
+        <i />
+      </button>
+      <p className="note">Даёт сборщику права уровня root на этом сервере</p>
+    </div>
+  );
+}
+
+export function ServerConnect({ connect }: { connect: ServerConnectState }) {
+  const {
+    hasResource,
+    command,
+    displayCommand,
+    provisioning,
+    error,
+    copyState,
+    provision,
+    copy,
+  } = connect;
+  if (error) {
+    return (
+      <>
+        <p className="note" role="alert">
+          {error}
+        </p>
+        <button
+          className="pill main"
+          type="button"
+          disabled={provisioning}
+          onClick={() => void provision()}
+        >
+          <Icon name="refresh" size={16} />
+          Повторить
+        </button>
+        <ConnectOptions connect={connect} />
+      </>
+    );
+  }
+  if (!displayCommand && !provisioning) {
+    return (
+      <>
+        <p className="note">
+          {hasResource
+            ? `Сервер ещё не прислал замеры. ${NEW_KEY_WARNING} Если команда уже запущена, подождите: новая отключит прежнюю.`
+            : "Создадим ресурс «Сервер» и выпустим команду подключения."}
+        </p>
+        <button className="pill main" type="button" onClick={() => void provision()}>
+          <Icon name="server" size={16} />
+          {hasResource ? "Получить новую команду" : "Получить команду"}
+        </button>
+        <ConnectOptions connect={connect} />
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="cmd">
+        <code>{displayCommand ?? "Получаем команду…"}</code>
+      </div>
+      <button
+        className="pill main"
+        type="button"
+        onClick={() => void copy()}
+        disabled={!displayCommand || provisioning}
+      >
+        <Icon name="copy" size={16} />
+        {copyState === "copied" ? "Скопировано" : "Скопировать"}
+      </button>
+      {copyState === "error" ? (
+        <p className="note" role="alert">
+          Не удалось скопировать — выделите команду вручную.
+        </p>
+      ) : null}
+      {copyState === "copied" ? (
+        <p className="note" role="status">
+          Команда скопирована
+        </p>
+      ) : null}
+      <p className="wait">
+        <i className="pulse" />
+        Ждём сервер
+      </p>
+      <p className="note" role="note">
+        Ключ виден один раз: сохраните команду — при повторном открытии она не появится.
+      </p>
+      <ConnectOptions connect={connect} />
+    </>
+  );
+}
+
+/** Подключение из карточки: свой сервер, от которого ещё не было замеров. */
+export function ConnectSection({
+  resourceId,
+  onRefresh,
+  pollIntervalMs,
+}: {
+  resourceId: string;
+  onRefresh?: () => unknown;
+  pollIntervalMs?: number;
+}) {
+  const connect = useServerConnect(resourceId, onRefresh, {
+    ...(pollIntervalMs === undefined ? {} : { pollIntervalMs }),
+  });
+  return (
+    <section className="connect">
+      <h3>Подключить сервер</h3>
+      <ServerConnect connect={connect} />
+    </section>
+  );
+}

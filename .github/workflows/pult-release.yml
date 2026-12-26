@@ -1,0 +1,100 @@
+name: pult-release
+
+# TAS-1360: выпуск Пульта по тегу pult-v* (например pult-v1.2.3).
+# Теги v* сюда не попадают (их обслуживает release.yml Taskless), а теги
+# pult-v* не матчатся шаблоном v* в release.yml. Адрес сервера и доступы
+# приходят переменными/секретами репозитория, в коде сервера нет:
+#   vars.PULT_HOST, vars.PULT_USER, vars.PULT_DIR (по умолчанию /opt/pult),
+#   vars.PULT_SSH_PORT (по умолчанию 22), secrets.PULT_SSH_KEY.
+# После выкатки deploy.sh ждёт /healthz с версией нового тега; не прошло —
+# возвращает прежнюю версию и валит прогон.
+on:
+  push:
+    tags: ['pult-v*']
+
+concurrency:
+  group: pult-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  release:
+    runs-on: [self-hosted, deploy]
+    env:
+      PULT_IMAGE: ghcr.io/ilyasmurov/taskless-pult
+      PULT_TAG: ${{ github.ref_name }}
+      PULT_DEPLOY_PATH: ${{ vars.PULT_DIR || '/opt/pult' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Проверка тега pult-v*
+        run: |
+          set -euo pipefail
+          case "${PULT_TAG}" in
+            pult-v*) echo "OK: выпуск Пульта ${PULT_TAG}" ;;
+            *) echo "::error::Ожидался тег pult-v*, получен ${PULT_TAG}" >&2; exit 1 ;;
+          esac
+
+      - name: Логин в ghcr.io
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | bash deploy/docker-login-with-retry.sh ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Сборка и пуш образа Пульта
+        run: |
+          set -euo pipefail
+          docker build \
+            --label "org.opencontainers.image.version=${PULT_TAG}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -f packages/pult/Dockerfile \
+            -t "${PULT_IMAGE}:${PULT_TAG}" .
+          docker push "${PULT_IMAGE}:${PULT_TAG}"
+
+      - name: Выложить deploy-файлы на сервер
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ vars.PULT_HOST }}
+          username: ${{ vars.PULT_USER || 'root' }}
+          key: ${{ secrets.PULT_SSH_KEY }}
+          port: ${{ vars.PULT_SSH_PORT || 22 }}
+          source: "packages/pult/deploy/*"
+          target: ${{ vars.PULT_DIR || '/opt/pult' }}
+          strip_components: 3
+          overwrite: true
+
+      - name: Выпуск и проверка /healthz с откатом
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          PULT_TAG: ${{ env.PULT_TAG }}
+          PULT_DEPLOY_PATH: ${{ env.PULT_DEPLOY_PATH }}
+          # TAS-1372: сервер тоже тянет приватный образ из ghcr.io. Токен идёт
+          # так же, как в release.yml Taskless: только через env и stdin, не в лог.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        with:
+          host: ${{ vars.PULT_HOST }}
+          username: ${{ vars.PULT_USER || 'root' }}
+          key: ${{ secrets.PULT_SSH_KEY }}
+          port: ${{ vars.PULT_SSH_PORT || 22 }}
+          envs: PULT_TAG,PULT_DEPLOY_PATH,GHCR_TOKEN,GHCR_USER
+          # TAS-1372: замок ждёт до 15 минут (PULT_LOCK_WAIT=900); каждое
+          # wait_healthy — до 60 попыток × (5с curl + 2с пауза) ≈ 7 минут,
+          # таких ожиданий два (новая версия и откат): 15 + 14 = 29 минут без
+          # скачивания образа и снимка базы. 10 и 30 минут обрывали бы выпуск
+          # посередине — берём 45m.
+          command_timeout: 45m
+          script: |
+            set -euo pipefail
+            test -f "${PULT_DEPLOY_PATH}/.env" || {
+              echo "Нет ${PULT_DEPLOY_PATH}/.env — заполните его на сервере по .env.example" >&2
+              exit 1
+            }
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            bash "${PULT_DEPLOY_PATH}/deploy.sh" "${PULT_TAG}"

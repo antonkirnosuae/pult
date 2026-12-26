@@ -1,0 +1,13 @@
+{
+	email {$ACME_EMAIL}
+	grace_period 3s
+}
+
+{$PULT_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy pult:3030
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}

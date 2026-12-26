@@ -1,0 +1,12 @@
+[Unit]
+Description=Пульт: ежедневная копия базы
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+AccuracySec=5m
+RandomizedDelaySec=10m
+Unit=pult-backup.service
+
+[Install]
+WantedBy=timers.target

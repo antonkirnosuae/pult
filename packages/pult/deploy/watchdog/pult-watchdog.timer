@@ -1,0 +1,11 @@
+[Unit]
+Description=Пульт: сторож /healthz раз в минуту
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=pult-watchdog.service
+
+[Install]
+WantedBy=timers.target
