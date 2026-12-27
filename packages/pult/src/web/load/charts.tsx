@@ -11,6 +11,7 @@ import type { LoadRange } from "../../contract/index";
 import {
   buildLoadSeries,
   formatLoadPercent,
+  isBeforeFirstPoint,
   loadTicks,
   seriesValueAt,
   tickLabelWidth,
@@ -91,6 +92,21 @@ export function LoadPlot({
   );
 }
 
+/** Место указателя на графике: подписи стоят у курсора, а не у начала шкалы. */
+export function probeLeft(probe: number): string {
+  return `${(Math.max(0, Math.min(1, probe)) * 100).toFixed(2)}%`;
+}
+
+/** Время под курсором. У краёв шкалы не уходит за экран. */
+export function ProbeTime({ probe, label }: { probe: number; label: string }) {
+  const edge = probe < 0.12 ? "l" : probe > 0.88 ? "r" : "";
+  return (
+    <span className={`tm ${edge}`} style={{ left: probeLeft(probe) }}>
+      {label}
+    </span>
+  );
+}
+
 function valueText(value: number | null): string {
   if (value === null) return "нет замеров";
   return formatLoadPercent(value);
@@ -119,10 +135,13 @@ export function LoadChart({
 }) {
   const series = buildLoadSeries(history, serverId, range, metric, mount, nowMs);
   const probeValue = probe === null ? null : seriesValueAt(series, probe);
+  // До первого замера периода за сервером ещё не следили: это не пропажа
+  // замеров, и надпись «нет замеров» здесь только пугает.
+  const beforeStart = probe !== null && probeValue === null && isBeforeFirstPoint(series, probe);
   const style =
     probe === null
       ? undefined
-      : ({ "--at": `${(Math.max(0, Math.min(1, probe)) * 100).toFixed(2)}%` } as CSSProperties);
+      : ({ "--at": probeLeft(probe) } as CSSProperties);
   return (
     <div
       className={`ct ${className}`}
@@ -132,8 +151,8 @@ export function LoadChart({
     >
       <LoadPlot series={series} tone={tone} />
       <i className="cx" />
-      {probe !== null ? (
-        <span className={`gv ${probe > 0.8 ? "lf" : ""}`}>
+      {probe !== null && !beforeStart ? (
+        <span className={`gv ${probe > 0.8 ? "lf" : ""}`} style={{ left: probeLeft(probe) }}>
           {valueText(probeValue)}
         </span>
       ) : null}

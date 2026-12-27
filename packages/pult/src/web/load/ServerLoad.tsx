@@ -6,7 +6,6 @@ import {
   useEffect,
   useMemo,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
@@ -17,7 +16,7 @@ import {
 } from "../../contract/index";
 import { useLoadOptional } from "./context";
 import { LOAD_RANGE_LABELS } from "./controller";
-import { LoadChart, LoadTicks } from "./charts";
+import { LoadChart, LoadTicks, ProbeTime } from "./charts";
 import {
   buildLoadRows,
   formatGb,
@@ -113,10 +112,6 @@ export function ServerLoadCharts({
   }
   if (row.outage || !row.measurement) return null;
 
-  const probeStyle =
-    probe === null
-      ? undefined
-      : ({ "--at": `${(probe * 100).toFixed(2)}%` } as CSSProperties);
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const chart = event.currentTarget.querySelector<HTMLElement>(".lc .ct");
     if (!chart) return;
@@ -152,9 +147,9 @@ export function ServerLoadCharts({
           </button>
         ))}
       </div>
-      <div className="tmw" style={probeStyle}>
+      <div className="tmw">
         {probe !== null ? (
-          <span className="tm">{loadAtLabel(range, nowMs, probe, nowIso)}</span>
+          <ProbeTime probe={probe} label={loadAtLabel(range, nowMs, probe, nowIso)} />
         ) : null}
       </div>
 

@@ -1172,6 +1172,69 @@ describe("вид «Нагрузка»: телефон, панель, чужие 
   });
 });
 
+describe("вид «Нагрузка»: указатель на графике", () => {
+  function renderPointer() {
+    const data = state({ resources: [server("srv")], measurements: [measurement("srv")] });
+    const point = (at: string, cpu: number) => ({
+      at,
+      cpuAvg: cpu,
+      cpuMax: cpu,
+      memoryPercent: 50,
+      disks: [{ mount: "/", percent: 20 }],
+    });
+    // Замеры начались в 22:00 МСК, с 02:00 до 08:00 перерыв.
+    const day = history("day", {
+      srv: [
+        point("2026-11-17T19:00:00.000Z", 40),
+        point("2026-11-17T23:00:00.000Z", 40),
+        point("2026-11-18T05:00:00.000Z", 40),
+      ],
+    });
+    return renderLoad(data, async () => jsonResponse(200, day));
+  }
+
+  async function pointAt(fraction: number) {
+    const view = renderPointer();
+    await waitFor(() => expect(view.container.querySelector(".lch .ln, .lch .pt")).not.toBeNull());
+    const chart = view.container.querySelector<HTMLElement>(".lch")!;
+    chart.getBoundingClientRect = () => ({ left: 0, width: 1000 }) as DOMRect;
+    fireEvent(
+      view.container.querySelector(".past")!,
+      new MouseEvent("pointermove", { bubbles: true, clientX: fraction * 1000 }),
+    );
+    return {
+      value: view.container.querySelector<HTMLElement>(".lch .gv"),
+      time: view.container.querySelector<HTMLElement>(".lch .tm"),
+    };
+  }
+
+  it("значение и время стоят под курсором", async () => {
+    const { value, time } = await pointAt(0.5);
+    expect(value?.style.left).toBe("50%");
+    expect(value?.textContent).toBe("40\u00a0%");
+    expect(time?.style.left).toBe("50%");
+    expect(time?.textContent).toBe("22:00");
+  });
+
+  it("до первого замера надписи нет, время остаётся", async () => {
+    const { value, time } = await pointAt(0.2);
+    expect(value).toBeNull();
+    expect(time?.textContent).toBeTruthy();
+  });
+
+  it("внутри перерыва — «нет замеров» у курсора", async () => {
+    const { value } = await pointAt(0.8);
+    expect(value?.textContent).toBe("нет замеров");
+    expect(value?.style.left).toBe("80%");
+  });
+
+  it("у края шкалы время не уходит за экран", async () => {
+    expect((await pointAt(0.02)).time?.className).toContain("tm l");
+    cleanup();
+    expect((await pointAt(0.98)).time?.className).toContain("tm r");
+  });
+});
+
 describe("LoadController: предел ожидания", () => {
   it("зависший /api/load обрывается через 12 секунд и показывает потерю связи", async () => {
     vi.useFakeTimers();

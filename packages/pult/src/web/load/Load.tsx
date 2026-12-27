@@ -14,7 +14,7 @@ import { Icon } from "../icons";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import { useResourcePanels } from "../resource/useResourcePanels";
 import type { PultStateResponse } from "../state";
-import { LoadChart, LoadTicks } from "./charts";
+import { LoadChart, LoadTicks, ProbeTime } from "./charts";
 import { useLoadAutoRefresh, useLoadOptional } from "./context";
 import { LoadController, LOAD_RANGE_LABELS } from "./controller";
 import {
@@ -407,10 +407,6 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
     ["cpu", "Процессор"],
     ["mem", "Память"],
   ];
-  const probeStyle =
-    probe === null
-      ? undefined
-      : ({ "--at": `${(probe * 100).toFixed(2)}%` } as CSSProperties);
 
   return (
     <div className="load-view">
@@ -456,9 +452,9 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
                 />
               </div>
             ))}
-            <span className="tm" style={probeStyle}>
-              {probe !== null ? loadAtLabel(range, nowMs, probe, nowIso) : ""}
-            </span>
+            {probe !== null ? (
+              <ProbeTime probe={probe} label={loadAtLabel(range, nowMs, probe, nowIso)} />
+            ) : null}
             <LoadTicks range={range} nowMs={nowMs} />
           </div>
         </section>

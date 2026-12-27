@@ -359,6 +359,14 @@ export function seriesValueAt(series: LoadSeries, fraction: number): number | nu
   return nearest.value;
 }
 
+/** Указатель раньше первого замера периода (с запасом в ширину корзины). */
+export function isBeforeFirstPoint(series: LoadSeries, fraction: number): boolean {
+  const first = series.points[0];
+  if (!first) return false;
+  const target = series.start + (series.end - series.start) * Math.max(0, Math.min(1, fraction));
+  return target < first.time;
+}
+
 /** Подпись времени под указателем. */
 export function loadAtLabel(range: LoadRange, nowMs: number, fraction: number, nowIso?: string): string {
   const config = LOAD_RANGES[range];
