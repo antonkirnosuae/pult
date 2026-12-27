@@ -169,7 +169,7 @@ describe("server/alerts критерии", () => {
     expect(fetchState.accepted[1]).toMatchObject({
       title: "Сервер снова на связи",
       text: "firstvds-main снова отвечает",
-      level: "info",
+      level: "success",
     });
     expect(new Set(fetchState.accepted.map((payload) => payload.dedupKey)).size).toBe(2);
     db.close();
@@ -254,7 +254,7 @@ describe("server/alerts критерии", () => {
     expect(fetchState.accepted).toHaveLength(2);
     expect(fetchState.accepted[1]).toMatchObject({
       title: "Диск в норме",
-      level: "info",
+      level: "success",
     });
     expect(fetchState.accepted[1]!.text).toContain("/mnt/backup");
     db.close();
@@ -282,7 +282,7 @@ describe("server/alerts критерии", () => {
     expect(texts).toHaveLength(3);
     expect(texts[0]).toBe("Диск firstvds-main занят на 86 %");
     expect(texts[1]).toBe("Диск firstvds-main снова в норме: занято 81,9 %");
-    expect(fetchState.accepted[1]!.level).toBe("info");
+    expect(fetchState.accepted[1]!.level).toBe("success");
     expect(texts[2]).toBe("Диск firstvds-main занят на 86 %");
     db.close();
   });
@@ -328,7 +328,7 @@ describe("server/alerts критерии", () => {
     });
     await runAlertTick(db, new Date(t0 + 120_000), runtime);
     expect(fetchState.accepted).toHaveLength(2);
-    expect(fetchState.accepted[1]).toMatchObject({ title: "Диск в норме", level: "info" });
+    expect(fetchState.accepted[1]).toMatchObject({ title: "Диск в норме", level: "success" });
     expect(fetchState.accepted[1]!.text).toContain("81");
     expect(listActiveConditions(db).some((item) => item.conditionKey === "disk:firstvds-main")).toBe(false);
     db.close();
@@ -402,7 +402,7 @@ describe("server/alerts критерии", () => {
     });
     await runAlertTick(db, new Date(t0 + 240_000), runtime);
     expect(fetchState.accepted).toHaveLength(3);
-    expect(fetchState.accepted[2]).toMatchObject({ title: "Диск в норме", level: "info" });
+    expect(fetchState.accepted[2]).toMatchObject({ title: "Диск в норме", level: "success" });
     expect(fetchState.accepted[2]!.text).toContain("/mnt/backup");
     expect(listActiveConditions(db).some((item) => item.conditionKey === backupKey)).toBe(false);
     expect(listActiveConditions(db).some((item) => item.conditionKey === rootKey)).toBe(true);
@@ -1345,7 +1345,7 @@ describe("server/alerts правила", () => {
     expect(fetchState.accepted.map((payload) => [payload.title, payload.level])).toEqual([
       ["Сертификат истекает", "warn"],
       ["Сертификат истёк", "error"],
-      ["Сертификат в порядке", "info"],
+      ["Сертификат в порядке", "success"],
     ]);
     db.close();
   });
@@ -1614,7 +1614,7 @@ describe("server/alerts: память, процессор и прогноз ме
     expect(fetchState.accepted).toHaveLength(2);
     expect(fetchState.accepted[1]).toMatchObject({
       title: "Память в норме",
-      level: "info",
+      level: "success",
     });
     expect(fetchState.accepted[1]!.dedupKey).toContain("end:memory:firstvds-main:");
     expect(listActiveConditions(db).some((item) => item.kind === "memory")).toBe(false);
@@ -1845,7 +1845,7 @@ describe("server/alerts: память, процессор и прогноз ме
       expect(fetchState.accepted).toHaveLength(2);
       expect(fetchState.accepted[1]).toMatchObject({
         title: "Процессор в норме",
-        level: "info",
+        level: "success",
       });
       expect(fetchState.accepted[1]!.dedupKey).toContain("end:cpu:firstvds-main:");
     } finally {
@@ -2077,7 +2077,7 @@ describe("server/alerts: память, процессор и прогноз ме
     expect(fetchState.accepted).toHaveLength(2);
     expect(fetchState.accepted[1]).toMatchObject({
       title: "Места на диске достаточно",
-      level: "info",
+      level: "success",
     });
     expect(
       listActiveConditions(db).some((item) => item.conditionKey === "disk-forecast:firstvds-main"),

@@ -896,7 +896,7 @@ function endMessageFor(
     resourceId: active.resourceId,
     title,
     text,
-    level: "info",
+    level: "success",
   };
 }
 

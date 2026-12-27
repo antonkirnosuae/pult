@@ -44,6 +44,33 @@ json_escape() {
   printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n\r\t' '   '
 }
 
+# plural N одна две пять: форма слова для числа.
+plural() {
+  case "$1" in
+    *1[1-4]) printf '%s' "$4" ;;
+    *1) printf '%s' "$2" ;;
+    *[2-4]) printf '%s' "$3" ;;
+    *) printf '%s' "$4" ;;
+  esac
+}
+
+# Секунды словами: «40 секунд», «12 минут», «2 часа 5 минут».
+duration() {
+  if [ "$1" -lt 60 ]; then
+    printf '%s %s' "$1" "$(plural "$1" секунду секунды секунд)"
+    return 0
+  fi
+  du_min=$(($1 / 60))
+  du_hours=$((du_min / 60))
+  du_min=$((du_min % 60))
+  if [ "$du_hours" -gt 0 ]; then
+    printf '%s %s' "$du_hours" "$(plural "$du_hours" час часа часов)"
+    [ "$du_min" -gt 0 ] || return 0
+    printf ' '
+  fi
+  printf '%s %s' "$du_min" "$(plural "$du_min" минуту минуты минут)"
+}
+
 send_webhook() {
   sw_title=$1
   sw_text=$2
@@ -84,7 +111,12 @@ clear_state() {
 if health_ok; then
   if [ -f "$STATE_FILE" ]; then
     if [ "$state_notified" = "1" ]; then
-      if send_webhook "Пульт снова отвечает" "Пульт снова отвечает на /healthz." "info" "pult-watchdog:up"; then
+      up_text="Ответ на /healthz снова приходит."
+      case "$state_first" in
+        ''|*[!0-9]*) ;;
+        *) [ "$now" -lt "$state_first" ] || up_text="Не отвечал $(duration $((now - state_first)))." ;;
+      esac
+      if send_webhook "Пульт снова отвечает" "$up_text" "success" "pult-watchdog:up"; then
         log "Пульт восстановился, сообщение отправлено"
         clear_state
       else
@@ -115,7 +147,7 @@ if [ "$elapsed" -lt 0 ]; then
 fi
 
 if [ "$state_notified" != "1" ] && [ "$elapsed" -ge "$AFTER_SECONDS" ]; then
-  if send_webhook "Пульт не отвечает" "Пульт не отвечает на /healthz уже ${AFTER_SECONDS} секунд." "error" "pult-watchdog:down"; then
+  if send_webhook "Пульт не отвечает" "Нет ответа на /healthz уже $(duration "$elapsed")." "error" "pult-watchdog:down"; then
     write_state "$state_first" "1"
     log "сообщение о сбое отправлено"
   else

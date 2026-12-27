@@ -826,6 +826,10 @@ async function watchdogHarness({ webhookStatuses = [], afterSeconds = 1 } = {}) 
     messages,
     tick,
     cleanup,
+    writeState: (content) => {
+      mkdirSync(join(dir, "state"), { recursive: true });
+      writeFileSync(join(dir, "state", "state"), content);
+    },
     setHealthy: (v) => {
       healthy = v;
     },
@@ -856,11 +860,32 @@ test("watchdog: 10 минут молчания и ответ — ровно дв
     await h.tick(); // снова здоров — тишина
     assert.equal(h.messages.length, 2);
     assert.equal(h.messages[0].level, "error");
-    assert.equal(h.messages[1].level, "info");
-    assert.match(h.messages[0].text, /не отвечает/);
-    assert.match(h.messages[1].text, /снова отвечает/);
+    assert.equal(h.messages[1].level, "success");
+    assert.match(h.messages[0].text, /^Нет ответа на \/healthz уже \d+ секунд[уы]?\.$/);
+    assert.match(h.messages[1].text, /^Не отвечал \d+ секунд[уы]?\.$/);
   } finally {
     await h.cleanup();
+  }
+});
+
+test("watchdog: время простоя словами — минуты и часы с верным окончанием", async () => {
+  const cases = [
+    [5 * 60 + 20, "Не отвечал 5 минут."],
+    [12 * 60 + 20, "Не отвечал 12 минут."],
+    [21 * 60 + 20, "Не отвечал 21 минуту."],
+    [2 * 3600 + 20, "Не отвечал 2 часа."],
+    [11 * 3600 + 3 * 60 + 20, "Не отвечал 11 часов 3 минуты."],
+  ];
+  for (const [downFor, text] of cases) {
+    const h = await watchdogHarness();
+    try {
+      const first = Math.floor(Date.now() / 1000) - downFor;
+      h.writeState(`first_failure=${first}\nnotified=1\n`);
+      await h.tick();
+      assert.deepEqual(h.messages.map((m) => m.text), [text]);
+    } finally {
+      await h.cleanup();
+    }
   }
 });
 

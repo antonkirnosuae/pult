@@ -2,7 +2,7 @@ import type { PultDb } from "./db.js";
 import { toUtcIso } from "./iso.js";
 
 export type AlertStatus = "pending" | "sent" | "failed" | "skipped";
-export type AlertLevel = "info" | "warn" | "error";
+export type AlertLevel = "info" | "success" | "warn" | "error";
 
 export type SentAlert = {
   id: number;
