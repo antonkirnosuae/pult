@@ -911,3 +911,12 @@ test("watchdog: без PULT_WEBHOOK_URL падает с понятной оши�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("pult-release.yml: вход в ghcr.io живёт в папке джобы и снимается в конце", () => {
+  const workflow = readFileSync(pultWorkflow, "utf8");
+  const own = workflow.indexOf('echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"');
+  const login = workflow.indexOf("name: Логин в ghcr.io");
+  assert.ok(own > 0 && own < login, "DOCKER_CONFIG должен задаваться до входа");
+  const logout = workflow.slice(workflow.indexOf("name: Выход из ghcr.io"));
+  assert.match(logout, /if: always\(\)\s+run: docker logout ghcr\.io/);
+});
