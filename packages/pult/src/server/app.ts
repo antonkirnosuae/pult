@@ -383,6 +383,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   if (existsSync(config.webDir)) {
     const inviteContactUrl = normalizeInviteContactUrl(config.inviteContactUrl);
+    // TAS-1433: no-store на всех адресах приложения. Из кэша страница пришла бы
+    // со ссылкой на бандл прошлого выпуска, которого на сервере уже нет.
     const sendAppIndex = (reply: FastifyReply) => {
       const html = readFileSync(join(config.webDir, "index.html"), "utf8");
       reply.header("Cache-Control", "no-store");
@@ -416,6 +418,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       root: config.webDir,
       prefix: "/",
       allowedPath: (pathname) => !isLandingTemplatePath(pathname),
+      // TAS-1433: в /assets имена с хешем — содержимое по имени не меняется.
+      // Долгий кэш даёт старой вкладке открыться и после нового выпуска.
+      setHeaders: (reply, path) => {
+        if (path.startsWith(join(config.webDir, "assets"))) {
+          reply.header("Cache-Control", "public, max-age=31536000, immutable");
+        }
+      },
     });
     // TAS-1352: вид и вход живут в адресе — при перезагрузке/прямом переходе
     // отдаём index.html, а не 404. /api, /auth, /healthz и файлы не перехватываем.
@@ -431,10 +440,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         const session = await getSession(request);
         const person = session ? getPersonBySub(hub, session.sub) : null;
         if (session && person) return reply.code(302).redirect("/");
-        return reply.type("text/html; charset=utf-8").sendFile("index.html");
+        return sendAppIndex(reply);
       }
       if (spaRoutes.has(pathname) || calendarMonth.test(pathname)) {
-        return reply.type("text/html; charset=utf-8").sendFile("index.html");
+        return sendAppIndex(reply);
       }
       return reply.code(404).send({ error: "not_found" });
     });

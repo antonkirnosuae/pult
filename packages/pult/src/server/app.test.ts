@@ -306,7 +306,13 @@ describe("server/app", () => {
       const response = await app.inject({ method: "GET", url: route });
       expect(response.statusCode, route).toBe(200);
       expect(response.body, route).toContain('<div id="root">');
+      expect(response.headers["cache-control"], route).toBe("no-store");
     }
+    const asset = await app.inject({ method: "GET", url: "/assets/app.js" });
+    expect(asset.statusCode).toBe(200);
+    expect(asset.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    const landingCss = await app.inject({ method: "GET", url: "/landing/land.css" });
+    expect(landingCss.headers["cache-control"]).not.toContain("immutable");
 
     const api = await app.inject({ method: "GET", url: "/api/state" });
     expect(api.statusCode).toBe(401);
@@ -336,6 +342,7 @@ describe("server/app", () => {
     const guest = await app.inject({ method: "GET", url: "/invite/abc_DEF-123" });
     expect(guest.statusCode).toBe(200);
     expect(guest.body).toContain('<div id="root">');
+    expect(guest.headers["cache-control"]).toBe("no-store");
 
     const stale = await app.inject({
       method: "GET",

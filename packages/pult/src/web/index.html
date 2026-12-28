@@ -21,9 +21,56 @@
         }
       })();
     </script>
+    <!--
+      TAS-1433: вместо белого экрана. Пока бандл не нарисовал #root, следить за
+      ним может только сам документ: скрипт не загрузился (404 после выпуска,
+      обрыв связи), завис дольше 15 секунд или приложение упало до пустой
+      страницы. Стили свои: таблица стилей могла не загрузиться тоже.
+    -->
+    <style>
+      #boot { display: none; position: fixed; inset: 0; overflow: auto; padding: 24px;
+        align-content: center; justify-items: center; gap: 8px; text-align: center;
+        font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #f3f5f5; color: #182023; }
+      #boot.on { display: grid; }
+      #root:not(:empty) ~ #boot { display: none; }
+      #boot h1 { margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; }
+      #boot p { margin: 0; max-width: 340px; color: #556064; text-wrap: balance; }
+      #boot button { margin-top: 12px; height: 44px; padding: 0 24px; border: 0; border-radius: 22px;
+        font: inherit; font-weight: 500; cursor: pointer; background: #26343a; color: #fff; }
+      [data-theme="dark"] #boot { background: #14191b; color: #e9eeef; }
+      [data-theme="dark"] #boot p { color: #a3afb3; }
+      [data-theme="dark"] #boot button { background: #dfe7e9; color: #182023; }
+    </style>
+    <script>
+      (function () {
+        var texts = {
+          ru: ["Пульт не загрузился", "Обновите страницу. Если не поможет, проверьте интернет или VPN.", "Обновить"],
+          en: ["Pult didn’t load", "Reload the page. If that doesn’t help, check your connection or VPN.", "Reload"],
+        };
+        function show() {
+          var root = document.getElementById("root");
+          var boot = document.getElementById("boot");
+          if (!root || !boot || root.firstChild) return;
+          var saved = null;
+          try {
+            saved = localStorage.getItem("pult.locale");
+          } catch (_) {}
+          var lang = saved === "ru" || saved === "en" ? saved : /^ru/i.test(navigator.language || "") ? "ru" : "en";
+          boot.lang = lang;
+          boot.querySelector("h1").textContent = texts[lang][0];
+          boot.querySelector("p").textContent = texts[lang][1];
+          boot.querySelector("button").textContent = texts[lang][2];
+          boot.className = "on";
+        }
+        window.addEventListener("error", function () { setTimeout(show, 100); }, true);
+        setTimeout(show, 15000);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <div id="boot" role="alert"><h1></h1><p></p><button type="button" onclick="location.reload()"></button></div>
     <script type="module" src="/main.tsx"></script>
   </body>
 </html>

@@ -188,6 +188,13 @@ export function buildDesktopLayout(
         14
       );
     };
+    // TAS-1433: у последних дней недели подпись шире колонки и уходила за
+    // край экрана. Сдвигаем влево ровно на столько, чтобы она поместилась.
+    const labelX = (item: CalendarItem) => {
+      const x = X(item.d - w) + 8;
+      const textWidth = lab(item) - 14;
+      return Math.max(X(0) + 8, Math.min(x, right - 12 - textWidth));
+    };
     type RawEntry = {
       item: CalendarItem;
       x0: number | null;
@@ -214,12 +221,12 @@ export function buildDesktopLayout(
 
     for (const item of [...data.past, ...data.now]) {
       if (item.d < w || item.d >= w + 7) continue;
-      const x0 = X(item.d - w) + 8;
+      const x0 = labelX(item);
       rawEntries.push({ item, x0, a: x0, b: x0 + lab(item), s: null });
     }
 
     for (const item of data.pay(Math.max(w, T), w + 6)) {
-      const x0 = X(item.d - w) + 8;
+      const x0 = labelX(item);
       const lineStart = todayWeek ? tx : 0;
       rawEntries.push({
         item,

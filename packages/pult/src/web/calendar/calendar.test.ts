@@ -699,4 +699,36 @@ describe("календарь: значки вида", () => {
       14;
     expect(entry.b - entry.x0!).toBe(expected);
   });
+
+  it("подпись воскресенья сдвигается влево и не уходит за край экрана, короткая стоит в колонке", () => {
+    const state = stateWith(
+      {
+        id: "srv",
+        kind: "server",
+        name: "srv",
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: "2026-11-22",
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      },
+      NOW,
+    );
+    const data = buildCalendarData(state, { year: 2026, month: 11 });
+    const entryAt = (px: number) => {
+      const layout = buildDesktopLayout(data, false, (text) => text.length * px, 1440);
+      const entry = layout.weeks
+        .flatMap((week) => week.entries)
+        .find((candidate) => candidate.item.name === "srv")!;
+      return { entry, column: layout.weekdayX[6]! };
+    };
+    const short = entryAt(3);
+    expect(short.entry.x0).toBe(short.column);
+    const long = entryAt(20);
+    expect(long.entry.x0!).toBeLessThan(long.column);
+    // В ширину записи входит зазор 14px после текста.
+    expect(long.entry.b - 14).toBe(1440 - 12);
+  });
 });
