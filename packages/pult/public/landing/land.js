@@ -27,7 +27,8 @@ function paint(ms){const t=ms/1000;for(const c of seen){const b=c.getBoundingCli
  const wide=innerWidth>860,sec=c.parentElement;if(wide){const ax=sec.querySelector('.r').getBoundingClientRect().left-b.left;const top=sec.classList.contains('hero')?156:30;for(let y=top,i=0;y<b.height-10;y+=48,i++)line(g,0,ax,y,'idle',t,i*1.7,0);if(sec.matches('.end'))for(let y=30,i=0;y<b.height-10;y+=48,i++)line(g,ax,b.width,y,'idle',t,i*1.3,1)}
  sec.querySelectorAll('[data-w]').forEach((e,i)=>{const q=e.getBoundingClientRect(),bar=e.querySelector('.bar').getBoundingClientRect();line(g,Math.max(bar.right-b.left,0),b.width,q.top+q.height/2-b.top,e.dataset.w,t,i*2.1,1)})}}
 let f=0,last=0;(function loop(ms){if(!document.hidden&&!calm.matches&&ms-last>30){last=ms;paint(ms)}requestAnimationFrame(loop)})(0);
-document.querySelectorAll('.wv').forEach(c=>io.observe(c));addEventListener('resize',()=>{rows();server(st,1);net();paint(performance.now())});
+document.querySelectorAll('.wv').forEach(c=>io.observe(c));/* высота меняется и от адресной строки телефона при скролле: пересобираем только при новой ширине */
+let vw=innerWidth;addEventListener('resize',()=>{if(innerWidth==vw)return;vw=innerWidth;rows();server(st,1);net();paint(performance.now())});
 /* сроки */
 const due=R.map(r=>r.d);let D=0;const RH=66,ul=$('#rows');
 R.forEach((r,i)=>{const li=document.createElement('li');li.className='rw';li.innerHTML=`<div class="bar"></div><div class="t"><b>${r.n}</b><span></span></div><div class="e"><span>${r.p}</span><button class="pill" type="button" hidden>${r.bal?L.topped:L.paid}</button></div>`;li.querySelector('button').onclick=()=>{due[i]=D+Math.min(r.per,365);rows()};ul.append(li)});
@@ -36,9 +37,15 @@ function rows(){const W=ul.clientWidth,ord=R.map((r,i)=>i).sort((a,b)=>due[a]-du
  li.className='rw '+tone+(n<0?' late':'');li.dataset.w=tone;li.querySelector('.bar').style.width=w+'px';
  t.querySelector('span').textContent=n<0?L.late(-n):r.bal?(n?L.lasts(n):L.empty):n==0?L.today:n==1?L.tomorrow:L.inDays(n);
  t.style.marginLeft='';const fits=n>=0&&t.scrollWidth+34<w;li.classList.toggle('out',!fits);if(!fits)t.style.marginLeft=(n<0?14:w+6)+'px';
- const b=li.querySelector('button');b.hidden=n>7;li.querySelector('.e span').hidden=false;li.style.transform=`translateY(${ord.indexOf(i)*RH}px)`});
+ const b=li.querySelector('button');b.hidden=n>7;const e=li.querySelector('.e'),pr=e.querySelector('span');pr.hidden=false;/* строка не влезла в экран — сумму прячем, срок и кнопка важнее */if(e.offsetLeft+e.offsetWidth>W+9)pr.hidden=true;li.style.transform=`translateY(${ord.indexOf(i)*RH}px)`});
  $('#out').textContent=D==1?L.tomorrow:D?L.inDays(D):L.today;$('#sc').setAttribute('aria-valuetext',D==1?L.tomorrow:D?L.inDays(D):L.today);const dt=new Date();dt.setDate(dt.getDate()+D);$('#day').textContent=D?dt.toLocaleDateString(L.loc,{day:'numeric',month:'long'}):L.Today;if(calm.matches)paint(0)}
-$('#sc').oninput=e=>{D=+e.target.value;rows()};
+/* палец, начавший на ползунке, может листать страницу: день меняем только после движения вбок или нажатия */
+const sc=$('#sc');let hold=null;const setD=()=>{D=+sc.value;rows()};
+sc.oninput=()=>{if(hold===null)setD()};
+sc.onpointerdown=e=>{hold=e.pointerType=='touch'?e.clientX:null};
+sc.onpointermove=e=>{if(hold!==null&&Math.abs(e.clientX-hold)>6){hold=null;setD()}};
+sc.onpointerup=()=>{if(hold!==null){hold=null;setD()}};
+sc.onpointercancel=()=>{if(hold!==null){hold=null;sc.value=D}};
 /* сервер */
 let st=null,tm=[];const M=[23,61,54].map((v,i)=>[L.meters[i],v]);
 $('#mt').innerHTML=M.map(m=>`<div class="m"><div class="bar"></div><div class="t"><b>${m[0]}</b><span></span></div><div class="o"></div></div>`).join('');
