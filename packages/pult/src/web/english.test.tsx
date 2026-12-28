@@ -584,4 +584,25 @@ describe("пульт на английском: основные экраны", 
     expect(en.locale).toBe("en");
     expect(en.pay(en.A, en.B)[0]?.hover).not.toMatch(CYRILLIC);
   });
+
+  it("английские подписи единообразны: no price, not yours, no due date; русские не тронуты", () => {
+    expect(dictionaries.en.calendar.withoutPrice(2)).toBe("no price 2");
+    expect(dictionaries.en.resources.withoutPrice(2)).toBe("no price 2");
+    expect(dictionaries.en.resources.captions.foreign).toBe("not yours");
+    expect(dictionaries.en.resources.subtitle.foreign).toBe("not yours");
+    expect(dictionaries.en.resources.edit.ownershipOptions.other).toBe("Not yours");
+    expect(dictionaries.en.links.foreign).toBe("not yours");
+    expect(dictionaries.en.links.noDate).toBe("no due date");
+    expect(dictionaries.en.links.phoneNoDate).toBe("no due date");
+    expect(dictionaries.en.dates.noDate).toBe("no due date");
+    expect(dictionaries.en.dates.noDueTitle).toBe("No due date");
+    expect(dictionaries.en.calendar.noDateTitle).toBe("No due date");
+    expect(dictionaries.en.resources.captions.noDue).toBe("no due date");
+
+    expect(dictionaries.ru.dates.noDueTitle).toBe("Без срока");
+    expect(dictionaries.ru.calendar.noDateTitle).toBe("Без срока");
+    expect(dictionaries.ru.resources.withoutPrice(2)).toBe("без цены 2");
+    expect(dictionaries.ru.resources.captions.foreign).toBe("чужой");
+    expect(dictionaries.ru.dates.noDate).toBe("без срока");
+  });
 });

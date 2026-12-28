@@ -889,3 +889,93 @@ describe("вид «Связи»: общая панель ресурса", () => 
     expect(await within(dialog).findByText(installCommand)).toBeTruthy();
   });
 });
+
+describe("значки вида в «Связях»", () => {
+  it("десктоп: значки у имени по видам, AI по isAi/названию и подписи для экранных читалок", () => {
+    const data = state({
+      projects: [project("p1", "Проект", 0)],
+      resources: [
+        resource({ id: "srv", name: "srv", projectIds: ["p1"], paidUntil: "2026-12-20" }),
+        resource({ id: "dom", name: "dom", kind: "domain", projectIds: ["p1"], paidUntil: "2026-12-20" }),
+        resource({
+          id: "ai",
+          name: "Claude Max 20x",
+          kind: "subscription",
+          projectIds: ["p1"],
+          paidUntil: "2026-12-20",
+        }),
+        resource({
+          id: "cal",
+          name: "Figma",
+          kind: "subscription",
+          projectIds: ["p1"],
+          paidUntil: "2026-12-20",
+        }),
+        resource({
+          id: "off",
+          name: "Claude Max 5x",
+          kind: "subscription",
+          isAi: false,
+          projectIds: ["p1"],
+          paidUntil: "2026-12-20",
+        }),
+        resource({ id: "bal", name: "bal", kind: "balance", projectIds: ["p1"], paidUntil: "2026-12-20" }),
+        resource({ id: "oth", name: "oth", kind: "other", projectIds: ["p1"], paidUntil: "2026-12-20" }),
+        resource({
+          id: "free",
+          name: "free",
+          kind: "domain",
+          projectIds: [],
+          paidUntil: null,
+        }),
+      ],
+    });
+    const { container } = renderLinks(data);
+    const icon = (id: string) =>
+      container
+        .querySelector(`[data-link-row="${id}"] .nm .ki svg`)
+        ?.getAttribute("data-icon");
+    expect(icon("srv")).toBe("server");
+    expect(icon("dom")).toBe("globe");
+    expect(icon("ai")).toBe("ai");
+    expect(icon("cal")).toBe("subscription");
+    expect(icon("off")).toBe("subscription");
+    expect(icon("bal")).toBe("wallet");
+    expect(icon("oth")).toBe("layers");
+    expect(
+      within(container.querySelector<HTMLElement>('[data-link-row="ai"]')!).getByRole("img", {
+        name: "Подписка на ИИ",
+      }),
+    ).toBeTruthy();
+    expect(
+      container.querySelector(".tail .rest button .ki svg")?.getAttribute("data-icon"),
+    ).toBe("globe");
+    const mock = buildLinksMockState("day");
+    const model = buildLinksModel(mock, parseStateNow(mock.now));
+    expect(model.rows.find((row) => row.id === "Вторая копия Taskless")?.icon).toBe(
+      "db-restore",
+    );
+    expect(model.rows.find((row) => row.id === "Копия Ансамблиста")?.icon).toBe(
+      "db-restore",
+    );
+  });
+
+  it("телефон: значок у имени в колонке и в списке «Без проекта»", () => {
+    const data = state({
+      projects: [project("p1", "Проект", 0), project("p2", "Второй", 1)],
+      resources: [
+        resource({ id: "shared", name: "shared", projectIds: ["p1", "p2"] }),
+        resource({ id: "free", name: "free", kind: "domain", projectIds: [] }),
+      ],
+    });
+    const { container } = renderLinks(data, true);
+    expect(
+      container.querySelector(".mcol .ki svg")?.getAttribute("data-icon"),
+    ).toBe("server");
+    fireEvent.click(screen.getByRole("button", { name: /Без проекта/ }));
+    const dialog = screen.getByRole("dialog", { name: /Без проекта/ });
+    expect(
+      dialog.querySelector(".li span .ki svg")?.getAttribute("data-icon"),
+    ).toBe("globe");
+  });
+});

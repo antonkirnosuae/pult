@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { occurrences, resourceDueDate, resourceSchema } from "../../contract/index";
+import { checkSchema, occurrences, resourceDueDate, resourceSchema } from "../../contract/index";
 import { fromDayNumber, toDayNumber } from "../../contract/dates";
 import {
   buildCalendarData,
@@ -593,5 +593,110 @@ describe("календарь: месяцы", () => {
       "mail-box",
       "Почта",
     ]);
+  });
+});
+
+describe("календарь: значки вида", () => {
+  const NOW = "2026-11-18T07:00:00.000Z";
+  const sub = (id: string, name: string, isAi: boolean | null = null) => ({
+    id,
+    kind: "subscription",
+    name,
+    isAi,
+    price: null,
+    currency: null,
+    period: "month",
+    paidUntil: "2026-11-24",
+    payment: "manual",
+    ownership: "own",
+    projectIds: [],
+  });
+
+  it("у оплат значок AI по isAi/названию, у Figma — subscription, isAi=false главнее названия", () => {
+    const resources = [
+      sub("claude", "Claude Max 20x"),
+      sub("figma", "Figma"),
+      sub("claude-off", "Claude Max 20x Pro", false),
+    ].map((item) => resourceSchema.parse(item));
+    const state: PultStateResponse = {
+      ...stateWith(resources[0] as unknown as Record<string, unknown>, NOW),
+      resources,
+    };
+    const data = buildCalendarData(state, { year: 2026, month: 11 });
+    const payments = data.pay(data.A, data.B);
+    const iconOf = (name: string) =>
+      payments.find((item) => item.name === name)?.icon;
+    expect(iconOf("Claude Max 20x")).toBe("ai");
+    expect(iconOf("Figma")).toBe("subscription");
+    expect(iconOf("Claude Max 20x Pro")).toBe("subscription");
+  });
+
+  it("ресурс-копия (other с проверкой backup) получает db-restore, обычный other — layers", () => {
+    const copy = (id: string, paidUntil: string | null) =>
+      resourceSchema.parse({
+        id,
+        kind: "other",
+        name: id,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil,
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+    const state: PultStateResponse = {
+      ...stateWith(copy("copy", "2026-11-24") as unknown as Record<string, unknown>, NOW),
+      resources: [copy("copy", "2026-11-24"), copy("plain", "2026-11-24"), copy("free-copy", null)],
+      checks: [
+        checkSchema.parse({
+          id: "copy-check",
+          kind: "backup",
+          target: "copy",
+          resourceId: "copy",
+          lastSuccessAt: "2026-11-17T07:00:00.000Z",
+          lastErrorAt: null,
+          lastError: null,
+          manual: false,
+        }),
+      ],
+    };
+    const data = buildCalendarData(state, { year: 2026, month: 11 });
+    const iconOf = (name: string) =>
+      data.pay(data.A, data.B).find((item) => item.name === name)?.icon;
+    expect(iconOf("copy")).toBe("db-restore");
+    expect(iconOf("plain")).toBe("layers");
+    expect(data.none.map((resource) => resource.name)).toEqual(["free-copy"]);
+  });
+
+  it("ширина значка входит в раскладку подписей: 22 px на значок 16 + зазор 6", () => {
+    const resource = resourceSchema.parse({
+      id: "srv",
+      kind: "server",
+      name: "srv",
+      price: null,
+      currency: null,
+      period: "month",
+      paidUntil: "2026-11-24",
+      payment: "manual",
+      ownership: "own",
+      projectIds: [],
+    });
+    const state = stateWith(resource, NOW);
+    const data = buildCalendarData(state, { year: 2026, month: 11 });
+    const measure = (text: string) => text.length * 10;
+    const layout = buildDesktopLayout(data, false, measure, 1440);
+    const entry = layout.weeks
+      .flatMap((week) => week.entries)
+      .find((candidate) => candidate.item.name === "srv")!;
+    expect(entry).toBeTruthy();
+    const item = entry.item;
+    const expected =
+      22 +
+      measure(item.name) +
+      14 +
+      measure(item.cap) +
+      14;
+    expect(entry.b - entry.x0!).toBe(expected);
   });
 });

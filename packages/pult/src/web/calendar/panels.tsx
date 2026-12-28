@@ -1,10 +1,11 @@
 // TAS-1356/TAS-1364: панели, которых нет в общей resource/ — проверка копии
 // и список «Без срока». Открывают ресурс общей панелью.
 import type { CSSProperties } from "react";
-import { rows, type Resource } from "../../contract/index";
+import { rows, type Check, type Resource } from "../../contract/index";
 import { daysLabel, toDayNumber } from "../../contract/dates";
 import type { PultStateResponse } from "../state";
 import { useLocale, useT } from "../i18n";
+import { KindIcon, resourceIconName } from "../resource";
 
 export function CheckPanelContent({
   checkId,
@@ -48,9 +49,11 @@ export function CheckPanelContent({
 
 export function ResourceListPanel({
   resources,
+  checks,
   onOpen,
 }: {
   resources: Resource[];
+  checks?: readonly Check[];
   onOpen: (resource: Resource) => void;
 }) {
   const t = useT();
@@ -64,7 +67,10 @@ export function ResourceListPanel({
           type="button"
           onClick={() => onOpen(resource)}
         >
-          <span>{resource.name}</span>
+          <span>
+            <KindIcon name={resourceIconName(resource, checks)} size={18} />
+            {resource.name}
+          </span>
           <span className="num">{resource.note ?? ""}</span>
         </button>
       ))}

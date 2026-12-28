@@ -6,6 +6,7 @@ import type { Locale, Resource } from "../../contract/index";
 import { dictionaries } from "../../i18n";
 import { usePult } from "../pultContext";
 import { useLocale, useT } from "../i18n";
+import { KindIcon } from "../resource";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import {
   buildLinksModel,
@@ -23,7 +24,10 @@ export function ResourceRowButton({
 }) {
   return (
     <button className="li" type="button" onClick={() => onOpen(row.resource)}>
-      <span>{row.name}</span>
+      <span>
+        <KindIcon name={row.icon} size={18} />
+        {row.name}
+      </span>
       <span
         className="num"
         style={row.tone ? { color: `var(--${row.tone}-ink)` } : undefined}

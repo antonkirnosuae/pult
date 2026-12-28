@@ -23,7 +23,7 @@ export const enResources: ResourcesMessages = {
   searchPlaceholder: "Search",
   searchLabel: "Search resources",
   monthly: "Monthly",
-  withoutPrice: (n) => `without price ${n}`,
+  withoutPrice: (n) => `no price ${n}`,
   nothingFound: "Nothing found",
   offline: (time) => `No connection since ${time}`,
   groups: {
@@ -34,7 +34,7 @@ export const enResources: ResourcesMessages = {
     other: "Other",
   },
   captions: {
-    foreign: "someone else's",
+    foreign: "not yours",
     noPayment: "no payment",
     noDue: "no due date",
   },
@@ -123,7 +123,7 @@ export const enResources: ResourcesMessages = {
     minutesShort: (n) => `${n}${NBSP}min`,
   },
   subtitle: {
-    foreign: "someone else's",
+    foreign: "not yours",
   },
   payVerb: {
     balance: "Top up",
@@ -216,8 +216,9 @@ export const enResources: ResourcesMessages = {
     consoleUrl: "Console URL",
     siteUrl: "Site URL",
     required: "Required resource",
+    isAi: "This is AI",
     ownership: "Ownership",
-    ownershipOptions: { own: "Mine", other: "Someone else's" },
+    ownershipOptions: { own: "Mine", other: "Not yours" },
     projects: "Projects",
     breaksWithout: "What stops without it",
     note: "Note",

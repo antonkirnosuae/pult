@@ -22,6 +22,7 @@ type ResourceRow = {
   note: string | null;
   balance: string | null;
   quota_account: string | null;
+  is_ai: number | null;
 };
 
 const COLUMNS = [
@@ -45,6 +46,7 @@ const COLUMNS = [
   "note",
   "balance",
   "quota_account",
+  "is_ai",
 ] as const;
 
 const PLACEHOLDERS = COLUMNS.map(() => "?").join(", ");
@@ -75,6 +77,8 @@ function rowToResource(row: ResourceRow): Resource {
   if (row.note !== null) resource.note = row.note;
   if (row.balance !== null) resource.balance = JSON.parse(row.balance) as unknown;
   if (row.quota_account !== null) resource.quotaAccount = row.quota_account;
+  // Старые записи без поля (и до миграции v11) — null, «не выбирали».
+  if (row.is_ai !== null && row.is_ai !== undefined) resource.isAi = row.is_ai !== 0;
   return resourceSchema.parse(resource);
 }
 
@@ -102,6 +106,11 @@ function resourceParams(resource: Resource): Array<string | number | null> {
       ? null
       : JSON.stringify(resource.balance),
     resource.quotaAccount ?? null,
+    resource.isAi === null || resource.isAi === undefined
+      ? null
+      : resource.isAi
+        ? 1
+        : 0,
   ];
 }
 

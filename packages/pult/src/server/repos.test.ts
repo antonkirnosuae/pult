@@ -71,6 +71,26 @@ describe("server/repos", () => {
     expect(count.c).toBe(1);
   });
 
+  it("старая запись без is_ai читается как null и сохраняется с isAi true/false/null", () => {
+    const db = openDb(":memory:");
+    db.raw
+      .prepare(
+        "INSERT INTO resources (id, kind, name, payment, ownership) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run("sub-old", "subscription", "Claude Max 20x", "manual", "own");
+    const old = getResource(db, "sub-old");
+    expect(old?.isAi).toBeNull();
+
+    const saved = { ...old!, isAi: false };
+    upsertResource(db, saved);
+    expect(getResource(db, "sub-old")?.isAi).toBe(false);
+    upsertResource(db, { ...saved, isAi: true });
+    expect(getResource(db, "sub-old")?.isAi).toBe(true);
+    upsertResource(db, { ...saved, isAi: null });
+    expect(getResource(db, "sub-old")?.isAi).toBeNull();
+    db.close();
+  });
+
   it("замеры: последний по ресурсу, чистка старых и внешний ключ на ресурс", () => {
     const db = openDb(":memory:");
     expect(latestMeasurements(db)).toEqual([]);

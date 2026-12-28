@@ -18,6 +18,9 @@ import {
   activeIncidentFor,
   latestMeasurementFor,
   parseBreaksWithout,
+  resourceIconName,
+  resourceKindIconName,
+  type KindIconName,
 } from "../resource";
 import {
   NBSP,
@@ -75,12 +78,35 @@ export function resourceName(row: Row, locale: Locale = "ru"): string {
   return row.kind === "disk" ? m.diskPrefix(row.name) : row.name;
 }
 
-/** Иконка вида строки для строк сверх макета (домен, сертификат, служба). */
-export function rowKindIcon(row: Row, locale: Locale = "ru"): "globe" | "shield" | "wrench" | null {
-  if (row.kind === "domain") return "globe";
+/**
+ * Значок в подписи строки сверх макета: сертификат и упавшая служба остаются
+ * с нынешними shield и wrench, второго значка рядом с именем у них нет.
+ */
+export function rowKindIcon(row: Row, locale: Locale = "ru"): "shield" | "wrench" | null {
   if (row.kind === "certificate") return "shield";
   if (row.kind === "resource" && row.label === dictionaries[locale].dates.serviceDown) {
     return "wrench";
+  }
+  return null;
+}
+
+/** Значок вида слева от имени строки. У certificate/service его нет — их значок в подписи. */
+export function rowLeadingIcon(
+  row: Row,
+  state: PultState,
+  locale: Locale = "ru",
+): KindIconName | null {
+  if (row.kind === "certificate") return null;
+  if (row.kind === "resource" && row.label === dictionaries[locale].dates.serviceDown) {
+    return null;
+  }
+  if (row.kind === "backup") return "db-restore";
+  if (row.kind === "domain") return "globe";
+  if (row.kind === "disk") return "server";
+  const resource = resourceForRow(row, state);
+  if (resource) return resourceIconName(resource, state.checks);
+  if (row.resourceKind) {
+    return resourceKindIconName({ kind: row.resourceKind, name: row.name, isAi: null });
   }
   return null;
 }

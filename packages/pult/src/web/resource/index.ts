@@ -15,6 +15,16 @@ export {
   type SubmitHolder,
 } from "./ResourceEdit";
 export { useResourcePanels } from "./useResourcePanels";
+export { KindIcon } from "./KindIcon";
+export {
+  isBackupCopyResource,
+  kindIconLabel,
+  resourceGroupIconName,
+  resourceIconName,
+  resourceKindIconName,
+  type KindIconComponentProps,
+  type KindIconName,
+} from "./kindIcon";
 export {
   ApiError,
   ConnectSection,

@@ -922,6 +922,48 @@ describe("server/mcp: клиент, инструменты и ключи", () =>
     expect(toolText(blocked)).toMatch(/минут/i);
   });
 
+  it("pult_save_resource: isAi доступен, без поля — null, явный выбор главнее и не теряется при правке", async () => {
+    const world = setupWorld();
+    const app = await makeApp(world);
+    const token = await createKeyToken(app, "cookie-owner", "write");
+    const created = await callTool(app, token, "pult_save_resource", {
+      kind: "subscription",
+      name: "Claude Max 20x",
+    });
+    expect(created.isError).toBeFalsy();
+    const saved = toolJson<{ resource: Resource }>(created).resource;
+    expect(saved.isAi).toBeNull();
+
+    const explicit = await callTool(app, token, "pult_save_resource", {
+      id: saved.id,
+      isAi: false,
+    });
+    expect(explicit.isError).toBeFalsy();
+    expect(toolJson<{ resource: Resource }>(explicit).resource.isAi).toBe(false);
+    expect(getResource(world.ownerDb, saved.id)?.isAi).toBe(false);
+
+    const noteOnly = await callTool(app, token, "pult_save_resource", {
+      id: saved.id,
+      note: "правка без поля",
+    });
+    expect(noteOnly.isError).toBeFalsy();
+    expect(toolJson<{ resource: Resource }>(noteOnly).resource.isAi).toBe(false);
+
+    const createdAi = await callTool(app, token, "pult_save_resource", {
+      kind: "subscription",
+      name: "Figma",
+      isAi: true,
+    });
+    expect(createdAi.isError).toBeFalsy();
+    expect(toolJson<{ resource: Resource }>(createdAi).resource.isAi).toBe(true);
+
+    const badType = await callTool(app, token, "pult_save_resource", {
+      id: saved.id,
+      isAi: "да",
+    });
+    expect(badType.isError).toBe(true);
+  });
+
   it("простой Пульта: pult_summary не объявляет живой сервер упавшим", async () => {
     const world = setupWorld();
     upsertResource(world.ownerDb, serverResource("srv"));

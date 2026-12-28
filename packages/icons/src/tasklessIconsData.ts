@@ -358,6 +358,11 @@ export const ICONS: Record<string, IconDef> = {
     "volume-low": [p("M11 5 6.5 9H3v6h3.5L11 19z", [[14, 9], [58, 9]]), p("M15.5 8.5a5 5 0 0 1 0 7", null, { accent: true })],
     "wallet": [p("M17 9.5v-4H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H5a2 2 0 0 1-2-2", [[13, 9], [60, 9]]), dot(17.2, 15, 1.2, { accent: true })],
 
+    // ── TACET-74: подписки и копии (геометрия один в один из Tacet) ──
+    "ai": [rc(3, 3, 18, 18, 4, [[13, 8], [62, 8]]), p("M7.19 15.7L10.3 8.3L13.41 15.7", null, { accent: true }), p("M8.31 13.26h3.98", null, { accent: true }), p("M16.71 8.3v7.4", null, { accent: true })],
+    "subscription": [rc(3, 5, 18, 16, 2, [[12, 9], [62, 9]]), p("M8 3v4M16 3v4"), p("M15.31 11.7A3.8 3.8 0 1 0 15.65 14.59", [[46, 14]], { accent: true }), p("M15.88 9.34v2.74h-2.74", null, { accent: true })],
+    "db-restore": [p("M4.5 5.5c0-1.4 3.4-2.5 7.5-2.5s7.5 1.1 7.5 2.5-3.4 2.5-7.5 2.5-7.5-1.1-7.5-2.5z", [[14, 9], [60, 9]]), p("M4.5 5.5v6c0 1 1.8 1.9 4.7 2.3", [[46, 13]]), p("M4.5 11.5v6c0 1.1 2 2.1 5.4 2.4", [[46, 13]]), p("M19.5 5.5v4.6"), p("M13.89 15.3A3.8 3.8 0 1 1 13.55 18.19", [[46, 14]], { accent: true }), p("M13.32 12.94v2.74h2.74", null, { accent: true })],
+
     // ── TAS-1046: ноябрьская поставка Tacet ──
     "share": [c(18, 5, 2.6, [[18, 20]]), c(6, 12, 2.6, [[18, 20]], { accent: true }), c(18, 19, 2.6, [[18, 20]]), p("M8.4 10.8l7.2-4.2M8.4 13.2l7.2 4.2")],
 };
@@ -401,6 +406,9 @@ export const ANIM: Record<string, AnimCfg> = {
     "circle-x": { mode: "draw" },
     "x-circle": { mode: "draw" },
     "octagon-x": { mode: "draw" },
+    ai: { mode: "draw", stagger: 120 },
+    subscription: { mode: "draw", stagger: 120 },
+    "db-restore": { mode: "draw", stagger: 120 },
 };
 
 export type IconName = keyof typeof ICONS;

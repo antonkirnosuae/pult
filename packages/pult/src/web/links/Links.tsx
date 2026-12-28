@@ -27,7 +27,7 @@ import {
   type LinkResourceRow,
 } from "./model";
 import { openFreePanel, openProjectPanel } from "./panels";
-import { useResourcePanels } from "../resource";
+import { KindIcon, useResourcePanels } from "../resource";
 import { useLocale, useT } from "../i18n";
 import type { Locale } from "../../contract/index";
 
@@ -321,7 +321,10 @@ export function LinksView({ state, phone, compact = false, openPanel }: LinksVie
                       color: row.tone ? `var(--${row.tone}-ink)` : undefined,
                     }}
                   >
-                    <span data-f={`n${row.id}`}>{row.name}</span>
+                    <span data-f={`n${row.id}`}>
+                      <KindIcon name={row.icon} size={14} />
+                      {row.name}
+                    </span>
                   </button>
                 );
               })}
@@ -429,6 +432,7 @@ export function LinksView({ state, phone, compact = false, openPanel }: LinksVie
         <div>
           {model.free.map((row) => (
             <button key={row.id} type="button" onClick={() => openResourceFromPage(row.resource)}>
+              <KindIcon name={row.icon} size={14} />
               {row.name}
             </button>
           ))}
@@ -480,6 +484,10 @@ export function LinksView({ state, phone, compact = false, openPanel }: LinksVie
                     )}
                   </span>
                   <span className="nm" data-f={`n${row.id}`}>
+                    <KindIcon
+                      name={row.icon}
+                      size={{ big: 24, mid: 18, low: 16 }[row.size]}
+                    />
                     {row.name}
                   </span>
                 </button>

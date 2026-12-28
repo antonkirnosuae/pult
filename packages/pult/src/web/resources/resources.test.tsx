@@ -1145,7 +1145,7 @@ describe("английский язык: список и модель ресур
     const byName = (name: string) => items.find((item) => item.resource.name === name)!;
     expect(byName("prod").dueText).toBe("in 3 days");
     expect(byName("prod").dateText).toBe("November 21, Saturday");
-    expect(byName("alien").caption).toBe("someone else's");
+    expect(byName("alien").caption).toBe("not yours");
     expect(byName("free").caption).toBe("no payment");
     expect(byName("none").caption).toBe("no due date");
   });
@@ -1179,7 +1179,7 @@ describe("английский язык: список и модель ресур
     expect(screen.getByRole("status").textContent).toBe("No connection since 12:40");
     const sum = container.querySelector(".sum")?.textContent?.replace(/\u00a0/g, " ");
     expect(sum).toContain("Monthly");
-    expect(sum).toContain("without price 1");
+    expect(sum).toContain("no price 1");
     expect(container.querySelector(".groups h2")?.textContent).toBe("Servers 1");
     expect(container.querySelector(".li")?.textContent).toContain("no due date");
     expect(cyrillicInResources(container)).toEqual([]);
@@ -1187,5 +1187,46 @@ describe("английский язык: список и модель ресур
     fireEvent.change(search, { target: { value: "nothing" } });
     expect(container.querySelector(".none")?.textContent).toBe("Nothing found");
     expect(cyrillicInResources(container)).toEqual([]);
+  });
+});
+
+describe("значки вида в «Ресурсах»", () => {
+  it("один значок у заголовка группы, в строках значков нет; у «Подписок» всегда subscription", () => {
+    const state = baseState({
+      resources: [
+        resource({ id: "srv", name: "Сервер", kind: "server" }),
+        resource({ id: "dom", name: "taskless.ru", kind: "domain" }),
+        resource({ id: "claude", name: "Claude Max 20x", kind: "subscription" }),
+        resource({ id: "bal", name: "Баланс", kind: "balance" }),
+        resource({ id: "oth", name: "Прочее", kind: "other" }),
+      ],
+    });
+    const { container } = renderResources(state);
+    const icons = [...container.querySelectorAll(".groups h2 .kh .ki svg")].map((svg) =>
+      svg.getAttribute("data-icon"),
+    );
+    expect(icons).toEqual(["server", "globe", "subscription", "wallet", "layers"]);
+    expect(container.querySelectorAll(".groups .li .ki")).toHaveLength(0);
+    expect(
+      within(container.querySelector<HTMLElement>(".groups h2")!).getByRole("img", {
+        name: "Сервер",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("подпись значка группы на английском", () => {
+    const state = baseState({
+      settings: {
+        ...baseState().settings,
+        locale: "en",
+      },
+      resources: [resource({ id: "dom", name: "example.com", kind: "domain" })],
+    });
+    const { container } = renderResources(state, undefined, false, null, "en");
+    expect(
+      within(container.querySelector<HTMLElement>(".groups h2")!).getByRole("img", {
+        name: "Domain",
+      }),
+    ).toBeTruthy();
   });
 });

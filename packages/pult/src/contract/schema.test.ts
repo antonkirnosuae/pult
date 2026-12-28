@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   checkSchema,
   incidentSchema,
+  isAiSubscription,
   isoDateTime,
   measurementSchema,
   modelLimitSchema,
@@ -340,5 +341,41 @@ describe("contract/schema", () => {
     expect(schema.parse(null)).toBeNull();
     expect(schema.safeParse("unknown").success).toBe(false);
     expect(schema.safeParse("5").success).toBe(false);
+  });
+
+  it("подписка на ИИ: isAi nullable, старые записи читаются как null, название решает только при null", () => {
+    const subscription = {
+      ...resource,
+      kind: "subscription" as const,
+      name: "Claude Max 20x",
+    };
+    expect(resourceSchema.parse(subscription).isAi).toBeNull();
+    expect(resourceSchema.parse({ ...subscription, isAi: true }).isAi).toBe(true);
+    expect(resourceSchema.parse({ ...subscription, isAi: false }).isAi).toBe(false);
+    expect(resourceSchema.parse({ ...subscription, isAi: null }).isAi).toBeNull();
+    expect(resourceSchema.safeParse({ ...subscription, isAi: "yes" }).success).toBe(false);
+
+    for (const name of [
+      "Claude Max 20x",
+      "chatgpt plus",
+      "OpenAI API",
+      "Gemini Pro",
+      "Grok",
+      "SuperGrok Heavy",
+      "Kimi Code",
+      "GLM для кода",
+      "GitHub Copilot",
+      "Cursor Pro",
+      "Midjourney",
+    ]) {
+      expect(
+        isAiSubscription({ kind: "subscription", name, isAi: null }),
+        name,
+      ).toBe(true);
+    }
+    expect(isAiSubscription({ kind: "subscription", name: "Figma", isAi: null })).toBe(false);
+    expect(isAiSubscription({ kind: "subscription", name: "Claude Max 20x", isAi: false })).toBe(false);
+    expect(isAiSubscription({ kind: "subscription", name: "Figma", isAi: true })).toBe(true);
+    expect(isAiSubscription({ kind: "server", name: "Claude Max 20x", isAi: true })).toBe(false);
   });
 });

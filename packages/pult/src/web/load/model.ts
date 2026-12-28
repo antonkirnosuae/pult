@@ -82,7 +82,10 @@ function momentLabel(iso: string, nowIso: string, locale: Locale): string | null
     return time ? m.atTime(time) : null;
   }
   const full = shortDateTimeLabel(iso, nowIso, locale);
-  return full ? m.atTime(full) : null;
+  if (!full) return null;
+  // Английский «last reading November 11, 10:00» без предлога перед датой;
+  // русский «последний замер в 11 ноября, 10:00» остаётся как был.
+  return locale === "en" ? full : m.atTime(full);
 }
 
 function daysPhrase(days: number, locale: Locale): string {

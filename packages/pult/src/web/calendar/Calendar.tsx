@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { dayOfMonth } from "../../contract/dates";
-import type { Locale } from "../../contract/index";
+import type { Check, Locale } from "../../contract/index";
 import { Icon } from "../icons";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import { Strand } from "../Strand";
@@ -37,7 +37,7 @@ import {
   type CalendarMonthParam,
 } from "./model";
 import { CheckPanelContent, ResourceListPanel } from "./panels";
-import { useResourcePanels } from "../resource";
+import { KindIcon, resourceIconName, useResourcePanels } from "../resource";
 import { useLocale, useT } from "../i18n";
 
 export type CalendarViewProps = {
@@ -149,6 +149,7 @@ function PhoneRow({
       </span>
       <span className="tx">
         <span className="nm" {...(dataF ? { "data-f": dataF } : {})}>
+          {item.icon ? <KindIcon name={item.icon} size={16} /> : null}
           {item.name}
         </span>
         <span className="cap" style={capStyle(item)}>
@@ -162,6 +163,7 @@ function PhoneRow({
 
 function DesktopView({
   data,
+  checks,
   compact,
   onMonthChange,
   openItem,
@@ -169,6 +171,7 @@ function DesktopView({
   openResource,
 }: {
   data: CalendarData;
+  checks: readonly Check[];
   compact: boolean;
   onMonthChange: (month: CalendarMonthParam | null) => void;
   openItem: (item: CalendarItem) => void;
@@ -245,6 +248,7 @@ function DesktopView({
                   onClick={() => openItem(item)}
                 >
                   <span className="nm" {...(markName ? { "data-f": `n${item.id}` } : {})}>
+                    {item.icon ? <KindIcon name={item.icon} size={16} /> : null}
                     {item.name}
                   </span>
                   {compact ? null : (
@@ -276,6 +280,7 @@ function DesktopView({
             <div>
               {tailItems.map((resource) => (
                 <button key={resource.id} type="button" onClick={() => openResource(resource)}>
+                  <KindIcon name={resourceIconName(resource, checks)} size={14} />
                   {resource.name}
                 </button>
               ))}
@@ -538,7 +543,13 @@ export function CalendarView({
       {
         title: t.calendar.noDateTitle,
         variant: "res",
-        content: <ResourceListPanel resources={data.none} onOpen={openNestedResource} />,
+        content: (
+          <ResourceListPanel
+            resources={data.none}
+            checks={state.checks ?? []}
+            onOpen={openNestedResource}
+          />
+        ),
       },
       { replace: true },
     );
@@ -555,6 +566,7 @@ export function CalendarView({
     <div className="calendar-view">
       <DesktopView
         data={data}
+        checks={state.checks ?? []}
         compact={compact}
         onMonthChange={onMonthChange}
         openItem={openItem}

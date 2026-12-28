@@ -407,6 +407,7 @@ function toResource(raw: RawResource, today: number): Resource {
     note: raw.also ?? raw.nodata ?? null,
     balance: null,
     quotaAccount: null,
+    isAi: null,
   };
   const extra: Record<string, unknown> = {};
   if (raw.size !== undefined) extra.size = raw.size;

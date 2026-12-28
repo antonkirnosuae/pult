@@ -25,6 +25,8 @@ import { formatShortDuration } from "../dates/format";
 import {
   isActiveIncident,
   latestMeasurementFor,
+  resourceIconName,
+  type KindIconName,
 } from "../resource";
 
 export { formatMoney };
@@ -67,6 +69,8 @@ export type CalendarItem = {
   forecast: boolean;
   alien: boolean;
   first: boolean;
+  /** Значок вида слева от имени; null — если вида нет (например, чужое происшествие). */
+  icon: KindIconName | null;
   kind: CalendarItemKind;
   long?: boolean;
   past?: boolean;
@@ -331,6 +335,7 @@ export function buildCalendarData(
           forecast,
           alien,
           first,
+          icon: resourceIconName(resource, state.checks),
           kind: "pay",
         });
       }
@@ -369,6 +374,7 @@ export function buildCalendarData(
       forecast: false,
       alien: resource.ownership === "other",
       first: true,
+      icon: resourceIconName(resource, state.checks),
       kind: "long",
       long: true,
     });
@@ -405,6 +411,7 @@ export function buildCalendarData(
           forecast: false,
           alien: linked?.ownership === "other",
           first: true,
+          icon: "db-restore",
           kind: "long",
           long: true,
         });
@@ -424,6 +431,7 @@ export function buildCalendarData(
           forecast: false,
           alien: linked?.ownership === "other",
           first: true,
+          icon: "db-restore",
           kind: "now",
           now: true,
           down: true,
@@ -453,6 +461,7 @@ export function buildCalendarData(
           forecast: false,
           alien: linked?.ownership === "other",
           first: true,
+          icon: "db-restore",
           kind: "long",
           long: true,
         });
@@ -472,6 +481,7 @@ export function buildCalendarData(
           forecast: false,
           alien: linked?.ownership === "other",
           first: true,
+          icon: "db-restore",
           kind: "past",
           past: true,
         });
@@ -504,6 +514,7 @@ export function buildCalendarData(
       forecast: false,
       alien: resource.ownership === "other",
       first: true,
+      icon: resourceIconName(resource, state.checks),
       kind: "long",
       long: true,
     });
@@ -545,6 +556,7 @@ export function buildCalendarData(
         forecast: false,
         alien: linked?.ownership === "other",
         first: true,
+        icon: linked ? resourceIconName(linked, state.checks) : null,
         kind: "now",
         now: true,
         down: true,
@@ -576,6 +588,7 @@ export function buildCalendarData(
         forecast: false,
         alien: linked?.ownership === "other",
         first: true,
+        icon: linked ? resourceIconName(linked, state.checks) : null,
         kind: "past",
         past: true,
       });
@@ -602,6 +615,7 @@ export function buildCalendarData(
       forecast: false,
       alien: resource.ownership === "other",
       first: false,
+      icon: resourceIconName(resource, state.checks),
       kind: "paid",
       past: true,
       paid: true,

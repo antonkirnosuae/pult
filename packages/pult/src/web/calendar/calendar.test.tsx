@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "../App";
-import { checkSchema } from "../../contract/index";
+import { checkSchema, resourceSchema } from "../../contract/index";
 import { mockState } from "./mockData";
-import { CheckPanelContent } from "./panels";
+import { CheckPanelContent, ResourceListPanel } from "./panels";
 
 const normalize = (value: string) => value.replace(/\u00a0/g, " ");
 
@@ -81,6 +81,195 @@ describe("вид «Календарь»: панели", () => {
     render(<CheckPanelContent checkId="manual-today" state={state} />);
     expect(document.body.textContent).toContain("Вручную, сегодня");
     expect(document.body.textContent).not.toContain("0 дней");
+  });
+
+  it("список «Без срока»: ресурс-копия получает db-restore, обычный other — layers", () => {
+    const other = (id: string) =>
+      resourceSchema.parse({
+        id,
+        kind: "other",
+        name: id,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: null,
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+    const checks = [
+      checkSchema.parse({
+        id: "copy-check",
+        kind: "backup",
+        target: "copy",
+        resourceId: "copy",
+        lastSuccessAt: "2026-11-17T07:00:00.000Z",
+        lastErrorAt: null,
+        lastError: null,
+        manual: false,
+      }),
+    ];
+    render(
+      <ResourceListPanel
+        resources={[other("copy"), other("plain")]}
+        checks={checks}
+        onOpen={() => {}}
+      />,
+    );
+    const icon = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>(".li")]
+        .find((row) => row.textContent?.includes(name))
+        ?.querySelector(".ki svg")
+        ?.getAttribute("data-icon");
+    expect(icon("copy")).toBe("db-restore");
+    expect(icon("plain")).toBe("layers");
+  });
+
+  it("список «Без срока» показывает значок вида у имени", () => {
+    const resource = resourceSchema.parse({
+      id: "srv-free",
+      kind: "server",
+      name: "srv-free",
+      price: null,
+      currency: null,
+      period: "month",
+      paidUntil: null,
+      payment: "manual",
+      ownership: "own",
+      projectIds: [],
+    });
+    render(<ResourceListPanel resources={[resource]} onOpen={() => {}} />);
+    expect(
+      document.querySelector(".li span .ki svg")?.getAttribute("data-icon"),
+    ).toBe("server");
+  });
+});
+
+describe("вид «Календарь»: значки вида", () => {
+  function subscriptionsState() {
+    const base = mockState("day");
+    return {
+      ...base,
+      resources: [
+        resourceSchema.parse({
+          id: "claude",
+          kind: "subscription",
+          name: "Claude Max 20x",
+          price: 200,
+          currency: "USD",
+          period: "month",
+          paidUntil: "2026-11-24",
+          payment: "manual",
+          ownership: "own",
+          projectIds: [],
+        }),
+        resourceSchema.parse({
+          id: "figma",
+          kind: "subscription",
+          name: "Figma",
+          price: 20,
+          currency: "USD",
+          period: "month",
+          paidUntil: "2026-11-25",
+          payment: "manual",
+          ownership: "own",
+          projectIds: [],
+        }),
+        resourceSchema.parse({
+          id: "claude-off",
+          kind: "subscription",
+          name: "Claude Max 5x",
+          isAi: false,
+          price: 100,
+          currency: "USD",
+          period: "month",
+          paidUntil: "2026-11-26",
+          payment: "manual",
+          ownership: "own",
+          projectIds: [],
+        }),
+      ],
+      measurements: [],
+      checks: [],
+      incidents: [],
+      paymentLog: [],
+    };
+  }
+
+  it("десктоп: у имени AI, subscription и уважение isAi=false", async () => {
+    stubState(subscriptionsState());
+    window.history.replaceState(null, "", "/calendar/2026-11");
+    await renderApp();
+    const icon = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>(".ci")].find((row) =>
+        row.querySelector(".nm")?.textContent?.includes(name),
+      )?.querySelector(".nm .ki svg")
+        ?.getAttribute("data-icon");
+    expect(icon("Claude Max 20x")).toBe("ai");
+    expect(icon("Figma")).toBe("subscription");
+    expect(icon("Claude Max 5x")).toBe("subscription");
+  });
+
+  it("«Без срока» на десктопе: ресурс-копия получает db-restore, обычный other — layers", async () => {
+    const base = mockState("day");
+    const other = (id: string) =>
+      resourceSchema.parse({
+        id,
+        kind: "other",
+        name: id,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: null,
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+    const state = {
+      ...base,
+      resources: [other("copy"), other("plain")],
+      measurements: [],
+      checks: [
+        checkSchema.parse({
+          id: "copy-check",
+          kind: "backup",
+          target: "copy",
+          resourceId: "copy",
+          lastSuccessAt: "2026-11-17T07:00:00.000Z",
+          lastErrorAt: null,
+          lastError: null,
+          manual: false,
+        }),
+      ],
+      incidents: [],
+      paymentLog: [],
+    };
+    stubState(state);
+    window.history.replaceState(null, "", "/calendar/2026-11");
+    await renderApp();
+    const tailIcon = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>(".tail .rest button")]
+        .find((button) => button.textContent?.includes(name))
+        ?.querySelector(".ki svg")
+        ?.getAttribute("data-icon");
+    expect(tailIcon("copy")).toBe("db-restore");
+    expect(tailIcon("plain")).toBe("layers");
+  });
+
+  it("телефон: значок у имени в списке по дням", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    stubState(subscriptionsState());
+    window.history.replaceState(null, "", "/calendar/2026-11");
+    await renderApp();
+    const icon = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>(".crs .cr")].find((row) =>
+        row.querySelector(".nm")?.textContent?.includes(name),
+      )?.querySelector(".nm .ki svg")
+        ?.getAttribute("data-icon");
+    expect(icon("Claude Max 20x")).toBe("ai");
+    expect(icon("Figma")).toBe("subscription");
+    expect(icon("Claude Max 5x")).toBe("subscription");
   });
 });
 

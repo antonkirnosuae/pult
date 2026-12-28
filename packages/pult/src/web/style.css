@@ -499,7 +499,7 @@ body{margin:0;background:var(--bg)}
 .load .lr.out .hit>.nm{max-width:45%}
 .load .lr .hit>.when2{flex:0 1 auto}
 .load .lr.in .nm{width:calc(var(--w) - 16px);max-width:calc(var(--w) - 16px)}
-.load .lr .hit>.when2.sy{display:block;line-height:1.4;align-self:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 999 auto}
+.load .lr .hit>.when2.sy{display:block;line-height:1.4;align-self:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 auto}
 /* TAS-1359: многоточие работает только у блочного текста, а не у flex-контейнера */
 .desktop .hit>.nm{display:block;align-self:center;min-width:0}
 /* TAS-1359: строке слева не хватает места — она занимает пустое поле, имя остаётся целым */
@@ -519,3 +519,20 @@ body{margin:0;background:var(--bg)}
 .phone .relogin{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));width:auto}
 .phone:has(.relogin) .sheet{box-sizing:border-box;padding-bottom:calc(172px + env(safe-area-inset-bottom))}
 .phone:has(.relogin) .scroll.main{bottom:calc(172px + env(safe-area-inset-bottom))}
+
+/* TAS-1406: значок вида слева от имени (серый --mute, красный только у
+   красных строк слева от линии) */
+.ki{display:inline-flex;flex:none;align-items:center;color:var(--mute);margin-right:8px;vertical-align:-3px;padding:0!important;background:none!important;position:static!important;rotate:none!important;width:auto!important}
+.big .ki{margin-right:10px}.rest .ki{margin-right:5px;vertical-align:-2px}
+[data-t=red].bad .ki,.down .ki{color:var(--red-ink)}
+.row .nm:has(.ki),.grl .nm:has(.ki),.li>span:has(.ki),.ci .nm:has(.ki),.cr .nm:has(.ki){display:flex!important;align-items:center}
+.phone .cr .nm:has(.ki){margin-left:0}
+.kh{display:inline-flex;align-items:center;gap:8px}.kh svg{color:var(--mute)}.kh .ki{margin-right:0}
+.groups h2{display:flex;align-items:center}
+/* вариант Б: справа от линии «сегодня» значки стоят колонкой у самой линии,
+   поверх полосы; слева от линии значок у имени */
+.colm .next .row:not(.week) .nm{margin-left:calc(max(var(--w),36px) + 6px)}
+.colm .next .row.in:not(.week) .nm{margin-left:42px;width:calc(var(--w) - 42px)}
+.colm .next .row .ki{position:absolute!important;left:12px;top:50%;transform:translateY(-50%);margin:0}
+.colm .next .row:not(.week) .nm{position:static}
+.colm .next .row .hit{z-index:0}.colm .next .row .bar{z-index:-1}

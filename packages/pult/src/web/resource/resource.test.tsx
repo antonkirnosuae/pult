@@ -1987,7 +1987,7 @@ describe("английский язык: карточка и формы", () => 
     expect(within(dialog).getByRole("button", { name: "November 28" })).toBeTruthy();
     expect(within(dialog).getByRole("group", { name: "Ownership" })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Mine" })).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "Someone else's" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Not yours" })).toBeTruthy();
     expect(within(dialog).getByRole("switch", { name: "Required resource" })).toBeTruthy();
     for (const label of [
       "Name",
@@ -2065,5 +2065,123 @@ describe("английский язык: карточка и формы", () => 
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(await screen.findByText("Could not copy — select the command manually.")).toBeTruthy();
     expect(cyrillicIn(document.body)).toEqual([]);
+  });
+});
+
+describe("подписка на ИИ: переключатель «Это ИИ»", () => {
+  function subscriptionState(name: string, isAi: boolean | null): PultStateResponse {
+    const base = resourceFixtureState("server");
+    return {
+      ...base,
+      resources: [
+        {
+          ...base.resources[0]!,
+          id: "sub",
+          kind: "subscription",
+          name,
+          isAi,
+          hoster: "Подписка",
+          note: "",
+        },
+      ],
+    };
+  }
+
+  it("Claude с isAi=null показывает включённый переключатель, но без клика поле не отправляется", async () => {
+    const state = subscriptionState("Claude Max 20x", null);
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push(body);
+        return response(200, { ...state.resources[0], ...body });
+      }
+      return response(200, state);
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openEdit(getPanels(), controller));
+    const toggle = screen.getByRole("switch", { name: "Это ИИ" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.change(screen.getByLabelText("Заметка"), { target: { value: "правка" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ note: "правка" });
+    expect("isAi" in patches[0]!).toBe(false);
+  });
+
+  it("Figma с isAi=null показывает выключенный переключатель; клик сохраняет true", async () => {
+    const state = subscriptionState("Figma", null);
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push(body);
+        return response(200, { ...state.resources[0], ...body });
+      }
+      return response(200, state);
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openEdit(getPanels(), controller));
+    const toggle = screen.getByRole("switch", { name: "Это ИИ" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ isAi: true });
+  });
+
+  it("Claude с isAi=false показывает выключенный переключатель; клик сохраняет false по смыслу и true по нажатию", async () => {
+    const state = subscriptionState("Claude Max 20x", false);
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push(body);
+        return response(200, { ...state.resources[0], ...body });
+      }
+      return response(200, state);
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openEdit(getPanels(), controller));
+    const toggle = screen.getByRole("switch", { name: "Это ИИ" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("новая подписка: переключатель показывает итог по названию, без клика в POST нет isAi", async () => {
+    const state = resourceFixtureState("empty-fields");
+    const posts: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === "/api/resources" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        posts.push(body);
+        return response(201, { ...state.resources[0], ...body, id: "new-sub" });
+      }
+      return response(200, state);
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    const api = getPanels();
+    act(() =>
+      openResourceCreatePanel({
+        controller,
+        phone: false,
+        openPanel: api.openPanel,
+        closePanel: api.closePanel,
+        initialState: state,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText("Вид"), { target: { value: "subscription" } });
+    fireEvent.change(screen.getByLabelText("Название"), {
+      target: { value: "Claude Max 20x" },
+    });
+    expect(screen.getByRole("switch", { name: "Это ИИ" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ kind: "subscription", name: "Claude Max 20x" });
+    expect("isAi" in posts[0]!).toBe(false);
   });
 });

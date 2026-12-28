@@ -219,6 +219,7 @@ export const ruResources: ResourcesMessages = {
     consoleUrl: "Ссылка в кабинет",
     siteUrl: "Адрес сайта",
     required: "Обязательный ресурс",
+    isAi: "Это ИИ",
     ownership: "Владение",
     ownershipOptions: { own: "Свой", other: "Чужой" },
     projects: "Проекты",

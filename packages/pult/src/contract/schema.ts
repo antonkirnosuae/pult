@@ -76,7 +76,40 @@ export const resourceSchema = z.object({
   note: z.string().nullable().optional(),
   balance: balanceSchema.nullable().optional(),
   quotaAccount: z.string().min(1).nullable().optional(),
+  // TAS-1406: подписка на ИИ. null — не выбирали, вид решает название;
+  // true/false — явный выбор человека главнее названия. Старые записи без
+  // поля читаются как null.
+  isAi: z.boolean().nullable().default(null),
 });
+
+/**
+ * Слова в названии подписки, по которым она считается ИИ, если `isAi` не
+ * выбран (null). Без учёта регистра; достаточно вхождения слова в название.
+ */
+export const AI_SUBSCRIPTION_WORDS: readonly string[] = [
+  "claude",
+  "chatgpt",
+  "openai",
+  "gemini",
+  "grok",
+  "supergrok",
+  "kimi",
+  "glm",
+  "copilot",
+  "cursor",
+  "midjourney",
+];
+
+/** Итоговое «подписка на ИИ»: явный isAi главнее названия. */
+export function isAiSubscription(
+  resource: Pick<Resource, "kind" | "name" | "isAi">,
+): boolean {
+  if (resource.kind !== "subscription") return false;
+  if (resource.isAi === true) return true;
+  if (resource.isAi === false) return false;
+  const name = resource.name.toLowerCase();
+  return AI_SUBSCRIPTION_WORDS.some((word) => name.includes(word));
+}
 
 export const projectSchema = z.object({
   id: z.string().min(1),

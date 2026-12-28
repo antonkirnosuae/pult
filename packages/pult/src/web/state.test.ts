@@ -353,6 +353,7 @@ describe("загрузка /api/state", () => {
           payment: "manual",
           ownership: "own",
           projectIds: [],
+          isAi: null,
         },
       ],
     });

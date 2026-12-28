@@ -16,4 +16,15 @@ export const ruCommon: CommonMessages = {
   statusCalm: "Всё в порядке",
   statusNoData: "Проблем не видно, данных пока нет",
   statusCounts: (red, yellow) => `Красных ${red}, жёлтых ${yellow}`,
+  iconKind: {
+    server: "Сервер",
+    domain: "Домен",
+    subscription: "Другая подписка",
+    aiSubscription: "Подписка на ИИ",
+    balance: "Баланс",
+    other: "Прочее",
+    backup: "Резервная копия",
+    certificate: "Сертификат",
+    service: "Служба",
+  },
 };

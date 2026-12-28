@@ -4,7 +4,12 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../icons";
 import { useLocale, useT } from "../i18n";
-import { formatMoney, useResourcePanels } from "../resource";
+import {
+  KindIcon,
+  formatMoney,
+  resourceGroupIconName,
+  useResourcePanels,
+} from "../resource";
 import { formatMoscowTime, type PultStateResponse } from "../state";
 import { buildResourcesModel } from "./model";
 
@@ -71,7 +76,11 @@ export function ResourcesView({ state, offlineSince = null, onBack }: ResourcesV
           model.groups.map((group) => (
             <section key={group.kind}>
               <h2>
-                {group.title} <span className="num">{group.items.length}</span>
+                <span className="kh">
+                  <KindIcon name={resourceGroupIconName(group.kind)} size={18} />
+                  {group.title}
+                </span>{" "}
+                <span className="num">{group.items.length}</span>
               </h2>
               {group.items.map((item) => (
                 <button

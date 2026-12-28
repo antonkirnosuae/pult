@@ -1281,3 +1281,42 @@ describe("LoadController: предел ожидания", () => {
     }
   });
 });
+
+describe("вид «Нагрузка»: подпись последнего замера", () => {
+  const normalize = (value: string) => value.replace(/\u00a0/g, " ");
+
+  it("английский: дата без at, только время — с at", () => {
+    const oldData = state({
+      resources: [server("old")],
+      measurements: [measurement("old", { measuredAt: "2026-11-11T07:00:00.000Z" })],
+    });
+    const oldRow = buildLoadRows(oldData, null, new Date(NOW), "en")[0]!;
+    expect(normalize(oldRow.reason)).toBe("last reading November 11, 10:00");
+
+    const todayData = state({
+      resources: [server("old")],
+      measurements: [measurement("old", { measuredAt: OLD })],
+    });
+    const todayRow = buildLoadRows(todayData, null, new Date(NOW), "en")[0]!;
+    expect(normalize(todayRow.reason)).toBe("last reading at 09:40");
+  });
+
+  it("русский: полная дата по-прежнему с «в»", () => {
+    const oldData = state({
+      resources: [server("old")],
+      measurements: [measurement("old", { measuredAt: "2026-11-11T07:00:00.000Z" })],
+    });
+    const oldRow = buildLoadRows(oldData, null, new Date(NOW), "ru")[0]!;
+    expect(normalize(oldRow.reason)).toBe("последний замер в 11 ноября, 10:00");
+  });
+
+  it("CSS: подпись последнего замера не сжимается до многоточия", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/web/style.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    expect(css).toMatch(
+      /\.load\s+\.lr\s+\.hit>\.when2\.sy\{[^}]*flex\s*:\s*0\s+0\s+auto/,
+    );
+  });
+});

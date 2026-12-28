@@ -6,7 +6,7 @@ export const enCalendar: CalendarMessages = {
   nextMonth: "Next month",
   today: "Today",
   noPayments: "No payments",
-  noDateTitle: "No date",
+  noDateTitle: "No due date",
   more: (n) => `${n} more`,
   entriesAria: (n) => `${n} ${n === 1 ? "entry" : "entries"}`,
   checkTitle: "Backup check",

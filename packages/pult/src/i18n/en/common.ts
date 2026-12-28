@@ -16,4 +16,15 @@ export const enCommon: CommonMessages = {
   statusCalm: "All good",
   statusNoData: "No problems found yet, no data",
   statusCounts: (red, yellow) => `${red} red, ${yellow} yellow`,
+  iconKind: {
+    server: "Server",
+    domain: "Domain",
+    subscription: "Other subscription",
+    aiSubscription: "AI subscription",
+    balance: "Balance",
+    other: "Other",
+    backup: "Backup",
+    certificate: "Certificate",
+    service: "Service",
+  },
 };

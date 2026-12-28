@@ -34,6 +34,7 @@ import {
   resourceName,
   rowCaption,
   rowKindIcon,
+  rowLeadingIcon,
   serverAnswers,
   serverWithoutData,
   todayLabel,
@@ -41,6 +42,7 @@ import {
 import { computeMainLines, emptyDesktopLines, emptyPhoneLines } from "./geometry";
 import {
   ApiError,
+  KindIcon,
   ServerConnect,
   apiErrorMessage,
   findCreatedResource,
@@ -324,21 +326,27 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
           title,
           content: (
             <>
-              {list.map((row) => (
-                <button className="li" type="button" key={row.id} onClick={() => openRow(row, false)}>
-                  <span>{row.name}</span>
-                  <span className="num">
-                    {displayLabel(row.dueLabel ?? row.label, locale)}
-                  </span>
-                </button>
-              ))}
+              {list.map((row) => {
+                const icon = rowLeadingIcon(row, state, locale);
+                return (
+                  <button className="li" type="button" key={row.id} onClick={() => openRow(row, false)}>
+                    <span>
+                      {icon ? <KindIcon name={icon} size={18} /> : null}
+                      {row.name}
+                    </span>
+                    <span className="num">
+                      {displayLabel(row.dueLabel ?? row.label, locale)}
+                    </span>
+                  </button>
+                );
+              })}
             </>
           ),
         },
         { replace: true },
       );
     },
-    [openPanel, openRow, locale],
+    [openPanel, openRow, locale, state],
   );
 
   const renderPayRow = (row: Row) => {
@@ -350,7 +358,10 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
       row === firstBig ? "big" : row.status === "yellow" || diff <= 7 ? "mid" : "low";
     const px = { big: 28, mid: phone ? 16 : 17, low: 14 }[z];
     const weight = { big: 600, mid: 500, low: 400 }[z];
-    const inner = !phone && w >= textWidth(name, px, weight) + 26;
+    const iconSize = { big: 24, mid: 18, low: 16 }[z];
+    const icon = rowLeadingIcon(row, state, locale);
+    const inner =
+      !phone && w >= textWidth(name, px, weight) + 26 + (icon ? iconSize + 8 : 0);
     const tone =
       row.status === "red"
         ? "red"
@@ -379,6 +390,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
         <button className="hit" type="button" onClick={() => openRow(row)}>
           <i className="bar" data-f={`b${row.id}`} />
           <span className="nm" data-f={`n${row.id}`} title={name}>
+            {icon ? <KindIcon name={icon} size={iconSize} /> : null}
             {name}
           </span>
           <When row={row} />
@@ -457,11 +469,14 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
     const pxName = fell ? 28 : 16;
     const weightName = fell ? 600 : 500;
     const nameWidth = textWidth(view.name, pxName, weightName);
-    const inner = !phone && fullW >= nameWidth + 26;
+    const leadingIcon = rowLeadingIcon(row, state, locale);
+    const leadingSize = fell ? 24 : 18;
+    const nw = nameWidth + (leadingIcon ? leadingSize + 8 : 0);
+    const inner = !phone && fullW >= nw + 26;
     // С открытой панелью колонка узкая: имя важнее, поэтому полоса короче на
     // столько, сколько имени не хватает. Имя поверх полосы не кладём.
-    const w = compact && !inner ? Math.min(fullW, Math.max(0, leftCol - nameWidth - 26)) : fullW;
-    const cin = inner && w >= nameWidth + textWidth(view.say, 14, 400) + 38;
+    const w = compact && !inner ? Math.min(fullW, Math.max(0, leftCol - nw - 26)) : fullW;
+    const cin = inner && w >= nw + textWidth(view.say, 14, 400) + 38;
     const tone = row.status === "yellow" ? "pale" : row.status;
     const kindIcon = rowKindIcon(row, locale);
     const className = [
@@ -485,14 +500,11 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
         <button className="hit" type="button" onClick={() => openRow(row)}>
           <i className={`bar${view.days > 0 ? "" : " dot"}`} data-f={`b${view.name}`} />
           <span className="nm" data-f={`n${view.name}`} title={view.name}>
+            {leadingIcon ? <KindIcon name={leadingIcon} size={leadingSize} /> : null}
             {view.name}
           </span>
           <span className="cap">
-            {kindIcon ? (
-              <span className="ic">
-                <Icon name={kindIcon} size={16} />
-              </span>
-            ) : null}
+            {kindIcon ? <KindIcon name={kindIcon} size={16} className="ic" /> : null}
             {view.say}
           </span>
         </button>
@@ -529,11 +541,15 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
           </span>
         </h3>
         <div>
-          {shown.map((row) => (
-            <button key={row.id} type="button" onClick={() => openRow(row)}>
-              {row.name}
-            </button>
-          ))}
+          {shown.map((row) => {
+            const icon = rowLeadingIcon(row, state, locale);
+            return (
+              <button key={row.id} type="button" onClick={() => openRow(row)}>
+                {icon ? <KindIcon name={icon} size={14} /> : null}
+                {row.name}
+              </button>
+            );
+          })}
           {list.length > 6 ? (
             <button className="num" type="button" onClick={() => openList(title, list)}>
               {m.more(list.length - 5)}
@@ -608,7 +624,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
         axisX={axisX}
         {...(canvasHeight !== undefined ? { style: { height: canvasHeight } } : {})}
       />
-      <div className="dates-body" ref={rootRef}>
+      <div className={`dates-body${phone ? "" : " colm"}`} ref={rootRef}>
         <div className="axis">
           <section className="past">
             {bad.length > 0 ? (
@@ -764,7 +780,7 @@ function ManualAdd({
   }> = [
     { kind: "server", label: m.kindServer, icon: "server", title: m.kindTitleServer, namePlaceholder: "" },
     { kind: "domain", label: m.kindDomain, icon: "globe", title: m.kindTitleDomain, namePlaceholder: "taskless.ru" },
-    { kind: "subscription", label: m.kindSubscription, icon: "refresh", title: m.kindTitleSubscription, namePlaceholder: "Kimi Code" },
+    { kind: "subscription", label: m.kindSubscription, icon: "subscription", title: m.kindTitleSubscription, namePlaceholder: "Kimi Code" },
     { kind: "balance", label: m.kindBalance, icon: "wallet", title: m.kindTitleBalance, namePlaceholder: "Deepgram" },
   ];
   const now = useMemo(() => new Date(state.now), [state.now]);

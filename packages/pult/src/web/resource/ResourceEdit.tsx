@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  isAiSubscription,
   moscowDateParts,
   resourceOwnershipSchema,
   type Currency,
@@ -71,6 +72,7 @@ type Draft = {
   consoleUrl: string;
   siteUrl: string;
   required: boolean;
+  isAi: boolean | null;
   ownership: ResourceOwnership;
   projectIds: string[];
   breaksWithout: string;
@@ -103,6 +105,7 @@ function draftFromResource(resource: Resource, locale: Locale = "ru"): Draft {
     consoleUrl: resource.consoleUrl ?? "",
     siteUrl: resource.siteUrl ?? "",
     required: resource.required !== false,
+    isAi: resource.isAi ?? null,
     ownership: resource.ownership,
     projectIds: [...(resource.projectIds ?? [])],
     breaksWithout: resource.breaksWithout ?? "",
@@ -131,6 +134,7 @@ function emptyDraft(kind: ResourceKind = "server"): Draft {
     consoleUrl: "",
     siteUrl: "",
     required: true,
+    isAi: null,
     ownership: "own",
     projectIds: [],
     breaksWithout: "",
@@ -216,6 +220,7 @@ function plainFields(draft: Draft): Record<string, unknown> {
     consoleUrl: draft.consoleUrl.trim() || null,
     siteUrl: draft.siteUrl.trim() || null,
     required: draft.required,
+    isAi: draft.isAi,
     price: parseDecimal(draft.priceText),
     currency: draft.currency,
     period: draft.period,
@@ -857,6 +862,29 @@ export function ResourceEditContent({
         </select>
         <FieldError message={fieldErrors.kind} />
       </label>
+
+      {draft.kind === "subscription" ? (
+        <button
+          className="tg"
+          type="button"
+          role="switch"
+          aria-checked={
+            draft.isAi ??
+            isAiSubscription({ kind: "subscription", name: draft.name, isAi: null })
+          }
+          onClick={() =>
+            update({
+              isAi: !(
+                draft.isAi ??
+                isAiSubscription({ kind: "subscription", name: draft.name, isAi: null })
+              ),
+            })
+          }
+        >
+          <span>{editMessages.isAi}</span>
+          <i />
+        </button>
+      ) : null}
 
       <label>
         {editMessages.hoster}

@@ -18,6 +18,17 @@ export type CommonMessages = {
   statusCalm: string;
   statusNoData: string;
   statusCounts: (red: number, yellow: number) => string;
+  iconKind: {
+    server: string;
+    domain: string;
+    subscription: string;
+    aiSubscription: string;
+    balance: string;
+    other: string;
+    backup: string;
+    certificate: string;
+    service: string;
+  };
 };
 
 export type DatesMessages = {
@@ -424,6 +435,7 @@ export type ResourcesMessages = {
     consoleUrl: string;
     siteUrl: string;
     required: string;
+    isAi: string;
     ownership: string;
     ownershipOptions: { own: string; other: string };
     projects: string;

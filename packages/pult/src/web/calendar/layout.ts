@@ -179,7 +179,10 @@ export function buildDesktopLayout(
       !item.past && !C && (item.tone === "red" || item.tone === "yellow") ? 16 : 14;
     const lab = (item: CalendarItem) => {
       const size = sizeOf(item);
+      // TAS-1406: значок 16px + зазор 6px входит в ширину подписи, как в макете.
+      const iconWidth = item.icon ? 22 : 0;
       return (
+        iconWidth +
         measure(item.name, size, size > 14 ? 600 : 400) +
         (C ? 0 : 14 + measure(item.cap, 14, 400)) +
         14

@@ -26,6 +26,7 @@ import {
   pluralServers,
   rowCaption,
   rowKindIcon,
+  rowLeadingIcon,
   splitBreaks,
   todayLabel,
 } from "./format";
@@ -480,7 +481,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
       ],
     });
     expect(container.querySelector("h2.huge")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Сервер" }));
+    fireEvent.click(screen.getByRole("button", { name: /Сервер/ }));
     render(<>{openPanel.mock.calls[0]![0].content}</>);
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Получить новую команду/ }));
@@ -1319,8 +1320,11 @@ describe("строки сверх макета", () => {
     const domainRow = rowByText("домен не проверен");
     const cert = rowByText("сертификат истекает");
     expect(service?.querySelector(".cap .ic svg")?.getAttribute("data-icon")).toBe("wrench");
-    expect(domainRow?.querySelector(".cap .ic svg")?.getAttribute("data-icon")).toBe("globe");
+    expect(service?.querySelector(".nm .ki")).toBeNull();
+    expect(domainRow?.querySelector(".cap .ic svg")).toBeNull();
+    expect(domainRow?.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("globe");
     expect(cert?.querySelector(".cap .ic svg")?.getAttribute("data-icon")).toBe("shield");
+    expect(cert?.querySelector(".nm .ki")).toBeNull();
     expect(
       rowKindIcon(
         rowsNow.find((row) => row.kind === "resource" && row.resourceId === "dom-check")!,
@@ -1501,5 +1505,230 @@ describe("вид «Сроки»: общая панель ресурса", () => 
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toMatchObject({ kind: "domain", name: "other.ru" });
     expect(patches).toHaveLength(0);
+  });
+});
+
+describe("значки вида в «Сроках»", () => {
+  it("широкий экран: справа от линии значки колонкой поверх полосы, слева — у имени; подписи для экранных читалок", () => {
+    const { container } = renderDates(mockState("day"));
+    expect(container.querySelector(".dates-body")?.classList.contains("colm")).toBe(true);
+    const payRow = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>(".next .row.pay")].find((row) =>
+        row.querySelector(".nm")?.textContent?.startsWith(name),
+      )!;
+    const server = payRow("firstvds-main");
+    expect(server.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("server");
+    expect(within(server).getByRole("img", { name: "Сервер" })).toBeTruthy();
+    const ai = payRow("Claude Max 20x");
+    expect(ai.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("ai");
+    expect(within(ai).getByRole("img", { name: "Подписка на ИИ" })).toBeTruthy();
+    const balance = payRow("Timeweb Cloud");
+    expect(balance.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("wallet");
+    const badCopy = [...container.querySelectorAll<HTMLElement>(".past .row.bad")].find(
+      (row) => row.querySelector(".nm")?.textContent?.includes("Вторая копия Taskless"),
+    )!;
+    expect(badCopy.getAttribute("data-t")).toBe("red");
+    expect(badCopy.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("db-restore");
+    expect(within(badCopy).getByRole("img", { name: "Резервная копия" })).toBeTruthy();
+  });
+
+  it("телефон: значок у имени, колонки у линии нет", () => {
+    const { container } = renderDates(mockState("day"), { phone: true });
+    expect(container.querySelector(".dates-body")?.classList.contains("colm")).toBe(false);
+    const row = [...container.querySelectorAll<HTMLElement>(".row.pay")].find((item) =>
+      item.querySelector(".nm")?.textContent?.startsWith("Claude Max 20x"),
+    )!;
+    expect(row.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("ai");
+  });
+
+  it("ai/subscription по isAi и названию: явный выбор главнее названия", () => {
+    const base = mockState("day");
+    const now = new Date(base.now);
+    const resource = (id: string, name: string, isAi: boolean | null = null) =>
+      resourceSchema.parse({
+        id,
+        kind: "subscription",
+        name,
+        isAi,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: "2026-11-24",
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+    const state: PultStateResponse = {
+      ...base,
+      resources: [
+        resource("claude", "Claude Max 20x", null),
+        resource("figma", "Figma", null),
+        resource("claude-off", "Claude Max 20x Pro", false),
+      ],
+      measurements: [],
+      checks: [],
+      incidents: [],
+    };
+    const rows = buildRows(state, state.settings, now);
+    const iconOf = (name: string) => {
+      const row = rows.find((item) => item.name === name)!;
+      return rowLeadingIcon(row, state);
+    };
+    expect(iconOf("Claude Max 20x")).toBe("ai");
+    expect(iconOf("Figma")).toBe("subscription");
+    expect(iconOf("Claude Max 20x Pro")).toBe("subscription");
+
+    const { container } = renderDates(state);
+    const rowIcon = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>(".next .row.pay")]
+        .find((row) => row.querySelector(".nm")?.textContent === name)
+        ?.querySelector(".nm .ki svg")
+        ?.getAttribute("data-icon");
+    expect(rowIcon("Claude Max 20x")).toBe("ai");
+    expect(rowIcon("Figma")).toBe("subscription");
+    expect(rowIcon("Claude Max 20x Pro")).toBe("subscription");
+    const figmaRow = [...container.querySelectorAll<HTMLElement>(".next .row.pay")].find(
+      (row) => row.querySelector(".nm")?.textContent === "Figma",
+    )!;
+    expect(within(figmaRow).getByRole("img", { name: "Другая подписка" })).toBeTruthy();
+  });
+
+  it("ресурс-копия (other с проверкой backup) получает db-restore, обычный other — layers", () => {
+    const base = mockState("day");
+    const other = (id: string) =>
+      resourceSchema.parse({
+        id,
+        kind: "other",
+        name: id,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: "2026-11-24",
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+    const state: PultStateResponse = {
+      ...base,
+      resources: [other("copy"), other("plain")],
+      measurements: [],
+      checks: [
+        checkSchema.parse({
+          id: "copy-check",
+          kind: "backup",
+          target: "copy",
+          resourceId: "copy",
+          lastSuccessAt: "2026-11-17T07:00:00.000Z",
+          lastErrorAt: null,
+          lastError: null,
+          manual: false,
+        }),
+      ],
+      incidents: [],
+    };
+    const now = new Date(state.now);
+    const rows = buildRows(state, state.settings, now);
+    const byName = (name: string) =>
+      rows.find((row) => row.kind === "resource" && row.name === name)!;
+    expect(rowLeadingIcon(byName("copy"), state)).toBe("db-restore");
+    expect(rowLeadingIcon(byName("plain"), state)).toBe("layers");
+
+    const { container } = renderDates(state);
+    const icon = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>(".row")]
+        .find((row) => row.querySelector(".nm")?.textContent?.includes(name))
+        ?.querySelector(".nm .ki svg")
+        ?.getAttribute("data-icon");
+    expect(icon("copy")).toBe("db-restore");
+    expect(icon("plain")).toBe("layers");
+  });
+
+  it("ширина значка учтена в расчёте «имя внутри полосы или за ней»", () => {
+    const before = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+    try {
+      const base = mockState("day");
+      const name = "server-fifteen"; // 14 знаков: без ширины значка имя ещё влезало в полосу
+      const resource = resourceSchema.parse({
+        id: name,
+        kind: "server",
+        name,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: "2026-11-26",
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+      const state: PultStateResponse = {
+        ...base,
+        resources: [resource],
+        measurements: [],
+        checks: [],
+        incidents: [],
+      };
+      const { container } = renderDates(state);
+      const pay = container.querySelector<HTMLElement>(".next .row.pay")!;
+      expect(pay.querySelector(".nm")?.textContent).toBe(name);
+      expect(pay.classList.contains("out")).toBe(true);
+      expect(pay.classList.contains("in")).toBe(false);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: before, configurable: true });
+    }
+  });
+
+  it("ширина значка учтена и у строки слева от линии", () => {
+    const before = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+    try {
+      const base = mockState("day");
+      const name = "bad-server-1"; // 12 знаков
+      const resource = resourceSchema.parse({
+        id: name,
+        kind: "server",
+        name,
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: "2026-11-10",
+        payment: "manual",
+        ownership: "own",
+        projectIds: [],
+      });
+      const state: PultStateResponse = {
+        ...base,
+        resources: [resource],
+        measurements: [],
+        checks: [],
+        incidents: [],
+      };
+      const { container } = renderDates(state);
+      const row = container.querySelector<HTMLElement>(".row.bad")!;
+      expect(row.querySelector(".nm .ki svg")?.getAttribute("data-icon")).toBe("server");
+      expect(row.classList.contains("out")).toBe(true);
+      expect(row.classList.contains("in")).toBe(false);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: before, configurable: true });
+    }
+  });
+
+  it("в окне «Добавить» у подписки стоит значок subscription", () => {
+    const { container } = renderManualAdd(mockState("empty"));
+    expect(
+      container
+        .querySelector('button[data-v="subscription"] svg')
+        ?.getAttribute("data-icon"),
+    ).toBe("subscription");
+  });
+
+  it("CSS: значок серый, красный только у красных строк слева от линии", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/web/style.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    expect(css).toMatch(/\.ki\{[^}]*color\s*:\s*var\(--mute\)/);
+    expect(css).toMatch(/\[data-t=red\]\.bad\s+\.ki[^{]*\{[^}]*color\s*:\s*var\(--red-ink\)/);
+    expect(css).toMatch(/\.colm\s+\.next\s+\.row\s+\.ki\{[^}]*position\s*:\s*absolute/);
   });
 });

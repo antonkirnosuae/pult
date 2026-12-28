@@ -31,6 +31,7 @@ function firstvds(patch: Partial<Resource> = {}): Resource {
     breaksWithout: null,
     note: "Ещё здесь ночная копия AlexGPT.",
     quotaAccount: null,
+    isAi: null,
     ...patch,
   };
 }

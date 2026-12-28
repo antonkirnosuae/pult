@@ -22,7 +22,12 @@ import {
 } from "../../contract/index";
 import { dictionaries } from "../../i18n";
 import type { PultStateResponse } from "../state";
-import { activeIncidentFor, thresholdDays } from "../resource";
+import {
+  activeIncidentFor,
+  resourceIconName,
+  thresholdDays,
+  type KindIconName,
+} from "../resource";
 import { formatShortDuration } from "../dates/format";
 
 export type LinkSize = "big" | "mid" | "low";
@@ -47,6 +52,8 @@ export type LinkResourceRow = {
   down: boolean;
   foreign: boolean;
   kind: ResourceKind;
+  /** Значок вида слева от имени; резервная копия (other с проверкой backup) — db-restore. */
+  icon: KindIconName;
 };
 
 export type LinkProject = {
@@ -230,6 +237,7 @@ function describeResource(
   }
 
   const tone: LinkTone | null = status === "red" || status === "yellow" ? status : null;
+  const icon: KindIconName = resourceIconName(resource, state.checks);
   // Копия без срока в макете стоит первой среди ресурсов своего проекта
   // (due: 0), поэтому при равном среднем проекте она раньше оплат.
   const isCopy = special?.kind === "backup" || resourceRow?.kind === "backup";
@@ -264,6 +272,7 @@ function describeResource(
     down,
     foreign,
     kind: resource.kind,
+    icon,
   };
 }
 
