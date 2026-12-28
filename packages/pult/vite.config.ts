@@ -27,6 +27,9 @@ const resourcesSpa: Plugin = {
 // Fastify-сервер из dist/web.
 export default defineConfig({
   root: resolve(root, "src/web"),
+  // TAS-1397: статические страницы лендинга кладём в dist/web/landing,
+  // чтобы они не смешивались с index.html приложения.
+  publicDir: resolve(root, "public"),
   plugins: [resourcesSpa, react()],
   build: {
     outDir: resolve(root, "dist/web"),

@@ -1,0 +1,24 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Пульт: когда платить и что упало</title><meta name="description" content="Серверы, домены, подписки и балансы в одном месте. Пульт напомнит об оплате и напишет, если сервер замолчал.">
+<link rel="canonical" href="https://pult.smurov.com/ru"><link rel="alternate" hreflang="ru" href="https://pult.smurov.com/ru"><link rel="alternate" hreflang="en" href="https://pult.smurov.com/en"><link rel="alternate" hreflang="x-default" href="https://pult.smurov.com/">
+<meta property="og:title" content="Пульт: когда платить и что упало"><meta property="og:description" content="Серверы, домены, подписки и балансы в одном месте. Пульт напомнит об оплате и напишет, если сервер замолчал.">
+<script>(function(){try{var s=localStorage.getItem("pult.theme");var d=s==="dark"||(s!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light"}catch(_){document.documentElement.dataset.theme="light"}})();</script>
+<link rel="stylesheet" href="/landing/land.css"></head><body>
+<header><b>Пульт</b><a class="pill" href="/en" lang="en" hreflang="en" aria-label="English version" data-lang>EN</a><button class="pill" id="th" type="button">Тёмная тема</button><a class="pill" href="/login">Войти</a></header>
+<main>
+<section class="hero"><canvas class="wv" data-idle></canvas><div class="l"><h1>Когда платить и что упало</h1><p>Серверы, домены, подписки и балансы в одном месте. Пульт напомнит об оплате и напишет, если сервер замолчал.</p><a class="pill main lg" href="#invite">Попросить приглашение</a></div>
+<div class="r"><div class="day" id="day">Сегодня</div><ul class="rows" id="rows"></ul><div class="scrub"><label for="sc"><span>Промотайте дни вперёд</span><output id="out">сегодня</output></label><input id="sc" type="range" min="0" max="30" value="0"></div></div></section>
+<div class="band"><canvas class="wv" data-band="green"></canvas></div>
+<section><canvas class="wv" data-idle></canvas><div class="l"><h2>Сервер замолчал, а вы уже знаете</h2><p>Раз в минуту сервер присылает нагрузку, память и место на диске. Пять минут тишины, и Пульт пишет вам в Taskless.</p><p>Пароли и ключи от хостинга ему не нужны.</p></div>
+<div class="r"><div class="in"><div class="seg" role="group" aria-label="Что с сервером" id="sv"><button type="button" data-s="down">Упал</button><button type="button" data-s="disk">Кончается место</button><button type="button" data-s="ok">Всё в порядке</button></div></div><div class="mt" id="mt"></div><div class="in tg" id="tg" aria-live="polite"></div></div></section>
+<div class="band"><canvas class="wv" data-band="yellow"></canvas></div>
+<section><canvas class="wv" data-idle></canvas><div class="l"><h2>Заполнит ваш ИИ</h2><p>Одна команда, и Claude Code, Codex или Cursor подключён к Пульту. Он сам заведёт проекты, серверы и подписки, а чего не найдёт, спросит.</p><p>Удалить ИИ ничего не может.</p></div>
+<div class="r in"><div class="qs" id="qs"><button class="pill" type="button" data-q="0">Заведи мои проекты</button><button class="pill" type="button" data-q="1">Что оплатить на этой неделе?</button></div><div class="chat" id="chat" aria-live="polite"></div></div></section>
+<div class="band"><canvas class="wv" data-band="green"></canvas></div>
+<section><canvas class="wv" data-idle></canvas><div class="l"><h2>Видно, что на&nbsp;чём держится</h2><p>Нажмите на сервер, домен или баланс: Пульт покажет, какие проекты без него встанут.</p></div>
+<div class="r in"><div class="net" id="net"><svg aria-hidden="true"></svg><ul id="res"></ul><ul id="prj"></ul></div><p class="say" id="say" aria-live="polite"></p></div></section>
+<div class="band"><canvas class="wv" data-band="green"></canvas></div>
+<section class="more"><canvas class="wv" data-idle></canvas><div class="l"><h2>А ещё</h2></div><div class="r in"><ul><li><span>Сам узнаёт, до какого числа оплачен домен</span></li><li><span>Проверяет, открываются ли сайты</span></li><li><span>Предупредит, когда истекает сертификат</span></li><li><span>Считает, на сколько дней хватит диска</span></li><li><span>Раскладывает оплаты по календарю</span></li></ul></div></section>
+<div class="band"><canvas class="wv" data-band="idle"></canvas></div>
+<section class="end" id="invite"><canvas class="wv" data-idle></canvas><div class="l"><h2>Пока по приглашениям</h2></div><div class="r in"><a class="pill main lg" href="#invite" id="ask">Попросить приглашение</a><p>У каждого свой Пульт: ваши серверы и оплаты видите только вы.</p></div></section>
+</main>
+<script src="/landing/land.js"></script></body></html>

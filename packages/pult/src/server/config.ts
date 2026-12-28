@@ -22,6 +22,8 @@ export type PultConfig = {
   oidcClientSecret: string;
   /** Публичный адрес Пульта (для redirect_uri и проверки Origin). */
   publicUrl: string;
+  /** Куда ведут кнопки «Попросить приглашение»; только https, иначе null. */
+  inviteContactUrl: string | null;
 };
 
 export type DefaultConfigOptions = {
@@ -56,6 +58,20 @@ function cleanEnv(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function normalizeInviteContactUrl(
+  raw: string | null | undefined,
+): string | null {
+  const cleaned = raw == null ? undefined : cleanEnv(raw);
+  if (!cleaned) return null;
+  try {
+    const url = new URL(cleaned);
+    if (url.protocol !== "https:") return null;
+    return cleaned;
+  } catch {
+    return null;
+  }
 }
 
 function parseHttpUrl(raw: string, name: string): string {
@@ -119,6 +135,7 @@ export function defaultConfig(
     oidcClientSecret:
       cleanEnv(env.PULT_OIDC_CLIENT_SECRET) ?? cleanEnv(env.PULT_CLIENT_SECRET) ?? "",
     publicUrl,
+    inviteContactUrl: normalizeInviteContactUrl(env.PULT_INVITE_CONTACT_URL),
   };
   if (options.requireAuth !== false) assertAuthConfig(config);
   return config;

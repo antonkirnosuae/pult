@@ -52,8 +52,22 @@ describe("server/config", () => {
       oidcClientId: "tl_client",
       oidcClientSecret: "tlsec_secret",
       publicUrl: "http://0.0.0.0:4042",
+      inviteContactUrl: null,
     });
     expect(defaultConfig({ ...AUTH_ENV, PORT: "4043" }).port).toBe(4043);
+  });
+
+  it("PULT_INVITE_CONTACT_URL принимает только https-адрес, иначе null", () => {
+    expect(
+      defaultConfig({ ...AUTH_ENV, PULT_INVITE_CONTACT_URL: " https://t.me/pult " })
+        .inviteContactUrl,
+    ).toBe("https://t.me/pult");
+    for (const raw of ["", "   ", "javascript:alert(1)", "http://pult.example", "не-адрес"]) {
+      expect(
+        defaultConfig({ ...AUTH_ENV, PULT_INVITE_CONTACT_URL: raw }).inviteContactUrl,
+        raw,
+      ).toBeNull();
+    }
   });
 
   it("поддерживает алиасы ключей и адресов, обрезает пробелы и нормализует слэши", () => {

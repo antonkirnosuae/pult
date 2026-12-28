@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Pult: what’s due, what’s down</title><meta name="description" content="Servers, domains, subscriptions and balances in one place. Pult reminds you about payments and messages you when a server goes silent.">
+<link rel="canonical" href="https://pult.smurov.com/en"><link rel="alternate" hreflang="ru" href="https://pult.smurov.com/ru"><link rel="alternate" hreflang="en" href="https://pult.smurov.com/en"><link rel="alternate" hreflang="x-default" href="https://pult.smurov.com/">
+<meta property="og:title" content="Pult: what’s due, what’s down"><meta property="og:description" content="Servers, domains, subscriptions and balances in one place. Pult reminds you about payments and messages you when a server goes silent.">
+<script>(function(){try{var s=localStorage.getItem("pult.theme");var d=s==="dark"||(s!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light"}catch(_){document.documentElement.dataset.theme="light"}})();</script>
+<link rel="stylesheet" href="/landing/land.css"></head><body>
+<header><b>Pult</b><a class="pill" href="/ru" lang="ru" hreflang="ru" aria-label="Русская версия" data-lang>RU</a><button class="pill" id="th" type="button">Dark theme</button><a class="pill" href="/login">Sign in</a></header>
+<main>
+<section class="hero"><canvas class="wv" data-idle></canvas><div class="l"><h1>What’s&nbsp;due, what’s&nbsp;down</h1><p>Servers, domains, subscriptions and balances in one place. Pult reminds you about payments and messages you when a server goes silent.</p><a class="pill main lg" href="#invite">Ask for an invite</a></div>
+<div class="r"><div class="day" id="day">Today</div><ul class="rows" id="rows"></ul><div class="scrub"><label for="sc"><span>Skip ahead a few days</span><output id="out">today</output></label><input id="sc" type="range" min="0" max="30" value="0"></div></div></section>
+<div class="band"><canvas class="wv" data-band="green"></canvas></div>
+<section><canvas class="wv" data-idle></canvas><div class="l"><h2>Server&nbsp;down? You&nbsp;already&nbsp;know</h2><p>Every minute your server reports its load, memory and disk space. After five minutes of silence, Pult messages you in Taskless.</p><p>It never needs your hosting passwords or keys.</p></div>
+<div class="r"><div class="in"><div class="seg" role="group" aria-label="Server status" id="sv"><button type="button" data-s="down">Down</button><button type="button" data-s="disk">Low disk</button><button type="button" data-s="ok">All good</button></div></div><div class="mt" id="mt"></div><div class="in tg" id="tg" aria-live="polite"></div></div></section>
+<div class="band"><canvas class="wv" data-band="yellow"></canvas></div>
+<section><canvas class="wv" data-idle></canvas><div class="l"><h2>Your AI fills it in</h2><p>One command connects Claude Code, Codex or Cursor to Pult. It adds your projects, servers and subscriptions, and asks about anything it can’t find.</p><p>The AI can’t delete anything.</p></div>
+<div class="r in"><div class="qs" id="qs"><button class="pill" type="button" data-q="0">Add my projects</button><button class="pill" type="button" data-q="1">What’s due this week?</button></div><div class="chat" id="chat" aria-live="polite"></div></div></section>
+<div class="band"><canvas class="wv" data-band="green"></canvas></div>
+<section><canvas class="wv" data-idle></canvas><div class="l"><h2>See what depends on what</h2><p>Select a server, domain or balance to see which projects go down without it.</p></div>
+<div class="r in"><div class="net" id="net"><svg aria-hidden="true"></svg><ul id="res"></ul><ul id="prj"></ul></div><p class="say" id="say" aria-live="polite"></p></div></section>
+<div class="band"><canvas class="wv" data-band="green"></canvas></div>
+<section class="more"><canvas class="wv" data-idle></canvas><div class="l"><h2>And also</h2></div><div class="r in"><ul><li><span>Looks up when your domains expire</span></li><li><span>Checks that your sites load</span></li><li><span>Warns you before a certificate expires</span></li><li><span>Estimates how many days your disk will last</span></li><li><span>Puts your payments on a calendar</span></li></ul></div></section>
+<div class="band"><canvas class="wv" data-band="idle"></canvas></div>
+<section class="end" id="invite"><canvas class="wv" data-idle></canvas><div class="l"><h2>Invite only for now</h2></div><div class="r in"><a class="pill main lg" href="#invite" id="ask">Ask for an invite</a><p>Everyone gets their own Pult: only you see your servers and payments. The app itself is in Russian for now.</p></div></section>
+</main>
+<script src="/landing/land.js"></script></body></html>

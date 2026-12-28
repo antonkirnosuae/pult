@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { buildAlertRuntime, type AlertRuntime, type AlertRuntimeOverrides } from
 import { readAlertConfig } from "./alerts.config.js";
 import { authPlugin } from "./auth.routes.js";
 import { defaultSessionLookup, requireSameOrigin, type SessionLookup } from "./auth.js";
-import { assertAuthConfig, defaultConfig, type PultConfig } from "./config.js";
+import { assertAuthConfig, defaultConfig, normalizeInviteContactUrl, type PultConfig } from "./config.js";
 import { isPultDb, wrapDb, type PultDb } from "./db.js";
 import { createPerson, getPersonBySub, openHubDb, type HubDb } from "./hub.js";
 import { createLimitsPoller, type LimitsPollerExtraOptions } from "./limits/index.js";
@@ -95,6 +95,79 @@ function normalizeDb(db: PultDb | DatabaseSync): PultDb {
 function normalizeNow(now: Now | Date | undefined): Now {
   if (now === undefined) return () => new Date();
   return typeof now === "function" ? now : () => now;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function renderLanding(html: string, inviteContactUrl: string | null): string {
+  if (inviteContactUrl) {
+    // Функциональная замена: в строковой замене $& / $' / $` / $$ из URL
+    // трактуются как спецпаттерны replaceAll и портят HTML.
+    const href = `href="${escapeHtmlAttr(inviteContactUrl)}"`;
+    return html.replaceAll('href="#invite"', () => href);
+  }
+  // Без настроенного контакта кнопок приглашения на странице нет.
+  return html.replace(/<a\b[^>]*href="#invite"[^>]*>[\s\S]*?<\/a>/g, "");
+}
+
+/**
+ * TAS-1397: HTML-шаблоны лендинга лежат в dist/web/landing ради сборки, но
+ * статикой не отдаются — их рендерит renderLanding (подстановка или удаление
+ * кнопок приглашения). Из /landing/* статикой отдаём только land.css/land.js.
+ */
+function isLandingTemplatePath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  return (
+    normalized === "/landing" ||
+    (normalized.startsWith("/landing/") && normalized.endsWith(".html"))
+  );
+}
+
+function readLandingHtml(webDir: string, lang: "ru" | "en"): string | null {
+  try {
+    return readFileSync(
+      join(webDir, "landing", lang === "en" ? "en.html" : "index.html"),
+      "utf8",
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * TAS-1397: на / русская страница, если русского нет в списке языков или он
+ * выше английского; нет заголовка вовсе — тоже русская. Если русского в
+ * заголовке нет — английская.
+ */
+function prefersRussian(header: string | undefined): boolean {
+  if (!header || header.trim().length === 0) return true;
+  let ru = -1;
+  let en = -1;
+  for (const part of header.split(",")) {
+    const [rawTag, ...params] = part.trim().split(";");
+    const tag = (rawTag ?? "").trim().toLowerCase();
+    if (!tag) continue;
+    let q = 1;
+    for (const param of params) {
+      const [key, value] = param.split("=");
+      if ((key ?? "").trim().toLowerCase() === "q") {
+        const parsed = Number.parseFloat((value ?? "").trim());
+        q = Number.isFinite(parsed) ? parsed : 0;
+      }
+    }
+    if (q <= 0) continue;
+    if (tag === "ru" || tag.startsWith("ru-")) ru = Math.max(ru, q);
+    if (tag === "en" || tag.startsWith("en-")) en = Math.max(en, q);
+  }
+  if (ru < 0) return false;
+  if (en < 0) return true;
+  return ru > en;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -299,9 +372,40 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(apiPlugin);
 
   if (existsSync(config.webDir)) {
+    const inviteContactUrl = normalizeInviteContactUrl(config.inviteContactUrl);
+    const sendAppIndex = (reply: FastifyReply) => {
+      const html = readFileSync(join(config.webDir, "index.html"), "utf8");
+      reply.header("Cache-Control", "no-store");
+      reply.type("text/html; charset=utf-8");
+      return reply.send(html);
+    };
+    const sendLanding = (reply: FastifyReply, lang: "ru" | "en") => {
+      reply.header("Cache-Control", "no-store");
+      reply.header("Vary", "Accept-Language, Cookie");
+      reply.type("text/html; charset=utf-8");
+      const html = readLandingHtml(config.webDir, lang);
+      if (html === null) return sendAppIndex(reply);
+      return reply.send(renderLanding(html, inviteContactUrl));
+    };
+
+    // TAS-1397: явные маршруты до fastifyStatic — иначе он сам отдаст
+    // index.html приложения на / и лендинг не успеет решиться по сессии.
+    app.get("/", async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      reply.header("Vary", "Accept-Language, Cookie");
+      const session = await getSession(request);
+      const person = session ? getPersonBySub(hub, session.sub) : null;
+      if (session && person) return sendAppIndex(reply);
+      const lang = prefersRussian(request.headers["accept-language"]) ? "ru" : "en";
+      return sendLanding(reply, lang);
+    });
+    app.get("/en", async (_request, reply) => sendLanding(reply, "en"));
+    app.get("/ru", async (_request, reply) => sendLanding(reply, "ru"));
+
     await app.register(fastifyStatic, {
       root: config.webDir,
       prefix: "/",
+      allowedPath: (pathname) => !isLandingTemplatePath(pathname),
     });
     // TAS-1352: вид и вход живут в адресе — при перезагрузке/прямом переходе
     // отдаём index.html, а не 404. /api, /auth, /healthz и файлы не перехватываем.
