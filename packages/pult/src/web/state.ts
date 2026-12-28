@@ -6,6 +6,7 @@ import {
   type Incident,
   type Measurement,
   type ModelLimit,
+  type Outage,
   type Project,
   type Resource,
   type Settings,
@@ -27,6 +28,11 @@ export type PaymentLogEntry = {
   source: "manual" | "auto";
 };
 
+export type PultSettings = Settings & {
+  webhookConfigured?: boolean;
+  webhookSource?: "env" | "space" | null;
+};
+
 export type PultStateResponse = {
   resources: Resource[];
   projects: Project[];
@@ -36,7 +42,8 @@ export type PultStateResponse = {
   incidents: Incident[];
   payments: StatePayment[];
   paymentLog: PaymentLogEntry[];
-  settings: Settings;
+  settings: PultSettings;
+  outages?: readonly Outage[];
   now: string;
 };
 

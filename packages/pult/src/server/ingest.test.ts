@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resourceSchema, rows, settingsSchema, type Resource } from "../contract/index.js";
 import { buildAlertRuntime, buildApp, openDb, runAlertTick } from "./app.js";
+import type { AlertRuntimeOverrides } from "./alerts.js";
 import type { PultDb } from "./db.js";
 import {
   INGEST_BODY_LIMIT,
@@ -11,6 +12,14 @@ import {
   SILENCE_TIMEOUT_MS,
 } from "./ingest.js";
 import { listBuilderKeys } from "./builder-keys.repo.js";
+import {
+  bootstrapOwnerSpace,
+  getHubMeta,
+  hubDbPath,
+  openHubDb,
+} from "./hub.js";
+import { markPultAlive, PULT_ALIVE_META_KEY } from "./outages.js";
+import { Spaces } from "./spaces.js";
 import { upsertResource } from "./resources.repo.js";
 import {
   compactMeasurements,
@@ -92,6 +101,62 @@ function ingestPayload(overrides: Record<string, unknown> = {}) {
     },
     ...overrides,
   };
+}
+
+
+async function makeHubApp(options: {
+  pultPath: string;
+  now: () => Date;
+  alerts?: AlertRuntimeOverrides;
+}) {
+  const db = openDb(options.pultPath);
+  const hub = openHubDb(hubDbPath(options.pultPath));
+  const boot = bootstrapOwnerSpace({
+    hub,
+    legacyDb: db,
+    ownerSub: "owner",
+    now: options.now(),
+  });
+  const spaces = new Spaces({
+    baseDir: dirname(options.pultPath),
+    legacy: { spaceId: boot.person.spaceId, dbPath: options.pultPath, db },
+  });
+  const app = await buildApp({
+    db,
+    hub,
+    spaces,
+    config: { version: "0.1.0", webDir: join(tmpdir(), "pult-ingest-no-web"), ...AUTH },
+    now: options.now,
+    getSession: () => SESSION as Session,
+    ...(options.alerts ? { alerts: options.alerts } : {}),
+  });
+  await app.ready();
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await app.close().catch(() => {});
+    spaces.closeAll();
+    db.close();
+    hub.close();
+  };
+  apps.push({ close });
+  return { app, db, hub, close };
+}
+
+function recordingAlerts() {
+  const titles: string[] = [];
+  const fetchFn = (async (_url: unknown, init?: RequestInit) => {
+    titles.push((JSON.parse(String(init?.body)) as { title: string }).title);
+    return { status: 204 } as Response;
+  }) as typeof fetch;
+  const alerts: AlertRuntimeOverrides = {
+    webhookUrl: "https://hooks.invalid/x",
+    publicUrl: ORIGIN,
+    fetch: fetchFn,
+    mailer: null,
+  };
+  return { titles, alerts };
 }
 
 async function createKey(
@@ -529,6 +594,487 @@ describe("server/ingest молчание и хранение", () => {
     const stateAfter = await restartedApp.inject({ method: "GET", url: "/api/state" });
     expect(stateAfter.json().incidents).toHaveLength(1);
     expect(stateAfter.json().incidents[0].endedAt).toBe(current.toISOString());
+  });
+
+
+  it("простой Пульта 7 минут: замер через минуту после запуска не создаёт происшествий и тревог", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 60_000));
+    oldHub.close();
+
+    const restartedAt = new Date(T0.getTime() + 60_000 + 7 * 60_000);
+    let current = new Date(restartedAt);
+    const { titles, alerts } = recordingAlerts();
+    const { app, db, hub } = await makeHubApp({
+      pultPath,
+      now: () => current,
+      alerts,
+    });
+    expect(getHubMeta(hub, PULT_ALIVE_META_KEY)).toBe(restartedAt.toISOString());
+
+    current = new Date(restartedAt.getTime() + 60_000);
+    const { token } = await createKey(app, "srv");
+    const response = await app.inject({
+      method: "POST",
+      url: "/ingest",
+      headers: { "x-pult-key": token },
+      payload: ingestPayload(),
+    });
+    expect(response.statusCode).toBe(200);
+    await runAlertTick(db, current, app.pultAlerts);
+    expect(listIncidents(db)).toEqual([]);
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual([]);
+  });
+
+  it("быстрый перезапуск после простоя не забывает о простое", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 30_000));
+    oldHub.close();
+
+    // Первый запуск после семиминутного простоя записывает его в hub.
+    const firstStart = new Date(T0.getTime() + 30_000 + 7 * 60_000);
+    let current = new Date(firstStart);
+    const first = recordingAlerts();
+    const firstRun = await makeHubApp({ pultPath, now: () => current, alerts: first.alerts });
+    await firstRun.close();
+
+    // Перезапуск через минуту: простой перед ним помним.
+    current = new Date(firstStart.getTime() + 60_000);
+    const second = recordingAlerts();
+    const secondRun = await makeHubApp({ pultPath, now: () => current, alerts: second.alerts });
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual([]);
+
+    // Молчание при работающем Пульте: 30 секунд до простоя и 4:30 после.
+    current = new Date(firstStart.getTime() + 60_000 + SILENCE_TIMEOUT_MS - 30_000);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    const incidents = listIncidents(secondRun.db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: current.toISOString(),
+      endedAt: null,
+    });
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+  });
+
+  it("два простоя подряд: складывается только время работы Пульта", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    // Сервер замолчал за 3 минуты до простоя Пульта — до падения не хватило.
+    markPultAlive(oldHub, new Date(T0.getTime() + 3 * 60_000));
+    oldHub.close();
+
+    const firstStart = new Date(T0.getTime() + 14 * 60_000);
+    let current = new Date(firstStart);
+    const first = recordingAlerts();
+    const firstRun = await makeHubApp({ pultPath, now: () => current, alerts: first.alerts });
+    // Пульт проработал 1.5 минуты (heartbeat до 10:15) и снова упал.
+    markPultAlive(firstRun.hub, new Date(T0.getTime() + 15 * 60_000));
+    await firstRun.close();
+
+    // Второй простой, 3 минуты: между простоями Пульт работал только минуту.
+    current = new Date(T0.getTime() + 18 * 60_000);
+    const second = recordingAlerts();
+    const secondRun = await makeHubApp({ pultPath, now: () => current, alerts: second.alerts });
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual([]);
+
+    // 3 минуты до простоя, минута между ними и ещё минута — всего пять (T0+19м).
+    current = new Date(T0.getTime() + 19 * 60_000 - 1000);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    current = new Date(T0.getTime() + 19 * 60_000);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    const incidents = listIncidents(secondRun.db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: current.toISOString(),
+      endedAt: null,
+    });
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+    await secondRun.close();
+  });
+
+  it("время первого простоя не засчитывается серверу после второго", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 60_000));
+    oldHub.close();
+
+    // Первый рестарт в T0+8м, работа 3 минуты до T0+11м, простой 3 минуты.
+    const firstStart = new Date(T0.getTime() + 8 * 60_000);
+    let current = new Date(firstStart);
+    const first = recordingAlerts();
+    const firstRun = await makeHubApp({ pultPath, now: () => current, alerts: first.alerts });
+    markPultAlive(firstRun.hub, new Date(T0.getTime() + 11 * 60_000));
+    await firstRun.close();
+
+    // Второй запуск в T0+14м: Пульт проработал без замера 1 + 3 минуты.
+    current = new Date(T0.getTime() + 14 * 60_000);
+    const second = recordingAlerts();
+    const secondRun = await makeHubApp({ pultPath, now: () => current, alerts: second.alerts });
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual([]);
+
+    // Пятая минута набирается в T0+15м.
+    current = new Date(T0.getTime() + 15 * 60_000);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    const incidents = listIncidents(secondRun.db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: current.toISOString(),
+      endedAt: null,
+    });
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+    await secondRun.close();
+  });
+
+  it("второй простой после спокойной работы: живой сервер упавшим не считается", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 60_000));
+    oldHub.close();
+
+    // Первый запуск в T0+8м, работа 6 минут, свежий замер в T0+13м.
+    const firstStart = new Date(T0.getTime() + 8 * 60_000);
+    let current = new Date(firstStart);
+    const first = recordingAlerts();
+    const firstRun = await makeHubApp({ pultPath, now: () => current, alerts: first.alerts });
+    insertMeasurement(firstRun.db, {
+      id: "m1",
+      resourceId: "srv",
+      measuredAt: new Date(T0.getTime() + 13 * 60_000).toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    markPultAlive(firstRun.hub, new Date(T0.getTime() + 14 * 60_000));
+    await firstRun.close();
+
+    // Второй простой T0+14м…T0+18м.
+    current = new Date(T0.getTime() + 18 * 60_000);
+    const second = recordingAlerts();
+    const secondRun = await makeHubApp({ pultPath, now: () => current, alerts: second.alerts });
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(listIncidents(secondRun.db)).toEqual([]);
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual([]);
+
+    // Минута до простоя и четыре после: происшествие в T0+22м.
+    current = new Date(T0.getTime() + 22 * 60_000);
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    const incidents = listIncidents(secondRun.db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: current.toISOString(),
+      endedAt: null,
+    });
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+    await secondRun.close();
+  });
+
+  it("сервер не вернулся после простоя: быстрый перезапуск не сдвигает время падения", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 30_000));
+    oldHub.close();
+
+    const firstStart = new Date(T0.getTime() + 30_000 + 7 * 60_000);
+    let current = new Date(firstStart);
+    const first = recordingAlerts();
+    const firstRun = await makeHubApp({ pultPath, now: () => current, alerts: first.alerts });
+    // Пульт проработал 6 минут, последняя отметка — за 30 секунд до остановки.
+    markPultAlive(firstRun.hub, new Date(firstStart.getTime() + 6 * 60_000 - 30_000));
+    await firstRun.close();
+
+    // Время падения — внутри работы после простоя, а не T0+5м во время него.
+    current = new Date(firstStart.getTime() + 6 * 60_000);
+    const second = recordingAlerts();
+    const secondRun = await makeHubApp({ pultPath, now: () => current, alerts: second.alerts });
+    const incidents = listIncidents(secondRun.db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: new Date(firstStart.getTime() + SILENCE_TIMEOUT_MS - 30_000).toISOString(),
+      endedAt: null,
+    });
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(second.titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+    await secondRun.close();
+  });
+
+  it("сервер молчит 5 минут после запуска Пульта: одно происшествие и одна тревога", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 30_000));
+    oldHub.close();
+
+    const restartedAt = new Date(T0.getTime() + 30_000 + 7 * 60_000);
+    let current = new Date(restartedAt);
+    const { titles, alerts } = recordingAlerts();
+    const { app, db } = await makeHubApp({ pultPath, now: () => current, alerts });
+
+    await runAlertTick(db, current, app.pultAlerts);
+    expect(listIncidents(db)).toEqual([]);
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual([]);
+
+    // Ещё 30 секунд сервер молчал до простоя, поэтому порог — 4:30 после запуска.
+    current = new Date(restartedAt.getTime() + SILENCE_TIMEOUT_MS - 31_000);
+    await runAlertTick(db, current, app.pultAlerts);
+    expect(listIncidents(db)).toEqual([]);
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual([]);
+
+    const fellAt = new Date(restartedAt.getTime() + SILENCE_TIMEOUT_MS - 30_000);
+    current = new Date(restartedAt.getTime() + SILENCE_TIMEOUT_MS);
+    await runAlertTick(db, current, app.pultAlerts);
+    const incidents = listIncidents(db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: fellAt.toISOString(),
+      endedAt: null,
+    });
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+  });
+
+  it("сервер, упавший до простоя Пульта, остаётся упавшим с прежним временем начала", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 7 * 60_000));
+    oldHub.close();
+
+    const restartedAt = new Date(T0.getTime() + 14 * 60_000);
+    const current = restartedAt;
+    const { titles, alerts } = recordingAlerts();
+    const { app, db } = await makeHubApp({ pultPath, now: () => current, alerts });
+    const incidents = listIncidents(db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      kind: "server",
+      resourceId: "srv",
+      startedAt: new Date(T0.getTime() + SILENCE_TIMEOUT_MS).toISOString(),
+      endedAt: null,
+    });
+    await runAlertTick(db, current, app.pultAlerts);
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+  });
+
+  it("тревога ушла, а отметка жизни отстала на минуту: после простоя нет ложного «снова отвечает»", async () => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+
+    let current = new Date(T0.getTime() + 60_000);
+    const { titles, alerts } = recordingAlerts();
+    const firstRun = await makeHubApp({ pultPath, now: () => current, alerts });
+    markPultAlive(firstRun.hub, new Date(T0.getTime() + SILENCE_TIMEOUT_MS - 10_000));
+    current = new Date(T0.getTime() + SILENCE_TIMEOUT_MS);
+    await runAlertTick(firstRun.db, current, firstRun.app.pultAlerts);
+    await firstRun.close();
+
+    current = new Date(T0.getTime() + 15 * 60_000);
+    const secondRun = await makeHubApp({ pultPath, now: () => current, alerts });
+    await runAlertTick(secondRun.db, current, secondRun.app.pultAlerts);
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual(["Сервер не отвечает"]);
+    const incidents = listIncidents(secondRun.db);
+    expect(incidents).toHaveLength(1);
+    expect(incidents[0]).toMatchObject({
+      startedAt: new Date(T0.getTime() + SILENCE_TIMEOUT_MS).toISOString(),
+      endedAt: null,
+    });
+    await secondRun.close();
+  });
+
+  it.each([
+    ["падает по кругу: запуск раз в минуту, живёт 2 секунды", 6, 58_000, 2_000],
+    ["три простоя по 100 секунд, между ними 10 секунд работы", 3, 100_000, 10_000],
+  ])("серия коротких перезапусков (%s): живой сервер не падает", async (_name, starts, downMs, upMs) => {
+    const pultPath = tempDbFile();
+    const seed = openDb(pultPath);
+    upsertResource(seed, server("srv", "FirstVDS"));
+    insertMeasurement(seed, {
+      id: "m0",
+      resourceId: "srv",
+      measuredAt: T0.toISOString(),
+      cpuPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 10,
+      containers: null,
+      startedAt: null,
+      rebootPending: false,
+    });
+    seed.close();
+    const oldHub = openHubDb(hubDbPath(pultPath));
+    markPultAlive(oldHub, new Date(T0.getTime() + 5_000));
+    oldHub.close();
+
+    let current = new Date(T0.getTime() + 5_000);
+    const { titles, alerts } = recordingAlerts();
+    for (let start = 0; start <= starts; start += 1) {
+      current = new Date(current.getTime() + downMs);
+      const run = await makeHubApp({ pultPath, now: () => current, alerts });
+      current = new Date(current.getTime() + (start === starts ? 60_000 : upMs));
+      await runAlertTick(run.db, current, run.app.pultAlerts);
+      expect(listIncidents(run.db)).toEqual([]);
+      await run.close();
+    }
+    expect(titles.filter((title) => !title.includes("плат"))).toEqual([]);
   });
 
   it("старше месяца сворачивает поминутные в почасовые, старше года удаляет; повтор идемпотентен", () => {

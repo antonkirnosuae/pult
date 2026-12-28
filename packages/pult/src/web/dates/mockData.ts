@@ -432,7 +432,7 @@ export function mockState(kind: MockKind = "day"): PultStateResponse {
   if (kind === "empty") {
     return {
       resources: [],
-      projects: PROJECTS,
+      projects: [],
       measurements: [],
       checks: [],
       modelLimits: [],

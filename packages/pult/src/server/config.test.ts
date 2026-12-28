@@ -15,7 +15,7 @@ describe("server/config", () => {
   it("дефолты без настроек входа не дают серверу стартовать и говорят, чего не хватает", () => {
     expect(() => defaultConfig({})).toThrow(/PULT_OWNER_SUB/);
     expect(() => defaultConfig({})).toThrow(/PULT_OIDC_CLIENT_ID/);
-    expect(() => defaultConfig({})).toThrow(/PULT_OIDC_CLIENT_SECRET/);
+    expect(() => defaultConfig({})).not.toThrow(/PULT_OIDC_CLIENT_SECRET/);
     const lenient = defaultConfig({}, { requireAuth: false });
     expect(lenient).toMatchObject({
       host: "127.0.0.1",
@@ -75,23 +75,22 @@ describe("server/config", () => {
     });
   });
 
-  it("по отдельности называет каждую пропущенную настройку (пустая строка = не задано)", () => {
+  it("по отдельности называет каждую пропущенную настройку (пустая строка = не задано), секрет OIDC необязателен", () => {
     expect(() =>
       defaultConfig({ PULT_OIDC_CLIENT_ID: "id", PULT_OIDC_CLIENT_SECRET: "sec" }),
     ).toThrow(/PULT_OWNER_SUB/);
     expect(() =>
       defaultConfig({ ...AUTH_ENV, PULT_OIDC_CLIENT_ID: "   " }),
     ).toThrow(/PULT_OIDC_CLIENT_ID/);
-    expect(() =>
-      defaultConfig({ ...AUTH_ENV, PULT_OIDC_CLIENT_SECRET: "" }),
-    ).toThrow(/PULT_OIDC_CLIENT_SECRET/);
+    const noSecret = defaultConfig({ ...AUTH_ENV, PULT_OIDC_CLIENT_SECRET: "" });
+    expect(noSecret.oidcClientSecret).toBe("");
     try {
       defaultConfig({ PULT_OWNER_SUB: "owner" });
       throw new Error("должно было упасть");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       expect(message).toContain("PULT_OIDC_CLIENT_ID");
-      expect(message).toContain("PULT_OIDC_CLIENT_SECRET");
+      expect(message).not.toContain("PULT_OIDC_CLIENT_SECRET");
       expect(message).not.toContain("PULT_OWNER_SUB");
     }
   });

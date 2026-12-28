@@ -53,6 +53,7 @@ import {
   type PendingResourceCreate,
 } from "../resource";
 import { usePult } from "../pultContext";
+import { FirstRunAi } from "./FirstRunAi";
 
 export type DatesViewProps = {
   state: PultStateResponse;
@@ -684,7 +685,67 @@ function parseAmount(raw: string): { price: number; currency: Currency } | null 
   return Number.isFinite(price) && price >= 0 ? { price, currency } : null;
 }
 
-function FirstRun({
+function FirstRunLanding({
+  phone,
+  onAi,
+  onManual,
+}: {
+  phone: boolean;
+  onAi: () => void;
+  onManual: () => void;
+}) {
+  const width = typeof window !== "undefined" ? window.innerWidth : 390;
+  const desktopLines = useMemo(() => emptyDesktopLines(), []);
+  const desktopAxisX = width < 1024 ? 16 + Math.min(504, width * 0.42) : 564;
+  if (phone) {
+    return (
+      <div className="connect-flow s1">
+        <div className="fb">
+          <h2>Пока пусто</h2>
+          <p className="ld">
+            Здесь появятся серверы, домены и оплаты. ИИ сам найдёт ваши проекты и серверы и
+            заведёт их здесь.
+          </p>
+          <div className="bt">
+            <button className="pill main lg" type="button" onClick={onAi}>
+              Подключить ИИ
+            </button>
+            <button className="pill lg" type="button" onClick={onManual}>
+              Добавить самому
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <Strand lines={desktopLines} axisX={desktopAxisX} />
+      <div className="connect-landing">
+        <div className="lgd">
+          <div>
+            <h1>Пока пусто</h1>
+            <p>Здесь появятся серверы, домены и оплаты</p>
+          </div>
+          <i></i>
+          <div>
+            <p className="ld2">ИИ сам найдёт ваши проекты и серверы и заведёт их здесь</p>
+            <div className="bt">
+              <button className="pill main lg" type="button" onClick={onAi}>
+                Подключить ИИ
+              </button>
+              <button className="pill lg" type="button" onClick={onManual}>
+                Добавить самому
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ManualAdd({
   state,
   phone,
   initialResourceId,
@@ -930,9 +991,6 @@ function FirstRun({
   return (
     <>
       {!phone ? <Strand lines={desktopLines} axisX={desktopAxisX} /> : null}
-      <header className="top">
-        <h1>Пульт</h1>
-      </header>
       <div className="axis first">
         <section className="past">
           <h2 className="huge">Добавить</h2>
@@ -1019,9 +1077,44 @@ function FirstRun({
 
 /** Первый запуск: пусто или единственный ещё не подключённый сервер-заглушка. */
 export function isFirstRunState(state: PultStateResponse): boolean {
+  // Появился проект — ИИ уже начал заводить записи, показываем обычный экран
+  // даже если ресурсов ещё нет.
+  if (state.projects.length > 0) return false;
   if (state.resources.length === 0) return true;
   if (state.resources.length !== 1) return false;
   return isPlaceholderServer(state, state.resources[0]!);
+}
+
+function FirstRun({
+  state,
+  phone,
+  initialResourceId,
+  onRefresh,
+}: {
+  state: PultStateResponse;
+  phone: boolean;
+  initialResourceId: string | null;
+  onRefresh?: () => unknown;
+}) {
+  const [step, setStep] = useState<"landing" | "ai" | "manual">("landing");
+  if (step === "ai") return <FirstRunAi />;
+  if (step === "manual") {
+    return (
+      <ManualAdd
+        state={state}
+        phone={phone}
+        initialResourceId={initialResourceId}
+        {...(onRefresh ? { onRefresh } : {})}
+      />
+    );
+  }
+  return (
+    <FirstRunLanding
+      phone={phone}
+      onAi={() => setStep("ai")}
+      onManual={() => setStep("manual")}
+    />
+  );
 }
 
 export function DatesView(props: DatesViewProps) {

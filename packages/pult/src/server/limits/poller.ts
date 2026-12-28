@@ -1,6 +1,9 @@
 import { withBalanceDue, type Currency, type Resource } from "../../contract/index.js";
 import { withTransaction, type PultDb } from "../db.js";
+import type { HubDb } from "../hub.js";
 import { listResources, upsertResource } from "../resources.repo.js";
+import { openSpaceTargets } from "../space-jobs.js";
+import type { Spaces } from "../spaces.js";
 import { deleteModelLimitsExcept, upsertModelLimit } from "../telemetry.repo.js";
 import { readLimitsEnv, type LimitsEnv, type TeamClaudeEnv, type TimewebEnv } from "./env.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
@@ -17,7 +20,12 @@ export type LimitsPollResult = {
 };
 
 export type LimitsPollerOptions = {
-  db: PultDb;
+  /** Одна база (совместимость и тесты). */
+  db?: PultDb;
+  /** Все пространства из hub; ключи окружения — только для владельца. */
+  hub?: HubDb;
+  spaces?: Spaces;
+  ownerSub?: string;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   now?: () => Date;
@@ -26,7 +34,10 @@ export type LimitsPollerOptions = {
   logger?: Pick<Console, "warn">;
 };
 
-export type LimitsPollerExtraOptions = Omit<LimitsPollerOptions, "db" | "now">;
+export type LimitsPollerExtraOptions = Omit<
+  LimitsPollerOptions,
+  "db" | "now" | "hub" | "spaces" | "ownerSub"
+>;
 
 export type LimitsPoller = {
   pollOnce(): Promise<LimitsPollResult>;
@@ -36,6 +47,7 @@ export type LimitsPoller = {
 };
 
 const CURRENCIES: readonly Currency[] = ["RUB", "USD", "EUR"];
+const NO_LIMITS_ENV: LimitsEnv = { teamclaude: null, timeweb: null };
 
 function intervalFromEnv(env: NodeJS.ProcessEnv): number {
   const raw = env.PULT_LIMITS_INTERVAL_MS;
@@ -89,8 +101,19 @@ function errorReason(error: unknown): string {
   return "неизвестная ошибка";
 }
 
+function mergeResults(results: readonly LimitsPollResult[]): LimitsPollResult {
+  let teamclaude: LimitsSourceState = "disabled";
+  let timeweb: LimitsSourceState = "disabled";
+  for (const result of results) {
+    if (result.teamclaude === "error") teamclaude = "error";
+    else if (result.teamclaude === "ok" && teamclaude !== "error") teamclaude = "ok";
+    if (result.timeweb === "error") timeweb = "error";
+    else if (result.timeweb === "ok" && timeweb !== "error") timeweb = "ok";
+  }
+  return { teamclaude, timeweb };
+}
+
 export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
-  const db = options.db;
   const env = options.env ?? process.env;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const now = options.now ?? (() => new Date());
@@ -100,7 +123,11 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight: Promise<LimitsPollResult> | null = null;
 
-  async function pollTeamClaude(config: TeamClaudeEnv, nowDate: Date): Promise<void> {
+  async function pollTeamClaude(
+    db: PultDb,
+    config: TeamClaudeEnv,
+    nowDate: Date,
+  ): Promise<void> {
     const body = await fetchJson(
       fetchImpl,
       config.url,
@@ -139,7 +166,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
     });
   }
 
-  async function pollTimeweb(config: TimewebEnv, nowDate: Date): Promise<void> {
+  async function pollTimeweb(db: PultDb, config: TimewebEnv, nowDate: Date): Promise<void> {
     const body = await fetchJson(
       fetchImpl,
       config.url,
@@ -170,9 +197,13 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
     });
   }
 
-  async function runPoll(): Promise<LimitsPollResult> {
-    const config: LimitsEnv = readLimitsEnv(env);
-    const nowDate = now();
+  async function pollDb(
+    db: PultDb,
+    config: LimitsEnv,
+    nowDate: Date,
+    context?: string,
+  ): Promise<LimitsPollResult> {
+    const prefix = context ? `[pult/limits] ${context}: ` : "[pult/limits] ";
     const result: LimitsPollResult = {
       teamclaude: config.teamclaude ? "ok" : "disabled",
       timeweb: config.timeweb ? "ok" : "disabled",
@@ -181,27 +212,60 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
     if (config.teamclaude) {
       const teamConfig = config.teamclaude;
       tasks.push(
-        pollTeamClaude(teamConfig, nowDate).catch((error: unknown) => {
+        pollTeamClaude(db, teamConfig, nowDate).catch((error: unknown) => {
           result.teamclaude = "error";
-          logger.warn(
-            `[pult/limits] TeamClaude: ${errorReason(error)}; прежние данные остаются`,
-          );
+          logger.warn(`${prefix}TeamClaude: ${errorReason(error)}; прежние данные остаются`);
         }),
       );
     }
     if (config.timeweb) {
       const timewebConfig = config.timeweb;
       tasks.push(
-        pollTimeweb(timewebConfig, nowDate).catch((error: unknown) => {
+        pollTimeweb(db, timewebConfig, nowDate).catch((error: unknown) => {
           result.timeweb = "error";
-          logger.warn(
-            `[pult/limits] Timeweb: ${errorReason(error)}; прежние данные остаются`,
-          );
+          logger.warn(`${prefix}Timeweb: ${errorReason(error)}; прежние данные остаются`);
         }),
       );
     }
     await Promise.all(tasks);
     return result;
+  }
+
+  async function runPoll(): Promise<LimitsPollResult> {
+    const nowDate = now();
+    if (options.hub && options.spaces) {
+      const { targets, failures } = openSpaceTargets({
+        hub: options.hub,
+        spaces: options.spaces,
+        ownerSub: options.ownerSub ?? "",
+      });
+      for (const failure of failures) {
+        logger.warn(`[pult/limits] пространство ${failure.spaceId}: база недоступна`);
+      }
+      const envConfig = readLimitsEnv(env);
+      // Общие ключи TeamClaude/Timeweb действуют только в пространстве
+      // владельца; остальным пространствам источники не полагаются.
+      const results = await Promise.all(
+        targets.map((target) =>
+          pollDb(
+            target.db,
+            target.isOwner ? envConfig : NO_LIMITS_ENV,
+            nowDate,
+            `пространство ${target.spaceId}`,
+          ).catch((error: unknown) => {
+            logger.warn(
+              `[pult/limits] пространство ${target.spaceId}: ${errorReason(error)}; прежние данные остаются`,
+            );
+            return { teamclaude: "error", timeweb: "error" } satisfies LimitsPollResult;
+          }),
+        ),
+      );
+      return mergeResults(results);
+    }
+    if (!options.db) {
+      return { teamclaude: "disabled", timeweb: "disabled" };
+    }
+    return pollDb(options.db, readLimitsEnv(env), nowDate);
   }
 
   function pollOnce(): Promise<LimitsPollResult> {

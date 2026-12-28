@@ -80,7 +80,7 @@ export type OidcClient = {
     redirectUri: string;
     codeVerifier: string;
     clientId: string;
-    clientSecret: string;
+    clientSecret?: string | null;
   }): Promise<{ idToken: string }>;
   verifyIdToken(input: {
     idToken: string;
@@ -136,7 +136,7 @@ export function createOidcClient(issuer: string): OidcClient {
     redirectUri: string;
     codeVerifier: string;
     clientId: string;
-    clientSecret: string;
+    clientSecret?: string | null;
   }): Promise<{ idToken: string }> {
     const endpoints = await discover();
     // client_id в теле обязателен всегда (get_sso_guide), даже вместе с секретом.
@@ -145,9 +145,11 @@ export function createOidcClient(issuer: string): OidcClient {
       code: input.code,
       redirect_uri: input.redirectUri,
       client_id: input.clientId,
-      client_secret: input.clientSecret,
       code_verifier: input.codeVerifier,
     });
+    // Публичный клиент (PKCE) без секрета: поле не отправляем вовсе, а не пустым.
+    const clientSecret = input.clientSecret?.trim();
+    if (clientSecret) body.set("client_secret", clientSecret);
     const response = await fetchOrUnavailable(
       endpoints.tokenEndpoint,
       {

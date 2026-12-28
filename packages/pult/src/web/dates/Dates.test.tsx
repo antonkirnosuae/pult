@@ -76,6 +76,17 @@ function renderDates(
   return { ...result, openPanel };
 }
 
+/** Первый вход: с макета «Пока пусто» нажимаем «Добавить самому» и попадаем в старую форму. */
+function renderManualAdd(
+  state: PultStateResponse,
+  options: Parameters<typeof renderDates>[1] = {},
+) {
+  const result = renderDates(state, options);
+  const add = screen.queryByRole("button", { name: "Добавить самому" });
+  if (add) fireEvent.click(add);
+  return result;
+}
+
 function jsonResponse(status: number, body: unknown): Response {
   return {
     status,
@@ -370,10 +381,12 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const { container } = renderDates(mockState("empty"));
-    expect(container.querySelector("header.top")?.textContent).toBe("Пульт");
-    expect(container.querySelector("h2.huge")?.textContent).toBe("Добавить");
+    expect(screen.getByRole("heading", { name: "Пока пусто" })).toBeTruthy();
+    expect(screen.getByText("ИИ сам найдёт ваши проекты и серверы и заведёт их здесь")).toBeTruthy();
     // Автоматически сервер не создаётся — только по явному действию.
     expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Добавить самому" }));
+    expect(container.querySelector("h2.huge")?.textContent).toBe("Добавить");
     fireEvent.click(screen.getByRole("button", { name: /Получить команду/ }));
     expect(await screen.findByText(installCommand)).toBeTruthy();
     expect(container.querySelector(".cmd code")?.textContent).toBe(installCommand);
@@ -426,7 +439,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
       ownership: "own",
       projectIds: [],
     });
-    const { container } = renderDates({ ...base, resources: [placeholder] });
+    const { container } = renderManualAdd({ ...base, resources: [placeholder] });
     expect(container.querySelector("h2.huge")?.textContent).toBe("Добавить");
     // Выпуск ключа отзывает прежний, поэтому сам по себе он не происходит.
     expect(fetchMock).not.toHaveBeenCalled();
@@ -484,7 +497,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
           : jsonResponse(201, { installCommand }),
       ),
     );
-    renderDates(mockState("empty"));
+    renderManualAdd(mockState("empty"));
     fireEvent.click(screen.getByRole("button", { name: /Получить команду/ }));
     expect(await screen.findByText(installCommand)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
@@ -509,7 +522,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderDates(mockState("empty"));
+    renderManualAdd(mockState("empty"));
     fireEvent.click(screen.getByRole("button", { name: /Получить команду/ }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Не удалось получить команду подключения",
@@ -563,7 +576,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    renderDates(empty, { onRefresh });
+    renderManualAdd(empty, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Получить команду/ }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Не удалось получить команду подключения",
@@ -620,7 +633,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    renderDates(empty, { onRefresh });
+    renderManualAdd(empty, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Получить команду/ }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Не удалось получить команду подключения",
@@ -648,7 +661,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    const { container } = renderDates(mockState("empty"), { onRefresh });
+    const { container } = renderManualAdd(mockState("empty"), { onRefresh });
 
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
     expect(fetchMock).not.toHaveBeenCalled();
@@ -712,7 +725,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    const { container } = renderDates(empty, { onRefresh });
+    const { container } = renderManualAdd(empty, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
     const inputs = [...container.querySelectorAll<HTMLInputElement>(".next input")];
     fireEvent.change(inputs[0]!, { target: { value: "taskless.ru" } });
@@ -767,7 +780,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    const { container } = renderDates(empty, { onRefresh });
+    const { container } = renderManualAdd(empty, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
     const inputs = [...container.querySelectorAll<HTMLInputElement>(".next input")];
     fireEvent.change(inputs[0]!, { target: { value: "taskless.ru" } });
@@ -801,7 +814,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
         return Promise.resolve(jsonResponse(404, { error: "not_found" }));
       });
       vi.stubGlobal("fetch", fetchMock);
-      const { container } = renderDates(mockState("empty"));
+      const { container } = renderManualAdd(mockState("empty"));
       fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
       const inputs = [...container.querySelectorAll<HTMLInputElement>(".next input")];
       fireEvent.change(inputs[0]!, { target: { value: "taskless.ru" } });
@@ -830,7 +843,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
     const state = mockState("empty");
-    const { container } = renderDates(state, { onRefresh });
+    const { container } = renderManualAdd(state, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Баланс/ }));
     const inputs = [...container.querySelectorAll<HTMLInputElement>(".next input")];
     fireEvent.change(inputs[0]!, { target: { value: "Deepgram" } });
@@ -868,7 +881,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
       return jsonResponse(404, { error: "not_found" });
     });
     vi.stubGlobal("fetch", fetchMock);
-    renderDates(mockState("empty"));
+    renderManualAdd(mockState("empty"));
 
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
     fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
@@ -893,7 +906,7 @@ describe("вид «Сроки»: данные из rows(...)", () => {
     vi.stubGlobal("navigator", {
       clipboard: { writeText: vi.fn(async () => Promise.reject(new Error("denied"))) },
     });
-    renderDates(mockState("empty"));
+    renderManualAdd(mockState("empty"));
     fireEvent.click(screen.getByRole("button", { name: /Получить команду/ }));
     await screen.findByText(installCommand);
     fireEvent.click(screen.getByRole("button", { name: /Скопировать/ }));
@@ -1412,7 +1425,7 @@ describe("вид «Сроки»: общая панель ресурса", () => 
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    const { container } = renderDates(empty, { onRefresh });
+    const { container } = renderManualAdd(empty, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
     const inputs = [...container.querySelectorAll<HTMLInputElement>(".next input")];
     fireEvent.change(inputs[0]!, { target: { value: "taskless.ru" } });
@@ -1473,7 +1486,7 @@ describe("вид «Сроки»: общая панель ресурса", () => 
     });
     vi.stubGlobal("fetch", fetchMock);
     const onRefresh = vi.fn();
-    const { container } = renderDates(empty, { onRefresh });
+    const { container } = renderManualAdd(empty, { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: /Домен/ }));
     const inputs = [...container.querySelectorAll<HTMLInputElement>(".next input")];
     fireEvent.change(inputs[0]!, { target: { value: "taskless.ru" } });

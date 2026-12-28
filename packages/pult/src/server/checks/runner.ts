@@ -21,6 +21,66 @@ export const DOMAIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const SITE_FAILURES_BEFORE_INCIDENT = 3;
 export const SITE_TIMEOUT_MS = 10_000;
 export const DOMAIN_TIMEOUT_MS = 10_000;
+/**
+ * Общий предел одновременных сетевых проверок на весь процесс (все
+ * пространства вместе): на сервере 1 ГБ, и у каждого человека свои сайты.
+ */
+export const MAX_CONCURRENT_NETWORK_CHECKS = 4;
+
+let activeNetworkChecks = 0;
+/** Очередь ждущих слотов по пространствам: внутри пространства FIFO. */
+const networkWaiters = new Map<string, Array<() => void>>();
+/** Номер последнего обслуживания пространства: место отдаём давно не обслуженному. */
+const networkLastServed = new Map<string, number>();
+let networkServeCounter = 0;
+
+function markNetworkServed(spaceId: string): void {
+  networkServeCounter += 1;
+  networkLastServed.set(spaceId, networkServeCounter);
+}
+
+function acquireNetworkSlot(spaceId: string): Promise<void> {
+  if (activeNetworkChecks < MAX_CONCURRENT_NETWORK_CHECKS) {
+    activeNetworkChecks += 1;
+    markNetworkServed(spaceId);
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const queue = networkWaiters.get(spaceId);
+    if (queue) queue.push(resolve);
+    else networkWaiters.set(spaceId, [resolve]);
+  });
+}
+
+function releaseNetworkSlot(): void {
+  let chosen: string | null = null;
+  let chosenServed = Number.POSITIVE_INFINITY;
+  for (const spaceId of networkWaiters.keys()) {
+    const served = networkLastServed.get(spaceId) ?? 0;
+    if (served < chosenServed) {
+      chosen = spaceId;
+      chosenServed = served;
+    }
+  }
+  if (chosen === null) {
+    activeNetworkChecks = Math.max(0, activeNetworkChecks - 1);
+    return;
+  }
+  const queue = networkWaiters.get(chosen)!;
+  const next = queue.shift()!;
+  if (queue.length === 0) networkWaiters.delete(chosen);
+  markNetworkServed(chosen);
+  next();
+}
+
+async function withNetworkSlot<T>(spaceId: string, fn: () => Promise<T>): Promise<T> {
+  await acquireNetworkSlot(spaceId);
+  try {
+    return await fn();
+  } finally {
+    releaseNetworkSlot();
+  }
+}
 
 export type SiteProbeFn = (
   url: string,
@@ -31,6 +91,8 @@ export type RdapFn = (domain: string, timeoutMs: number) => Promise<unknown>;
 
 export type ChecksRunnerOptions = {
   db: PultDb;
+  /** Пространство раннера: общая очередь сети отдаёт места по кругу между пространствами. */
+  spaceId?: string;
   now?: () => Date;
   probeSite?: SiteProbeFn;
   fetchWhois?: WhoisFn;
@@ -221,6 +283,7 @@ function incidentsForSite(
 
 export class ChecksRunner {
   private readonly db: PultDb;
+  private readonly spaceId: string;
   private readonly now: () => Date;
   private readonly probe: SiteProbeFn;
   private readonly whois: WhoisFn;
@@ -233,6 +296,7 @@ export class ChecksRunner {
 
   constructor(options: ChecksRunnerOptions) {
     this.db = options.db;
+    this.spaceId = options.spaceId ?? "default";
     this.now = options.now ?? (() => new Date());
     this.probe = options.probeSite ?? ((url, { timeoutMs }) => probeSite(url, { timeoutMs }));
     this.whois =
@@ -264,7 +328,9 @@ export class ChecksRunner {
         const check = ensureSiteCheck(this.db, resource, target);
         let result: SiteProbeResult;
         try {
-          result = await this.probe(target, { timeoutMs: this.siteTimeoutMs });
+          result = await withNetworkSlot(this.spaceId, () =>
+            this.probe(target, { timeoutMs: this.siteTimeoutMs }),
+          );
         } catch (error) {
           result = {
             ok: false,
@@ -380,11 +446,15 @@ export class ChecksRunner {
         let error: string | null = null;
         try {
           if (source === "whois") {
-            const text = await this.whois(target, this.domainTimeoutMs);
+            const text = await withNetworkSlot(this.spaceId, () =>
+              this.whois(target, this.domainTimeoutMs),
+            );
             paidUntil = parseWhoisPaidTill(text);
             if (paidUntil === null) error = "whois: срок не найден в ответе";
           } else {
-            const data = await this.rdap(target, this.domainTimeoutMs);
+            const data = await withNetworkSlot(this.spaceId, () =>
+              this.rdap(target, this.domainTimeoutMs),
+            );
             paidUntil = parseRdapExpiration(data);
             if (paidUntil === null) error = "RDAP: срок не найден в ответе";
           }

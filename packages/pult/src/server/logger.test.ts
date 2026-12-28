@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { buildApp, openDb } from "./app.js";
@@ -60,5 +63,42 @@ describe("server/logger: ошибки 500 в журнале", () => {
     expect(journal).not.toContain("cookie");
     expect(journal).not.toContain("authorization");
     expect(stripQueryString("/api/state?secret=1")).toBe("/api/state");
+  });
+});
+
+describe("server/logger: коды приглашений", () => {
+  it("запросы /invite/<код> и /auth/invite/<код> при включённом журнале: кода в журнале нет", async () => {
+    const chunks: string[] = [];
+    const stream = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(String(chunk));
+        callback();
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "pult-log-web-"));
+    writeFileSync(join(dir, "index.html"), '<!doctype html><div id="root"></div>');
+    const db = openDb(":memory:");
+    const app = await buildApp({
+      db,
+      config: { ...AUTH, version: "1.0.0", webDir: dir },
+      logger: { level: "info", stream },
+      getSession: () => {
+        throw new Error("сессия сломана");
+      },
+    });
+    try {
+      const code = "invite_code_secret_1234567890";
+      const invitePage = await app.inject({ method: "GET", url: `/invite/${code}` });
+      expect(invitePage.statusCode).toBe(500);
+      app.pultHub.raw.exec("DROP TABLE invitations");
+      const inviteStatus = await app.inject({ method: "GET", url: `/auth/invite/${code}` });
+      expect(inviteStatus.statusCode).toBe(500);
+    } finally {
+      await app.close().catch(() => {});
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const journal = chunks.join("");
+    expect(journal).toContain("GET");
+    expect(journal).not.toContain("invite_code_secret_1234567890");
   });
 });

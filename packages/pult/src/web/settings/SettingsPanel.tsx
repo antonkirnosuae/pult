@@ -15,13 +15,15 @@ import {
   daysLabel,
   settingsSchema,
   type AlertSettings,
-  type Settings,
   type Thresholds,
 } from "../../contract/index";
 import { Icon } from "../icons";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
-import type { PultStateController, PultStateResponse } from "../state";
+import type { PultSettings, PultStateController, PultStateResponse } from "../state";
 import type { ThemePreference } from "./theme";
+import { AiSettingsSection } from "./AiSettings";
+import { AlertChannelSection } from "./AlertChannel";
+import { InvitesSection } from "./Invites";
 
 export type SettingsPatch = {
   thresholds?: Partial<Thresholds>;
@@ -86,7 +88,7 @@ type SettingsSaveCoordinator = {
   latestResponseSeq: number;
   pending: Set<number>;
   queue: Promise<void>;
-  confirmed: Settings | null;
+  confirmed: PultSettings | null;
   batchFailed: boolean;
   error: string | null;
   listeners: Set<() => void>;
@@ -147,15 +149,49 @@ function validatePatch(patch: SettingsPatch): string | null {
   return null;
 }
 
-function mergeSettings(current: Settings, patch: SettingsPatch): Settings {
-  return settingsSchema.parse({
+// settingsSchema не знает про webhookSource/webhookConfigured: это поля
+// ответа API, а не хранимых настроек. Без них снимок после любого PUT терял
+// источник канала, и повторно открытые настройки показывали «Пока никуда».
+function channelFields(
+  raw: Record<string, unknown>,
+  fallback: PultSettings,
+): Pick<PultSettings, "webhookConfigured" | "webhookSource"> {
+  const fields: Pick<PultSettings, "webhookConfigured" | "webhookSource"> = {};
+  if (
+    raw.webhookSource === "env" ||
+    raw.webhookSource === "space" ||
+    raw.webhookSource === null
+  ) {
+    fields.webhookSource = raw.webhookSource;
+  } else if (fallback.webhookSource !== undefined) {
+    fields.webhookSource = fallback.webhookSource;
+  }
+  if (typeof raw.webhookConfigured === "boolean") {
+    fields.webhookConfigured = raw.webhookConfigured;
+  } else if (fallback.webhookConfigured !== undefined) {
+    fields.webhookConfigured = fallback.webhookConfigured;
+  }
+  return fields;
+}
+
+function mergeSettings(current: PultSettings, patch: SettingsPatch): PultSettings {
+  const parsed = settingsSchema.parse({
     thresholds: { ...current.thresholds, ...(patch.thresholds ?? {}) },
     alerts: { ...current.alerts, ...(patch.alerts ?? {}) },
     showForeign: patch.showForeign ?? current.showForeign,
   });
+  return {
+    ...parsed,
+    ...(current.webhookConfigured !== undefined
+      ? { webhookConfigured: current.webhookConfigured }
+      : {}),
+    ...(current.webhookSource !== undefined
+      ? { webhookSource: current.webhookSource }
+      : {}),
+  };
 }
 
-function parseServerSettings(payload: unknown, fallback: Settings): Settings | null {
+function parseServerSettings(payload: unknown, fallback: PultSettings): PultSettings | null {
   if (!payload || typeof payload !== "object") return null;
   const raw = payload as Record<string, unknown>;
   const full =
@@ -166,7 +202,7 @@ function parseServerSettings(payload: unknown, fallback: Settings): Settings | n
     typeof raw.showForeign === "boolean";
   if (full) {
     const parsed = settingsSchema.safeParse(payload);
-    return parsed.success ? parsed.data : null;
+    return parsed.success ? { ...parsed.data, ...channelFields(raw, fallback) } : null;
   }
   // Частичный ответ (на случай старой ручки) докладываем к подтверждённому
   // состоянию, чтобы не потерять уже сохранённые поля.
@@ -185,16 +221,7 @@ function parseServerSettings(payload: unknown, fallback: Settings): Settings | n
     },
     showForeign: typeof raw.showForeign === "boolean" ? raw.showForeign : fallback.showForeign,
   });
-  return merged.success ? merged.data : null;
-}
-
-function errorReason(payload: unknown, status: number): string {
-  if (payload && typeof payload === "object") {
-    const object = payload as Record<string, unknown>;
-    if (typeof object.error === "string" && object.error.trim()) return object.error;
-    if (typeof object.message === "string" && object.message.trim()) return object.message;
-  }
-  return `сервер ответил ${status}`;
+  return merged.success ? { ...merged.data, ...channelFields(raw, fallback) } : null;
 }
 
 export function SettingsContent({
@@ -204,7 +231,10 @@ export function SettingsContent({
   setMotion,
   theme,
   setTheme,
-}: Omit<SettingsEnv, "openPanel" | "phone">): ReactNode {
+  openPanel,
+}: Omit<SettingsEnv, "openPanel" | "phone"> & {
+  openPanel?: SettingsEnv["openPanel"];
+}): ReactNode {
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
@@ -253,12 +283,12 @@ export function SettingsContent({
     [coordinator],
   );
 
-  const currentSettings = useCallback((): Settings | null => {
+  const currentSettings = useCallback((): PultSettings | null => {
     return controller.getSnapshot().data?.settings ?? initialState?.settings ?? null;
   }, [controller, initialState]);
 
   const applySettings = useCallback(
-    (next: Settings) => {
+    (next: PultSettings) => {
       controller.edit((current) => ({ ...current, settings: next }));
     },
     [controller],
@@ -274,7 +304,7 @@ export function SettingsContent({
         setSettingsError(invalid);
         return;
       }
-      let next: Settings;
+      let next: PultSettings;
       try {
         next = mergeSettings(current, patch);
       } catch {
@@ -299,7 +329,7 @@ export function SettingsContent({
         // После выхода/нового входа запросы прошлой сессии не отправляем и
         // их ответы не применяем: иначе чужой патч или откат затрут сессию.
         if (!isCurrentSession()) return;
-        let parsed: Settings | null = null;
+        let parsed: PultSettings | null = null;
         try {
           const response = await controller.request("/api/settings", {
             method: "PUT",
@@ -367,10 +397,13 @@ export function SettingsContent({
     save({ showForeign: !current.showForeign });
   };
 
-  // Имя вошедшего: единственный источник — /auth/me; ошибка не ломает панель.
+  // Имя вошедшего и признак владельца: единственный источник — /auth/me;
+  // ошибка не ломает панель и не делает гостем владельца.
   const [name, setName] = useState("");
+  const [isOwner, setIsOwner] = useState(false);
   useEffect(() => {
     let alive = true;
+    setIsOwner(false);
     void (async () => {
       try {
         const response = await controller.request("/auth/me", {
@@ -378,64 +411,22 @@ export function SettingsContent({
           headers: { Accept: "application/json" },
         });
         if (!response.ok) return;
-        const payload = (await response.json()) as { name?: unknown } | null;
-        if (alive && payload && typeof payload.name === "string") setName(payload.name);
+        const payload = (await response.json()) as {
+          name?: unknown;
+          isOwner?: unknown;
+        } | null;
+        if (alive && payload) {
+          if (typeof payload.name === "string") setName(payload.name);
+          if (typeof payload.isOwner === "boolean") setIsOwner(payload.isOwner);
+        }
       } catch {
-        // имя не критично для настроек
+        // имя и признак владельца не критичны для остальных настроек
       }
     })();
     return () => {
       alive = false;
     };
   }, [controller]);
-
-  // Проверочное сообщение: «Отправлено» = дошло, иначе показываем причину.
-  const testBusyRef = useRef(false);
-  const [testing, setTesting] = useState(false);
-  const [testSent, setTestSent] = useState(false);
-  const [testError, setTestError] = useState<string | null>(null);
-  const runTest = async () => {
-    if (testBusyRef.current) return;
-    testBusyRef.current = true;
-    setTesting(true);
-    setTestSent(false);
-    setTestError(null);
-    try {
-      const response = await controller.request("/api/alerts/test", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-      });
-      let payload: unknown = null;
-      try {
-        payload = await response.json();
-      } catch {
-        payload = null;
-      }
-      if (!response.ok) {
-        if (mountedRef.current) {
-          setTestError(`Не удалось отправить: ${errorReason(payload, response.status)}`);
-        }
-        return;
-      }
-      const result = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-      const delivered = result.delivered === true || result.ok === true;
-      if (delivered) {
-        if (mountedRef.current) setTestSent(true);
-        return;
-      }
-      const reason =
-        typeof result.error === "string" && result.error.trim()
-          ? result.error
-          : "сообщение не дошло";
-      if (mountedRef.current) setTestError(`Не дошло: ${reason}`);
-    } catch {
-      if (mountedRef.current) setTestError("Не удалось отправить: нет связи");
-    } finally {
-      testBusyRef.current = false;
-      if (mountedRef.current) setTesting(false);
-    }
-  };
 
   // Выход: сервер удаляет сессию, клиент сразу показывает экран входа.
   const logoutBusyRef = useRef(false);
@@ -482,6 +473,26 @@ export function SettingsContent({
         </p>
       ) : null}
 
+      <AiSettingsSection
+        controller={controller}
+        nowIso={state?.now ?? new Date().toISOString()}
+        {...(openPanel ? { openPanel } : {})}
+      />
+
+      <AlertChannelSection
+        controller={controller}
+        nowIso={state?.now ?? new Date().toISOString()}
+        settings={settings}
+      />
+
+      {isOwner ? (
+        <InvitesSection
+          controller={controller}
+          nowIso={state?.now ?? new Date().toISOString()}
+          {...(openPanel ? { openPanel } : {})}
+        />
+      ) : null}
+
       <section>
         <h3>Предупреждать об оплате за</h3>
         {THRESHOLD_ROWS.map(([key, label]) => {
@@ -511,31 +522,7 @@ export function SettingsContent({
       </section>
 
       <section>
-        <h3>Тревоги в Taskless</h3>
-        <div className="ch">
-          <span>Канал «Пульт»</span>
-          <button
-            className="pill"
-            type="button"
-            disabled={testing}
-            aria-busy={testing}
-            onClick={() => void runTest()}
-          >
-            {testSent ? (
-              <>
-                <Icon name="check" size={16} />
-                Отправлено
-              </>
-            ) : (
-              "Проверить"
-            )}
-          </button>
-        </div>
-        {testError ? (
-          <p className="note err" role="alert">
-            {testError}
-          </p>
-        ) : null}
+        <h3>О чём писать</h3>
         {ALERT_ROWS.map(([key, label]) => (
           <button
             className="tg"
@@ -610,9 +597,12 @@ export function SettingsContent({
 }
 
 export function openSettingsPanel(env: SettingsEnv): void {
-  env.openPanel({
-    variant: "set",
-    title: "Настройки",
-    content: <SettingsContent {...env} />,
-  });
+  env.openPanel(
+    {
+      variant: "set",
+      title: "Настройки",
+      content: <SettingsContent {...env} />,
+    },
+    { replace: true },
+  );
 }

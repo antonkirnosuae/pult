@@ -1,16 +1,17 @@
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, readdir, rename, rm, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { copyFile, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-/** Сколько последних копий хранится на диске (TAS-1360). */
+/** Сколько последних копий хранится на диске (TAS-1360, TAS-1388). */
 export const BACKUP_KEEP = 14;
 export const BACKUP_PREFIX = "pult-";
 export const BACKUP_SUFFIX = ".sqlite";
 const STALE_TEMP_MS = 24 * 60 * 60 * 1000;
 
 export type BackupOptions = {
-  /** Путь к живой базе Пульта (обычно `/data/pult.sqlite`). */
+  /** Путь к живой базе владельца (обычно `/data/pult.sqlite`). */
   dbPath: string;
   /** Каталог назначения вне сервера: смонтированное хранилище, задаётся переменной. */
   backupDir: string;
@@ -21,9 +22,17 @@ export type BackupOptions = {
 };
 
 export type BackupResult = {
+  /** Финальный архив набора (`pult-<дата>.sqlite`, внутри tar). */
   file: string;
   removed: string[];
   count: number;
+  /** Относительные имена баз внутри архива. */
+  databases: string[];
+};
+
+type BackupSource = {
+  relative: string;
+  absolute: string;
 };
 
 function timestampName(date: Date): string {
@@ -34,7 +43,11 @@ function isOwnTemp(name: string): boolean {
   return name.startsWith(".pult-backup-") && name.includes(".tmp");
 }
 
-/** Убирает брошенные временные файлы наших прошлых запусков старше суток. */
+function isBackupName(name: string): boolean {
+  return name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX);
+}
+
+/** Убирает брошенные временные файлы/каталоги наших прошлых запусков старше суток. */
 async function cleanStaleTemps(dir: string, nowMs: number): Promise<void> {
   let names: string[];
   try {
@@ -47,8 +60,8 @@ async function cleanStaleTemps(dir: string, nowMs: number): Promise<void> {
     const path = join(dir, name);
     try {
       const info = await stat(path);
-      if (!info.isFile()) continue;
-      if (nowMs - info.mtimeMs > STALE_TEMP_MS) await rm(path, { force: true });
+      if (!info.isFile() && !info.isDirectory()) continue;
+      if (nowMs - info.mtimeMs > STALE_TEMP_MS) await rm(path, { recursive: true, force: true });
     } catch {
       // чужой/исчезнувший файл не должен ломать копию
     }
@@ -83,10 +96,92 @@ export function checkIntegrity(file: string): void {
   }
 }
 
-async function prune(dir: string, keep: number, current: string): Promise<string[]> {
-  const names = (await readdir(dir))
-    .filter((name) => name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX))
+/**
+ * Состав ночной копии (TAS-1388): база владельца, общий `hub.sqlite` рядом с
+ * ней и все `spaces/*.sqlite`. Id пространств проверять не нужно: имена уже
+ * лежат в каталоге `spaces/`, а в архив попадает только basename.
+ */
+async function collectSources(dbPath: string): Promise<BackupSource[]> {
+  const dataDir = dirname(dbPath);
+  const sources: BackupSource[] = [];
+  if (existsSync(dbPath)) {
+    sources.push({ relative: basename(dbPath), absolute: dbPath });
+  }
+  const hubPath = join(dataDir, "hub.sqlite");
+  if (existsSync(hubPath)) {
+    sources.push({ relative: "hub.sqlite", absolute: hubPath });
+  }
+  const spacesDir = join(dataDir, "spaces");
+  let spaceNames: string[] = [];
+  try {
+    spaceNames = (await readdir(spacesDir))
+      .filter((name) => name.endsWith(".sqlite") && !name.startsWith("."))
+      .sort();
+  } catch {
+    spaceNames = [];
+  }
+  for (const name of spaceNames) {
+    const absolute = join(spacesDir, name);
+    let info;
+    try {
+      info = await stat(absolute);
+    } catch {
+      continue;
+    }
+    if (!info.isFile()) continue;
+    sources.push({ relative: join("spaces", name), absolute });
+  }
+  return sources;
+}
+
+async function snapshotInto(source: BackupSource, stagingDir: string): Promise<void> {
+  const dest = join(stagingDir, source.relative);
+  await mkdir(dirname(dest), { recursive: true });
+  const db = new DatabaseSync(source.absolute);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const escaped = dest.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // база могла быть уже закрыта — исходную ошибку не прячем
+    }
+  }
+  // Каждая база набора обязана пройти integrity_check: одна битая валит
+  // всю копию, прошлые копии при этом не трогаются.
+  checkIntegrity(dest);
+}
+
+function buildArchive(archivePath: string, stagingDir: string, entries: string[]): void {
+  const result = spawnSync("tar", ["-cf", archivePath, "-C", stagingDir, ...entries], {
+    encoding: "utf8",
+  });
+  if (result.error) {
+    throw new Error(`Не удалось создать архив копии: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const reason = (result.stderr || result.stdout || "").trim();
+    throw new Error(`tar не собрал архив копии${reason ? `: ${reason}` : ""}`);
+  }
+  const listed = spawnSync("tar", ["-tf", archivePath], { encoding: "utf8" });
+  if (listed.error || listed.status !== 0) {
+    throw new Error("Не удалось проверить собранный архив копии");
+  }
+  const got = listed.stdout
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\.\//, "").replace(/\/$/, ""))
+    .filter(Boolean)
     .sort();
+  const expected = [...entries].sort();
+  if (got.length !== expected.length || got.some((name, i) => name !== expected[i])) {
+    throw new Error(`Состав архива копии не совпал: ${got.join(", ") || "пусто"}`);
+  }
+}
+
+async function prune(dir: string, keep: number, current: string): Promise<string[]> {
+  const names = (await readdir(dir)).filter(isBackupName).sort();
   const removed: string[] = [];
   let remaining = names.length;
   for (const name of names) {
@@ -103,13 +198,15 @@ async function prune(dir: string, keep: number, current: string): Promise<string
 }
 
 /**
- * Снимает копию живой базы через `VACUUM INTO` во временный файл рядом с
- * базой (локальный диск): это согласованный снимок даже при параллельной
- * записи в WAL, и он не открывает сетевой каталог в режиме WAL. Проверяем
- * `integrity_check` тоже локально, затем копируем одним файлом во временное
- * имя на хранилище, сверяем размер и переименовываем в финальное имя.
- * Временные файлы убираются и после ошибки; старые копии удаляются только
- * после успешного сохранения новой; хранится `keep`.
+ * Снимает копию всего набора баз через `VACUUM INTO` во временные файлы рядом
+ * с живыми базами (локальный диск): это согласованные снимки даже при
+ * параллельной записи в WAL, и они не открывают сетевой каталог в режиме WAL.
+ * Каждая база проверяется `integrity_check` локально, затем набор упаковывается
+ * в tar-архив `pult-<дата>.sqlite`, копируется во временное имя на хранилище,
+ * сверяется размер и архив переименовывается в финальное имя (маска
+ * `pult-*.sqlite` остаётся прежней для сборщика). Временные файлы убираются и
+ * после ошибки; старые копии удаляются только после успешного сохранения
+ * новой; хранится `keep`.
  */
 export async function runBackup(options: BackupOptions): Promise<BackupResult> {
   const dbPath = resolve(options.dbPath);
@@ -133,41 +230,33 @@ export async function runBackup(options: BackupOptions): Promise<BackupResult> {
     throw new Error(`PULT_BACKUP_DIR не каталог: ${backupDir}`);
   }
 
+  const sources = await collectSources(dbPath);
+  if (sources.length === 0) {
+    throw new Error(`База не найдена: ${dbPath}`);
+  }
+
   const now = options.now ?? new Date();
   const finalName = await nextFreeName(backupDir, now);
   const finalPath = join(backupDir, finalName);
   const stamp = `${process.pid}-${Date.now()}`;
   const localTmp = join(dirname(dbPath), `.pult-backup-${stamp}.local.tmp`);
+  const archiveLocal = join(dirname(dbPath), `.pult-backup-${stamp}.archive.local.tmp`);
   const remoteTmp = join(backupDir, `.pult-backup-${stamp}.remote.tmp`);
   const cleanup = async (): Promise<void> => {
-    for (const path of [
-      localTmp,
-      `${localTmp}-wal`,
-      `${localTmp}-shm`,
-      remoteTmp,
-      `${remoteTmp}-wal`,
-      `${remoteTmp}-shm`,
-    ]) {
-      await rm(path, { force: true }).catch(() => {});
-    }
+    await rm(localTmp, { recursive: true, force: true }).catch(() => {});
+    await rm(archiveLocal, { force: true }).catch(() => {});
+    await rm(remoteTmp, { force: true }).catch(() => {});
   };
 
+  const entries = sources.map((source) => source.relative);
   try {
-    const source = new DatabaseSync(dbPath);
-    try {
-      source.exec("PRAGMA busy_timeout = 5000");
-      const escaped = localTmp.replace(/'/g, "''");
-      source.exec(`VACUUM INTO '${escaped}'`);
-    } finally {
-      try {
-        source.close();
-      } catch {
-        // база могла быть уже закрыта — исходную ошибку не прячем
-      }
+    await mkdir(localTmp, { recursive: true });
+    for (const source of sources) {
+      await snapshotInto(source, localTmp);
     }
-    checkIntegrity(localTmp);
-    const localInfo = await stat(localTmp);
-    await copyFile(localTmp, remoteTmp);
+    buildArchive(archiveLocal, localTmp, entries);
+    const localInfo = await stat(archiveLocal);
+    await copyFile(archiveLocal, remoteTmp);
     const remoteInfo = await stat(remoteTmp);
     if (localInfo.size !== remoteInfo.size) {
       throw new Error(
@@ -180,8 +269,6 @@ export async function runBackup(options: BackupOptions): Promise<BackupResult> {
   }
 
   const removed = await prune(backupDir, keep, finalName);
-  const count = (await readdir(backupDir)).filter(
-    (name) => name.startsWith(BACKUP_PREFIX) && name.endsWith(BACKUP_SUFFIX),
-  ).length;
-  return { file: finalPath, removed, count };
+  const count = (await readdir(backupDir)).filter(isBackupName).length;
+  return { file: finalPath, removed, count, databases: entries };
 }

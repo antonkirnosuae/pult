@@ -44,7 +44,7 @@ async function openState(
     });
   });
   await page.goto("/");
-  await expect(page.locator(".axis")).toBeVisible();
+  await expect(page.locator(".axis, .connect-landing .lgd, .connect-flow.s1 .fb")).toBeVisible();
 }
 
 async function openKind(page: Page, kind: MockKind, theme: "light" | "dark" = "light") {
@@ -251,6 +251,8 @@ test.describe("вид «Сроки»: состояния", () => {
 
   test("пусто, тихий, плохой и много: ключевые тексты и раскрытие недели", async ({ page }) => {
     await openKind(page, "empty");
+    await expect(page.getByRole("heading", { name: "Пока пусто" })).toBeVisible();
+    await page.getByRole("button", { name: "Добавить самому" }).click();
     await expect(page.getByRole("heading", { name: "Добавить" })).toBeVisible();
     await page.getByRole("button", { name: "Получить команду" }).click();
     await expect(page.getByText(INSTALL_COMMAND)).toBeVisible();

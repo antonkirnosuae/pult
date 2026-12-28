@@ -14,6 +14,7 @@ import type {
   ResourceOwnership,
   Settings,
 } from "./schema.js";
+import { silenceReachedAt, type Outage } from "./silence.js";
 
 export type Status = "red" | "yellow" | "green" | "none";
 export type RowKind =
@@ -34,6 +35,8 @@ export type PultState = {
   checks?: readonly Check[];
   modelLimits?: readonly ModelLimit[];
   incidents?: readonly Incident[];
+  /** Когда не работал сам Пульт: это время не считается молчанием серверов. */
+  outages?: readonly Outage[];
 };
 
 export type Row = {
@@ -55,7 +58,6 @@ export type Row = {
 };
 
 const DAY_MS = 86_400_000;
-export const SILENT_AFTER_MS = 5 * 60 * 1000;
 const DISK_WARN_PERCENT = 85;
 const LIMIT_WARN_FRACTION = 0.9;
 const DOMAIN_FAILURES_BEFORE_WARN = 3;
@@ -77,6 +79,7 @@ type StatusContext = {
   latestKnownDisks: Map<string, { disks: DiskUsage[]; time: number }>;
   latestLimits: Map<string, ModelLimit[]>;
   activeIncidents: Incident[];
+  outages: readonly Outage[];
 };
 
 function parseInstant(value: string | null | undefined): number | null {
@@ -158,6 +161,7 @@ function buildContext(state: PultState, now: Date): StatusContext {
     latestKnownDisks,
     latestLimits,
     activeIncidents,
+    outages: state.outages ?? [],
   };
 }
 
@@ -243,7 +247,7 @@ function serverStateStatus(resource: Resource, ctx: StatusContext): Status | und
   const statuses: Status[] = [];
   const latest = ctx.latestMeasurements.get(resource.id);
   if (latest) {
-    const silent = ctx.nowTime - latest.time >= SILENT_AFTER_MS;
+    const silent = silenceReachedAt(latest.time, ctx.nowTime, ctx.outages) !== null;
     statuses.push(silent ? (resource.required ? "red" : "yellow") : "green");
   }
   const hasServerIncident = ctx.activeIncidents.some(
@@ -495,7 +499,9 @@ function resourceRow(
 
   const latest = ctx.latestMeasurements.get(resource.id);
   const silent =
-    resource.kind === "server" && latest !== undefined && ctx.nowTime - latest.time >= SILENT_AFTER_MS;
+    resource.kind === "server" &&
+    latest !== undefined &&
+    silenceReachedAt(latest.time, ctx.nowTime, ctx.outages) !== null;
   const hasServerIncident =
     resource.kind === "server" &&
     ctx.activeIncidents.some(

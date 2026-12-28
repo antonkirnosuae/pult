@@ -10,8 +10,17 @@ import { resourceSchema, type Resource } from "../../contract/index.js";
 import { openDb } from "../db.js";
 import { getResource, upsertResource } from "../resources.repo.js";
 import { getCheck, listChecks, listIncidents } from "../telemetry.repo.js";
-import { probeSite, type SiteProbeResult } from "./site-probe.js";
+import { isBlockedAddress } from "../safeFetch.js";
+import { probeSite, type SiteProbeOptions, type SiteProbeResult } from "./site-probe.js";
 import { ChecksRunner } from "./runner.js";
+
+/** Тесты поднимают сервер на loopback — разрешаем только его, остальное строго. */
+const allowLocal = (address: string): boolean =>
+  address === "127.0.0.1" || !isBlockedAddress(address);
+
+function probeLocal(url: string, options: SiteProbeOptions = {}): Promise<SiteProbeResult> {
+  return probeSite(url, { ...options, checkAddress: allowLocal });
+}
 
 const servers: Array<http.Server | https.Server> = [];
 const dirs: string[] = [];
@@ -82,6 +91,7 @@ describe("checks/site: свои и чужие ответы", () => {
       db,
       now: () => clock,
       siteTimeoutMs: 2000,
+      probeSite: (url, { timeoutMs }) => probeSite(url, { timeoutMs, checkAddress: allowLocal }),
     });
     const run = async () => {
       const outcome = await runner.checkSite(getResource(db, "site-1")!);
@@ -162,16 +172,34 @@ describe("checks/site: свои и чужие ответы", () => {
     });
     const url = await listen(server);
 
-    const bad = await probeSite(`${url}/503`, { timeoutMs: 2000 });
+    const bad = await probeLocal(`${url}/503`, { timeoutMs: 2000 });
     expect(bad).toMatchObject({ ok: false, status: 503, error: "HTTP 503" });
-    const unauthorized = await probeSite(`${url}/401`, { timeoutMs: 2000 });
+    const unauthorized = await probeLocal(`${url}/401`, { timeoutMs: 2000 });
     expect(unauthorized).toMatchObject({ ok: true, status: 401 });
-    const forbidden = await probeSite(`${url}/403`, { timeoutMs: 2000 });
+    const forbidden = await probeLocal(`${url}/403`, { timeoutMs: 2000 });
     expect(forbidden).toMatchObject({ ok: true, status: 403 });
-    const redirect = await probeSite(`${url}/302`, { timeoutMs: 2000 });
-    expect(redirect).toMatchObject({ ok: true, status: 302 });
-    const ok = await probeSite(`${url}/ok`, { timeoutMs: 2000 });
+    const redirect = await probeLocal(`${url}/302`, { timeoutMs: 2000 });
+    expect(redirect).toMatchObject({ ok: true, status: 200 });
+    const ok = await probeLocal(`${url}/ok`, { timeoutMs: 2000 });
     expect(ok).toMatchObject({ ok: true, status: 200 });
+  });
+
+  it("ответ с заголовками и незакрывающимся телом не ждёт тело: 200 — удача, 503 — статус", async () => {
+    const server = http.createServer((request, response) => {
+      const path = request.url ?? "/";
+      response.writeHead(path === "/503" ? 503 : 200, { "content-type": "text/event-stream" });
+      response.write("поток");
+      response.on("close", () => {});
+    });
+    const url = await listen(server);
+
+    const started = Date.now();
+    const ok = await probeLocal(`${url}/stream`, { timeoutMs: 1000 });
+    expect(ok).toMatchObject({ ok: true, status: 200 });
+    expect(Date.now() - started).toBeLessThan(500);
+
+    const bad = await probeLocal(`${url}/503`, { timeoutMs: 1000 });
+    expect(bad).toMatchObject({ ok: false, status: 503, error: "HTTP 503" });
   });
 
   it("таймаут 10 секунд (в тесте уменьшен) и обрыв соединения — неудача без исключения", async () => {
@@ -186,16 +214,16 @@ describe("checks/site: свои и чужие ответы", () => {
     const url = await listen(server);
 
     const started = Date.now();
-    const timeout = await probeSite(`${url}/hang`, { timeoutMs: 80 });
+    const timeout = await probeLocal(`${url}/hang`, { timeoutMs: 80 });
     expect(timeout.ok).toBe(false);
     expect(timeout.error).toMatch(/таймаут/);
     expect(Date.now() - started).toBeLessThan(2000);
 
-    const drop = await probeSite(`${url}/drop`, { timeoutMs: 2000 });
+    const drop = await probeLocal(`${url}/drop`, { timeoutMs: 2000 });
     expect(drop.ok).toBe(false);
     expect(drop.status).toBeNull();
 
-    const invalid = await probeSite("не адрес", { timeoutMs: 200 });
+    const invalid = await probeLocal("не адрес", { timeoutMs: 200 });
     expect(invalid.ok).toBe(false);
   });
 
@@ -233,12 +261,12 @@ describe("checks/site: свои и чужие ответы", () => {
     });
     const url = await listenHttps(server);
 
-    const untrusted = await probeSite(url, { timeoutMs: 2000 });
+    const untrusted = await probeLocal(url, { timeoutMs: 2000 });
     expect(untrusted.ok).toBe(false);
     expect(untrusted.status).toBeNull();
     expect(untrusted.error).toMatch(/self-signed|self signed/i);
 
-    const trusted = await probeSite(url, { timeoutMs: 2000, ca: cert });
+    const trusted = await probeLocal(url, { timeoutMs: 2000, ca: cert });
     expect(trusted.ok).toBe(true);
     expect(trusted.status).toBe(200);
     expect(trusted.certificateExpiresAt).toBeTruthy();
@@ -356,7 +384,11 @@ describe("checks/site: свои и чужие ответы", () => {
     const db = openDb(":memory:");
     const resource = siteResource("lock-site", `${url}/`);
     upsertResource(db, resource);
-    const runner = new ChecksRunner({ db, siteTimeoutMs: 5000 });
+    const runner = new ChecksRunner({
+      db,
+      siteTimeoutMs: 5000,
+      probeSite: (url, { timeoutMs }) => probeSite(url, { timeoutMs, checkAddress: allowLocal }),
+    });
 
     const firstPromise = runner.checkSite(resource);
     await started;

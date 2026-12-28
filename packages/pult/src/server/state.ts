@@ -1,5 +1,6 @@
 import { fromDayNumber, occurrences, toDayNumber } from "../contract/dates.js";
 import { resourceDueDate } from "../contract/limits.js";
+import type { Outage } from "../contract/silence.js";
 import type {
   Check,
   Incident,
@@ -7,14 +8,13 @@ import type {
   ModelLimit,
   Project,
   Resource,
-  Settings,
 } from "../contract/schema.js";
 import type { PultDb } from "./db.js";
 import { sweepSilence } from "./ingest.js";
 import { applyAutoPayments, listPayments, type Payment } from "./payments.repo.js";
 import { listProjects } from "./projects.repo.js";
 import { listResources } from "./resources.repo.js";
-import { getSettings } from "./settings.repo.js";
+import { getSettingsView, type SettingsView } from "./settings.repo.js";
 import {
   listChecks,
   listIncidents,
@@ -41,7 +41,9 @@ export type PultStateResponse = {
   payments: StatePayment[];
   /** Отмеченные оплаты за последние два месяца (журнал). */
   paymentLog: Payment[];
-  settings: Settings;
+  settings: SettingsView;
+  /** Перерывы в работе Пульта: экран и MCP считают молчание с их учётом. */
+  outages: readonly Outage[];
   /** Время сервера, ISO. */
   now: string;
 };
@@ -75,9 +77,13 @@ export function paymentOccurrences(resources: readonly Resource[], now: Date): S
   return result;
 }
 
-export function getState(db: PultDb, now: Date): PultStateResponse {
+export function getState(
+  db: PultDb,
+  now: Date,
+  outages: readonly Outage[],
+): PultStateResponse {
   applyAutoPayments(db, now);
-  sweepSilence(db, now);
+  sweepSilence(db, now, outages);
   const resources = listResources(db).map((resource) => {
     const due = resourceDueDate(resource, now);
     return resource.paidUntil === due ? resource : { ...resource, paidUntil: due };
@@ -99,7 +105,8 @@ export function getState(db: PultDb, now: Date): PultStateResponse {
     }),
     payments: paymentOccurrences(resources, now),
     paymentLog: listPayments(db, { from: paymentsFrom }),
-    settings: getSettings(db),
+    settings: getSettingsView(db),
+    outages,
     now: now.toISOString(),
   };
 }

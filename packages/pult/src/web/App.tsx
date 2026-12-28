@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Header, ViewSwitch, type ViewName } from "./Header";
-import { LoginScreen, ReloginNotice, type LoginPhase } from "./Login";
+import { InviteLinkScreen, LoginScreen, ReloginNotice, type LoginPhase } from "./Login";
 import { LoadController, LoadProvider, LoadView } from "./load";
 import {
   PanelHost,
@@ -57,6 +57,18 @@ export function pathForView(view: RouteView): string {
 }
 
 const CALENDAR_MONTH_PATH = /^\/calendar\/\d{4}-(0[1-9]|1[0-2])$/;
+const INVITE_PATH = /^\/invite\/([^/]+)$/;
+
+/** Код из адреса `/invite/<код>` (декодированный) или null. */
+export function parseInviteCode(pathname: string): string | null {
+  const match = INVITE_PATH.exec(pathname);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return match[1]!;
+  }
+}
 
 export function parseViewPath(pathname: string): RouteView | null {
   if (pathname === "/" || pathname === "") return "time";
@@ -109,6 +121,8 @@ export function loginPhaseFromSearch(search: string): LoginPhase {
   const params = new URLSearchParams(search);
   const why = params.get("why");
   if (why === "wrong") return "wrong";
+  if (why === "invite") return "invite";
+  if (why === "old") return "old";
   if (why === "off") return "off";
   if (params.get("check") === "1") return "check";
   return "in";
@@ -129,16 +143,17 @@ function useViewport(): { width: number; height: number } {
   return size;
 }
 
-function usePultController(): {
+function usePultController(enabled: boolean): {
   controller: PultStateController;
   snapshot: PultSnapshot;
 } {
   const [controller] = useState(() => new PultStateController());
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   useEffect(() => {
+    if (!enabled) return;
     controller.start();
     return () => controller.stop();
-  }, [controller]);
+  }, [controller, enabled]);
   return { controller, snapshot };
 }
 
@@ -159,6 +174,9 @@ function useRoute(): {
     const search = window.location.search;
     if (pathname === "/login") {
       return { view: readSavedView(), pathname, search };
+    }
+    if (parseInviteCode(pathname) !== null) {
+      return { view: "time" as RouteView, pathname, search };
     }
     const direct = parseViewPath(pathname);
     if (direct && direct !== "time") {
@@ -206,7 +224,7 @@ function useRoute(): {
       const pathname = window.location.pathname;
       const search = window.location.search;
       setLocation({ pathname, search });
-      if (pathname === "/login") return;
+      if (pathname === "/login" || parseInviteCode(pathname) !== null) return;
       const direct = parseViewPath(pathname);
       if (direct) {
         if (direct !== "resources") {
@@ -399,9 +417,8 @@ function Shell({
   };
 
   const compact = !phone && panels.stack.length > 0;
-  // Первый запуск (кадр first): пока ресурсов нет (или остался только
-  // неподключённый сервер-заглушка), у экрана «Сроки» своя шапка только с
-  // названием — без счёта, видов и настроек.
+  // Первый запуск: шапка как в макете — без счёта, видов и поиска на
+  // телефоне, но с настройками. Обычные экраны рисуют полную шапку.
   const firstRun = view === "time" && isFirstRunState(state);
   return (
     <LoadProvider controller={loadController}>
@@ -409,21 +426,22 @@ function Shell({
         <StrandMotionContext.Provider value={motion}>
           <div
             ref={scrollRef}
-            className={`scroll ${view === "resources" ? "all" : `main ${view}`} ${compact ? "compact" : ""}`}
+            className={`scroll ${view === "resources" ? "all" : `main ${view}`} ${compact ? "compact" : ""} ${firstRun ? "first-run" : ""}`}
             {...(phone && panels.stack.length > 0 ? { inert: true } : {})}
           >
-            {firstRun || view === "resources" ? null : (
+            {view === "resources" ? null : (
               <Header
                 state={state}
                 view={view}
                 phone={phone}
                 offlineSince={snapshot.offlineSince}
+                firstRun={firstRun}
                 onView={(next) => goToView(next)}
                 onResources={() => goToView("resources")}
                 onSettings={() =>
                   openSettingsPanel({
                     controller,
-                    openPanel: (spec) => panels.openPanel(spec, { replace: true }),
+                    openPanel: panels.openPanel,
                     phone,
                     initialState: state,
                     motion,
@@ -467,10 +485,11 @@ function AppContent({
   height: number;
   phone: boolean;
 }) {
-  const { controller, snapshot } = usePultController();
   const panels = usePanels();
   const { closeAll } = panels;
   const { view, pathname, search, lastView, goToView, navigatePath } = useRoute();
+  const inviteCode = parseInviteCode(pathname);
+  const { controller, snapshot } = usePultController(inviteCode === null);
   const [motion, setMotionState] = useState(readMotion);
   const [theme, setThemeState] = useState<ThemePreference>(() => readThemePreference());
   const [loginOverride, setLoginOverride] = useState<LoginPhase | null>(null);
@@ -583,7 +602,15 @@ function AppContent({
     <StrandMotionContext.Provider value={motion}>
       <div data-board className={`board ${phone ? "phone" : "desktop"}`}>
         <div className="host">
-          {showLogin ? (
+          {inviteCode !== null ? (
+            <InviteLinkScreen
+              key={inviteCode}
+              code={inviteCode}
+              phone={phone}
+              width={width}
+              height={height}
+            />
+          ) : showLogin ? (
             <LoginScreen
               phase={loginPhase}
               phone={phone}

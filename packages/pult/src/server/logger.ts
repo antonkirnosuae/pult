@@ -16,6 +16,12 @@ export function stripQueryString(url: string): string {
   return index === -1 ? url : url.slice(0, index);
 }
 
+/** Код приглашения в пути запроса не пишем: `/invite/<код>` и `/auth/invite/<код>`. */
+export function maskInviteCodePath(url: string): string {
+  const path = stripQueryString(url);
+  return path.replace(/^(\/auth\/invite|\/invite)\/[^/]+/, "$1/:code");
+}
+
 /** Вырезать известные секреты (адрес вебхука, пароли, токены) из текста. */
 export function redactSecrets(
   text: string,
@@ -48,7 +54,7 @@ export function createPultLoggerOptions(
     req(req: RequestLike) {
       const method = typeof req?.method === "string" ? req.method : "";
       const url = typeof req?.url === "string" ? req.url : "";
-      return { method, url: stripQueryString(url) };
+      return { method, url: maskInviteCodePath(url) };
     },
     res(res: ResponseLike) {
       return { statusCode: res?.statusCode };

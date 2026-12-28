@@ -243,6 +243,12 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX sent_alerts_status_sent_at ON sent_alerts(status, sent_at);
     `,
   },
+  {
+    version: 10,
+    sql: `
+      ALTER TABLE settings ADD COLUMN webhook_url TEXT;
+    `,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -304,19 +310,20 @@ export function transaction<T>(db: PultDb, fn: () => T): T {
   return withTransaction(db.raw, fn);
 }
 
-function migrate(raw: DatabaseSync): void {
+function migrate(raw: DatabaseSync, migrations: readonly Migration[], label: string): void {
+  const latest = migrations[migrations.length - 1]?.version ?? 0;
   // Версию читаем ТОЛЬКО под BEGIN IMMEDIATE: иначе два процесса на свежем
   // файле оба видят user_version = 0, и второй применяет миграцию повторно
   // к уже созданным таблицам.
   raw.exec("BEGIN IMMEDIATE");
   try {
     const current = userVersion(raw);
-    if (current > CURRENT_SCHEMA_VERSION) {
+    if (current > latest) {
       throw new Error(
-        `База новее программы: схема v${current}, а программа знает только v${CURRENT_SCHEMA_VERSION}`,
+        `${label} новее программы: схема v${current}, а программа знает только v${latest}`,
       );
     }
-    for (const migration of MIGRATIONS) {
+    for (const migration of migrations) {
       if (migration.version <= current) continue;
       raw.exec(migration.sql);
       raw.exec(`PRAGMA user_version = ${migration.version}`);
@@ -332,9 +339,13 @@ function migrate(raw: DatabaseSync): void {
   }
 }
 
-export function wrapDb(raw: DatabaseSync): PultDb {
+function wrapMigratedDb(
+  raw: DatabaseSync,
+  migrations: readonly Migration[],
+  label: string,
+): PultDb {
   configure(raw);
-  migrate(raw);
+  migrate(raw, migrations, label);
   let closed = false;
   return {
     raw,
@@ -355,13 +366,22 @@ export function wrapDb(raw: DatabaseSync): PultDb {
   };
 }
 
-export function openDb(path: string): PultDb {
+export function wrapDb(raw: DatabaseSync): PultDb {
+  return wrapMigratedDb(raw, MIGRATIONS, "База");
+}
+
+/** Открыть SQLite-файл со своей схемой и миграциями (общий раннер для Пульта и hub). */
+export function openMigratedDb(
+  path: string,
+  migrations: readonly Migration[],
+  label = "База",
+): PultDb {
   if (path !== ":memory:" && !path.startsWith("file:")) {
     mkdirSync(dirname(path), { recursive: true });
   }
   const raw = new DatabaseSync(path);
   try {
-    return wrapDb(raw);
+    return wrapMigratedDb(raw, migrations, label);
   } catch (error) {
     try {
       raw.close();
@@ -370,6 +390,10 @@ export function openDb(path: string): PultDb {
     }
     throw error;
   }
+}
+
+export function openDb(path: string): PultDb {
+  return openMigratedDb(path, MIGRATIONS, "База");
 }
 
 export function isPultDb(value: unknown): value is PultDb {

@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKUP_KEEP, checkIntegrity, runBackup } from "./backup.js";
 import { openDb } from "./db.js";
+import { openHubDb } from "./hub.js";
 
 const exec = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -60,10 +61,40 @@ function tmp(prefix: string): string {
   return dir;
 }
 
-function seed(dbPath: string): void {
+function seed(dbPath: string, id = "srv-1", name = "Первый"): void {
+  mkdirSync(dirname(dbPath), { recursive: true });
   const db = openDb(dbPath);
-  db.raw.exec("INSERT INTO resources (id, kind, name) VALUES ('srv-1', 'server', 'Первый')");
+  db.raw.exec(
+    `INSERT INTO resources (id, kind, name) VALUES ('${id}', 'server', '${name}')`,
+  );
   db.close();
+}
+
+function extractArchive(archive: string, target: string): void {
+  mkdirSync(target, { recursive: true });
+  const result = spawnSync("tar", ["-xf", archive, "-C", target], { encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+}
+
+function corruptSqlite(file: string): void {
+  const raw = new DatabaseSync(file);
+  raw.exec("PRAGMA page_size = 4096");
+  raw.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)");
+  raw.exec("CREATE INDEX idx_t_v ON t(v)");
+  const insert = raw.prepare("INSERT INTO t (v) VALUES (?)");
+  for (let i = 0; i < 50; i += 1) {
+    insert.run(`value-${String(i).padStart(4, "0")}-${"x".repeat(40)}`);
+  }
+  const indexRoot = (
+    raw.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'idx_t_v'").get() as {
+      rootpage: number;
+    }
+  ).rootpage;
+  raw.close();
+  const bytes = readFileSync(file);
+  const pageOffset = (indexRoot - 1) * 4096;
+  bytes[pageOffset + 2048]! ^= 0xff;
+  writeFileSync(file, bytes);
 }
 
 describe("server/backup", () => {
@@ -106,10 +137,14 @@ describe("server/backup", () => {
     }
 
     expect(result.count).toBe(1);
+    expect(result.databases).toEqual(["pult.sqlite"]);
     expect(readdirSync(backupDir)).toHaveLength(1);
     expect(readdirSync(dir).filter((name) => name.startsWith(".pult-backup"))).toEqual([]);
-    checkIntegrity(result.file);
-    const copied = new DatabaseSync(result.file, { readOnly: true });
+    const extracted = join(dir, "extracted");
+    extractArchive(result.file, extracted);
+    const ownerCopy = join(extracted, "pult.sqlite");
+    checkIntegrity(ownerCopy);
+    const copied = new DatabaseSync(ownerCopy, { readOnly: true });
     try {
       const mode = copied.prepare("PRAGMA journal_mode").get() as
         | { journal_mode?: string }
@@ -121,7 +156,7 @@ describe("server/backup", () => {
 
     // Восстановление: кладём копию отдельным файлом и открываем приложением.
     const restoredPath = join(dir, "restored.sqlite");
-    copyFileSync(result.file, restoredPath);
+    copyFileSync(ownerCopy, restoredPath);
     const restored = openDb(restoredPath);
     dbs.push(restored);
     const before = restored.raw
@@ -132,6 +167,72 @@ describe("server/backup", () => {
       | { integrity_check?: string }
       | undefined;
     expect(integrity?.integrity_check).toBe("ok");
+  });
+
+  it("копия с тремя пространствами восстанавливается целиком; испорченная база одного пространства валит копию и не удаляет старые", async () => {
+    const dir = tmp("pult-backup-spaces-");
+    const dbPath = join(dir, "pult.sqlite");
+    const backupDir = join(dir, "backups");
+    mkdirSync(backupDir);
+    seed(dbPath, "owner-srv", "Владелец");
+    const hub = openHubDb(join(dir, "hub.sqlite"));
+    dbs.push(hub);
+    hub.raw
+      .prepare("INSERT INTO people (sub, name, space_id, created_at) VALUES (?, ?, ?, ?)")
+      .run("owner-sub", "Владелец", "sp_owner", "2026-12-26T00:00:00.000Z");
+    for (const id of ["sp_one", "sp_two", "sp_three"]) {
+      seed(join(dir, "spaces", `${id}.sqlite`), `srv-${id}`, `Пространство ${id}`);
+    }
+
+    const result = await runBackup({ dbPath, backupDir, now: new Date("2026-12-26T03:00:00.000Z") });
+    expect(result.databases).toEqual([
+      "pult.sqlite",
+      "hub.sqlite",
+      "spaces/sp_one.sqlite",
+      "spaces/sp_three.sqlite",
+      "spaces/sp_two.sqlite",
+    ]);
+    const extracted = join(dir, "extracted");
+    extractArchive(result.file, extracted);
+    for (const relative of result.databases) {
+      checkIntegrity(join(extracted, relative));
+    }
+    const restoredHub = new DatabaseSync(join(extracted, "hub.sqlite"), { readOnly: true });
+    try {
+      const person = restoredHub.prepare("SELECT space_id FROM people WHERE sub = ?").get("owner-sub") as
+        | { space_id?: string }
+        | undefined;
+      expect(person?.space_id).toBe("sp_owner");
+    } finally {
+      restoredHub.close();
+    }
+    for (const id of ["sp_one", "sp_two", "sp_three"]) {
+      const restoredSpace = new DatabaseSync(join(extracted, "spaces", `${id}.sqlite`), {
+        readOnly: true,
+      });
+      try {
+        const row = restoredSpace
+          .prepare("SELECT id FROM resources WHERE id = ?")
+          .get(`srv-${id}`) as { id?: string } | undefined;
+        expect(row?.id).toBe(`srv-${id}`);
+      } finally {
+        restoredSpace.close();
+      }
+    }
+
+    const oldArchives = readdirSync(backupDir).filter((name) => name.endsWith(".sqlite"));
+    expect(oldArchives).toHaveLength(1);
+    corruptSqlite(join(dir, "spaces", "sp_two.sqlite"));
+    await expect(
+      runBackup({ dbPath, backupDir, now: new Date("2026-12-26T03:01:00.000Z") }),
+    ).rejects.toThrow();
+    expect(readdirSync(backupDir).filter((name) => name.endsWith(".sqlite"))).toEqual(oldArchives);
+    expect(readdirSync(dir).filter((name) => name.startsWith(".pult-backup"))).toEqual([]);
+    expect(readdirSync(backupDir).filter((name) => name.startsWith(".pult-backup"))).toEqual([]);
+    // Старая копия осталась целой: её ещё можно распаковать и проверить.
+    const kept = join(dir, "kept");
+    extractArchive(join(backupDir, oldArchives[0]!), kept);
+    checkIntegrity(join(kept, "spaces", "sp_two.sqlite"));
   });
 
   it("хранит 14 копий: пятнадцатая удаляет самую старую, посторонние файлы не трогает", async () => {
@@ -157,7 +258,11 @@ describe("server/backup", () => {
     expect(files).not.toContain(names[0]);
     expect(files).toContain(names[14]);
     expect(readdirSync(backupDir)).toContain("чужой.txt");
-    for (const file of files) checkIntegrity(join(backupDir, file));
+    for (const file of files) {
+      const out = join(dir, `check-${file}`);
+      extractArchive(join(backupDir, file), out);
+      checkIntegrity(join(out, "pult.sqlite"));
+    }
   });
 
   it("integrity_check ловит битый файл, а отсутствие внешнего каталога — ошибка без его создания", async () => {
@@ -172,24 +277,7 @@ describe("server/backup", () => {
     // prepare("PRAGMA integrity_check") проходит, а сам запрос возвращает
     // строку с ошибкой (не "ok"). Проверка результата обязана это поймать.
     const corrupt = join(dir, "corrupt.sqlite");
-    const raw = new DatabaseSync(corrupt);
-    raw.exec("PRAGMA page_size = 4096");
-    raw.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)");
-    raw.exec("CREATE INDEX idx_t_v ON t(v)");
-    const insert = raw.prepare("INSERT INTO t (v) VALUES (?)");
-    for (let i = 0; i < 50; i += 1) {
-      insert.run(`value-${String(i).padStart(4, "0")}-${"x".repeat(40)}`);
-    }
-    const indexRoot = (
-      raw.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'idx_t_v'").get() as {
-        rootpage: number;
-      }
-    ).rootpage;
-    raw.close();
-    const bytes = readFileSync(corrupt);
-    const pageOffset = (indexRoot - 1) * 4096;
-    bytes[pageOffset + 2048]! ^= 0xff;
-    writeFileSync(corrupt, bytes);
+    corruptSqlite(corrupt);
     expect(() => checkIntegrity(corrupt)).toThrow(/integrity_check не прошёл/);
 
     const missing = join(dir, "нет-внешнего-диска");
@@ -260,6 +348,7 @@ describe("server/backup", () => {
       encoding: "utf8",
     });
     expect(ok).toContain("копий 1");
+    expect(ok).toContain("баз 1");
     expect(readdirSync(backupDir)).toHaveLength(1);
     expect(() =>
       execFileSync(tsxBin, [backupCli], {

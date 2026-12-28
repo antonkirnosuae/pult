@@ -47,6 +47,7 @@ export function Header({
   view,
   phone,
   offlineSince,
+  firstRun = false,
   onView,
   onResources,
   onSettings,
@@ -55,6 +56,8 @@ export function Header({
   view: ViewName | "resources";
   phone: boolean;
   offlineSince: number | null;
+  /** Первый вход: шапка как в макете — без счёта, видов и поиска на телефоне. */
+  firstRun?: boolean;
   onView: (view: ViewName) => void;
   onResources: () => void;
   onSettings: () => void;
@@ -68,6 +71,7 @@ export function Header({
       checks: state.checks,
       modelLimits: state.modelLimits,
       incidents: state.incidents,
+      outages: state.outages ?? [],
     },
     state.settings,
     now,
@@ -86,27 +90,31 @@ export function Header({
     <>
       <header className="top">
         <h1>Пульт</h1>
-        <span className="sg" role="img" aria-label={label}>
-          {cnt.red ? (
-            <>
-              <i className="red" />
-              {cnt.red}
-            </>
-          ) : null}
-          {cnt.yellow ? (
-            <>
-              <i className="yellow" />
-              {cnt.yellow}
-            </>
-          ) : null}
-          {!cnt.red && !cnt.yellow ? <i className="green" /> : null}
-        </span>
-        {phone ? null : <ViewSwitch view={view} onView={onView} />}
+        {firstRun ? null : (
+          <span className="sg" role="img" aria-label={label}>
+            {cnt.red ? (
+              <>
+                <i className="red" />
+                {cnt.red}
+              </>
+            ) : null}
+            {cnt.yellow ? (
+              <>
+                <i className="yellow" />
+                {cnt.yellow}
+              </>
+            ) : null}
+            {!cnt.red && !cnt.yellow ? <i className="green" /> : null}
+          </span>
+        )}
+        {phone || firstRun ? null : <ViewSwitch view={view} onView={onView} />}
         <span className="gap" />
         {phone ? (
-          <button className="x" type="button" aria-label="Все ресурсы" onClick={onResources}>
-            <Icon name="search" size={20} />
-          </button>
+          firstRun ? null : (
+            <button className="x" type="button" aria-label="Все ресурсы" onClick={onResources}>
+              <Icon name="search" size={20} />
+            </button>
+          )
         ) : (
           <button className="pill" type="button" onClick={onResources}>
             Ресурсы <span className="num">{resourceCount}</span>

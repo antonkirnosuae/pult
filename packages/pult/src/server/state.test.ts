@@ -70,7 +70,7 @@ describe("server/state: последние известные диски в ре
       ]),
     );
 
-    const state = getState(db, NOW);
+    const state = getState(db, NOW, []);
     // Последний замер не подменяется: unknown-маркер остаётся для тревог.
     expect(state.measurements.find((item) => item.id === "m2")?.disks).toContainEqual({
       mount: "/mnt/backup",
@@ -99,7 +99,7 @@ describe("server/state: последние известные диски в ре
       ]),
     );
     const later = new Date("2026-11-18T10:01:00.000Z");
-    const repeated = getState(db, later);
+    const repeated = getState(db, later, []);
     const repeatedRows = rows(repeated, settings, later).filter((row) => row.kind === "disk");
     expect(repeatedRows).toHaveLength(1);
     expect(repeatedRows[0]?.label).toContain("91");
@@ -111,7 +111,7 @@ describe("server/state: последние известные диски в ре
         { mount: "/", totalGb: 120, freeGb: 60, percent: 50 },
       ]),
     );
-    const afterUnmount = getState(db, new Date("2026-11-18T10:02:00.000Z"));
+    const afterUnmount = getState(db, new Date("2026-11-18T10:02:00.000Z"), []);
     expect(rows(afterUnmount, settings, new Date("2026-11-18T10:02:00.000Z")).filter((row) => row.kind === "disk")).toEqual([]);
     expect(resourceStatus(server(), afterUnmount, settings, new Date("2026-11-18T10:02:00.000Z"))).toBe("green");
     db.close();
@@ -129,7 +129,7 @@ describe("server/state: последние известные диски в ре
     );
     insertMeasurement(db, measurement("m2", "2026-11-18T09:59:00.000Z", 0, null));
 
-    const state = getState(db, NOW);
+    const state = getState(db, NOW, []);
     expect(state.measurements.find((item) => item.id === "m2")?.disks).toBeNull();
     const diskRows = rows(state, settings, NOW).filter((row) => row.kind === "disk");
     expect(diskRows).toHaveLength(1);
@@ -158,7 +158,7 @@ describe("server/state: последние известные диски в ре
       insertMeasurement(db, measurement("known", knownAt, 50, known));
       insertMeasurement(db, measurement("gap", "2026-11-17T09:59:00.000Z", 50, unknown));
       insertMeasurement(db, measurement("last", "2026-11-18T09:59:00.000Z", 50, unknown));
-      const state = getState(db, NOW);
+      const state = getState(db, NOW, []);
       db.close();
       return {
         ids: state.measurements.map((item) => item.id),
@@ -225,7 +225,7 @@ describe("server/state: окно происшествий", () => {
       level: "error",
     });
 
-    const state = getState(db, NOW);
+    const state = getState(db, NOW, []);
     expect(new Set(state.incidents.map((incident) => incident.id))).toEqual(
       new Set(["open-old", "closed-recent", "closed-within-180", "closed-protected"]),
     );

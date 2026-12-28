@@ -1,6 +1,14 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { diskSchema, isoDateTime, type Check, type Measurement } from "../contract/index.js";
+import {
+  diskSchema,
+  isoDateTime,
+  silenceReachedAt,
+  SILENT_AFTER_MS,
+  type Check,
+  type Measurement,
+  type Outage,
+} from "../contract/index.js";
 import {
   createBuilderKey,
   findBuilderKeyByTokenHash,
@@ -10,7 +18,9 @@ import {
   type BuilderKey,
 } from "./builder-keys.repo.js";
 import { withTransaction, type PultDb } from "./db.js";
+import { findBuilderKeySpace, type HubDb } from "./hub.js";
 import { toUtcIso } from "./iso.js";
+import type { Spaces } from "./spaces.js";
 import { getResource, listResources } from "./resources.repo.js";
 import {
   deleteCheck,
@@ -29,7 +39,7 @@ export const INGEST_BODY_LIMIT = 64 * 1024;
 /** Один сервер не чаще раза в 10 секунд. */
 export const INGEST_MIN_INTERVAL_MS = 10_000;
 /** Молчание сборщика 5 минут открывает происшествие «не отвечает». */
-export const SILENCE_TIMEOUT_MS = 5 * 60 * 1000;
+export const SILENCE_TIMEOUT_MS = SILENT_AFTER_MS;
 
 /** Начало id происшествия, которое Пульт открывает сам по молчанию сервера. */
 export const SILENCE_INCIDENT_PREFIX = "silence:";
@@ -87,20 +97,31 @@ export function hashBuilderToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+export type IssuedBuilderKey = {
+  key: BuilderKey;
+  token: string;
+  /** Хеши отозванных прежних ключей этого ресурса — их указатели снимает API. */
+  revokedTokenHashes: string[];
+};
+
 /** Сырой ключ показывается один раз; в базе только его SHA-256. */
 export function issueBuilderKey(
   db: PultDb,
   resourceId: string,
   now: Date,
-): { key: BuilderKey; token: string } | null {
+): IssuedBuilderKey | null {
   const token = randomBytes(32).toString("hex");
   const createdAt = now.toISOString();
-  const key = withTransaction(db.raw, () => {
+  const outcome = withTransaction(db.raw, () => {
     if (!getResource(db, resourceId)) return null;
+    const revokedTokenHashes: string[] = [];
     for (const existing of listBuilderKeys(db, resourceId)) {
-      if (existing.revokedAt === null) revokeBuilderKey(db, existing.id, createdAt);
+      if (existing.revokedAt === null) {
+        revokeBuilderKey(db, existing.id, createdAt);
+        revokedTokenHashes.push(existing.tokenHash);
+      }
     }
-    return createBuilderKey(db, {
+    const key = createBuilderKey(db, {
       id: `bk-${randomUUID()}`,
       resourceId,
       tokenHash: hashBuilderToken(token),
@@ -108,8 +129,9 @@ export function issueBuilderKey(
       revokedAt: null,
       lastSeenAt: null,
     });
+    return { key, revokedTokenHashes };
   });
-  return key === null ? null : { key, token };
+  return outcome === null ? null : { ...outcome, token };
 }
 
 type HeaderValue = string | string[] | undefined;
@@ -137,6 +159,36 @@ export function authenticateBuilderKey(db: PultDb, token: string | null): Builde
   if (!key || key.revokedAt !== null) return null;
   if (!getResource(db, key.resourceId)) return null;
   return key;
+}
+
+export type IngestTarget =
+  | { ok: true; db: PultDb; spaceId: string | null }
+  | { ok: false; error: "space_unavailable" };
+
+/**
+ * Пространство для `/ingest` ищется по SHA-256 ключа в hub. Старая база
+ * владельца остаётся запасным путём только для ключей без указателя (до
+ * переноса); ошибка открытия базы одного пространства не должна давать доступ
+ * к чужой базе.
+ */
+export function resolveIngestTarget(options: {
+  hub: HubDb;
+  spaces: Spaces;
+  legacyDb: PultDb;
+  token: string | null;
+}): IngestTarget {
+  if (options.token === null || options.token === "") {
+    return { ok: true, db: options.legacyDb, spaceId: null };
+  }
+  const pointer = findBuilderKeySpace(options.hub, hashBuilderToken(options.token));
+  if (!pointer) return { ok: true, db: options.legacyDb, spaceId: null };
+  try {
+    const db = options.spaces.open(pointer.spaceId);
+    if (!db.ping()) return { ok: false, error: "space_unavailable" };
+    return { ok: true, db, spaceId: pointer.spaceId };
+  } catch {
+    return { ok: false, error: "space_unavailable" };
+  }
 }
 
 function upsertIngestCheck(
@@ -275,8 +327,14 @@ export function ingestMeasurement(
  * нет — открываем одно. Повторный вызов (в т.ч. после перезапуска Пульта) не
  * создаёт второго: id привязан к последнему замеру, а открытое происшествие
  * проверяется явно.
+ *
+ * Время, когда не работал сам Пульт, молчанием не считается — см. `silenceReachedAt`.
  */
-export function sweepSilence(db: PultDb, now: Date): number {
+export function sweepSilence(
+  db: PultDb,
+  now: Date,
+  outages: readonly Outage[],
+): number {
   return withTransaction(db.raw, () => {
     const incidents = listOpenIncidents(db);
     const latestByResource = new Map(
@@ -289,7 +347,11 @@ export function sweepSilence(db: PultDb, now: Date): number {
       if (!latest) continue;
       const measuredMs = Date.parse(latest.measuredAt);
       if (!Number.isFinite(measuredMs)) continue;
-      if (now.getTime() - measuredMs < SILENCE_TIMEOUT_MS) {
+      const ownIncidentId = `${SILENCE_INCIDENT_PREFIX}${resource.id}:${latest.id}`;
+      // Замера не было с тех пор, как открыли это происшествие: сервер всё ещё молчит.
+      if (incidents.some((incident) => incident.id === ownIncidentId)) continue;
+      const fellAt = silenceReachedAt(measuredMs, now.getTime(), outages);
+      if (fellAt === null) {
         // Замер свежий — молчание кончилось, даже если приём его не закрыл.
         for (const incident of incidents) {
           if (
@@ -298,6 +360,7 @@ export function sweepSilence(db: PultDb, now: Date): number {
             incident.endedAt === null
           ) {
             upsertIncident(db, { ...incident, endedAt: latest.measuredAt });
+            incident.endedAt = latest.measuredAt;
           }
         }
         continue;
@@ -310,11 +373,11 @@ export function sweepSilence(db: PultDb, now: Date): number {
       );
       if (hasOpen) continue;
       const incident = {
-        id: `${SILENCE_INCIDENT_PREFIX}${resource.id}:${latest.id}`,
+        id: ownIncidentId,
         kind: "server" as const,
         title: `${resource.name} не отвечает`,
         resourceId: resource.id,
-        startedAt: new Date(measuredMs + SILENCE_TIMEOUT_MS).toISOString(),
+        startedAt: new Date(fellAt).toISOString(),
         endedAt: null,
       };
       upsertIncident(db, incident);

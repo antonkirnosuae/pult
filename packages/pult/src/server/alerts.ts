@@ -5,6 +5,8 @@ import {
   isReadingFresh,
   measurementMemoryPercent,
   rows,
+  silenceReachedAt,
+  SILENT_AFTER_MS,
 } from "../contract/index.js";
 import { daysLabel, pluralRu, toDayNumber } from "../contract/dates.js";
 import type {
@@ -12,6 +14,7 @@ import type {
   DiskUsage,
   Incident,
   Measurement,
+  Outage,
   Resource,
   Settings,
 } from "../contract/index.js";
@@ -40,8 +43,11 @@ import {
 import type { AlertConfig } from "./alerts.config.js";
 import { withTransaction, type PultDb } from "./db.js";
 import { serverDiskForecasts } from "./forecast.js";
+import type { HubDb } from "./hub.js";
 import { createSmtpMailer } from "./mailer.js";
-import { SILENCE_INCIDENT_PREFIX } from "./ingest.js";
+import { getWebhookUrl } from "./settings.repo.js";
+import { openSpaceTargets } from "./space-jobs.js";
+import type { Spaces } from "./spaces.js";
 import {
   isRecordedBalance,
   paymentEventKey,
@@ -50,7 +56,16 @@ import {
   type PaymentStage,
 } from "./payment-alerts.js";
 import { getState } from "./state.js";
+import { SafeFetchError, safeFetch } from "./safeFetch.js";
 import { listMeasurementsBetween } from "./telemetry.repo.js";
+import {
+  buildTelegramAlertBody,
+  buildTelegramChannel,
+  sendTelegramMessage,
+  TELEGRAM_API_BASE,
+  telegramFetch,
+  type TelegramChannel,
+} from "./telegram.js";
 
 export type AlertKind = keyof AlertSettings;
 export const ALERT_KINDS: readonly AlertKind[] = [
@@ -91,9 +106,13 @@ export type AlertRuntime = {
   mailTo: string | null;
   mailer: AlertMailer | null;
   fetchImpl: typeof fetch;
+  /** Fetch для Telegram Bot API (читает JSON-тело, не режет long poll). */
+  telegramFetchImpl: typeof fetch;
   webhookTimeoutMs: number;
-  /** С какого момента Пульт работает и мог принимать замеры; null — не учитывать. */
-  observedSince: Date | null;
+  /** Когда не работал сам Пульт: это время не считается молчанием серверов. */
+  outages: readonly Outage[];
+  /** Telegram-канал пространства; null — не выбран или не привязан. */
+  telegram: TelegramChannel | null;
 };
 
 export type AlertRuntimeOverrides = {
@@ -102,8 +121,10 @@ export type AlertRuntimeOverrides = {
   mailTo?: string | null;
   mailer?: AlertMailer | null;
   fetch?: typeof fetch;
+  telegramFetch?: typeof fetch;
   webhookTimeoutMs?: number;
-  observedSince?: Date | null;
+  outages?: readonly Outage[];
+  telegram?: TelegramChannel | null;
 };
 
 export type AlertDeliveryResult = { ok: true } | { ok: false; error: string };
@@ -117,7 +138,6 @@ export type AlertTickResult = {
   emailFailed: number;
 };
 
-const SILENT_AFTER_MS = 5 * 60 * 1000;
 const RED_EMAIL_AFTER_MS = 5 * 60 * 1000;
 const CHECK_FAILURES_BEFORE_ALERT = 3;
 const SERVER_CHECK_PREFIX = "server:check:";
@@ -156,9 +176,70 @@ export function buildAlertRuntime(
     publicUrl: overrides.publicUrl ?? config.publicUrl,
     mailTo: overrides.mailTo !== undefined ? overrides.mailTo : config.mailTo,
     mailer,
-    fetchImpl: overrides.fetch ?? fetch,
+    fetchImpl: overrides.fetch ?? safeFetch,
+    telegramFetchImpl: overrides.telegramFetch ?? overrides.fetch ?? telegramFetch,
     webhookTimeoutMs: overrides.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS,
-    observedSince: overrides.observedSince ?? null,
+    outages: overrides.outages ?? [],
+    telegram: overrides.telegram ?? null,
+  };
+}
+
+/**
+ * Рантайм тревог конкретного пространства. Канал один, порядок выбора:
+ * вебхук из окружения (только у владельца) → Telegram → вебхук пространства
+ * из настроек. Почта из окружения тоже только у владельца.
+ */
+export function buildSpaceAlertRuntime(options: {
+  config: AlertConfig;
+  isOwner: boolean;
+  spaceWebhookUrl: string | null;
+  telegram?: TelegramChannel | null;
+  overrides?: AlertRuntimeOverrides | undefined;
+}): AlertRuntime {
+  const overrides = options.overrides ?? {};
+  const telegram =
+    options.telegram !== undefined ? options.telegram : (overrides.telegram ?? null);
+  if (options.isOwner) {
+    const envWebhook =
+      overrides.webhookUrl !== undefined ? overrides.webhookUrl : options.config.webhookUrl;
+    const config: AlertConfig = { ...options.config };
+    let chosenTelegram: TelegramChannel | null = null;
+    if (envWebhook === null) {
+      if (telegram) {
+        chosenTelegram = telegram;
+        config.webhookUrl = null;
+      } else if (overrides.webhookUrl === undefined && options.spaceWebhookUrl !== null) {
+        config.webhookUrl = options.spaceWebhookUrl;
+      }
+    }
+    return buildAlertRuntime(config, {
+      ...overrides,
+      telegram: envWebhook === null ? chosenTelegram : null,
+    });
+  }
+  if (telegram) {
+    return {
+      webhookUrl: null,
+      publicUrl: overrides.publicUrl ?? options.config.publicUrl,
+      mailTo: null,
+      mailer: null,
+      fetchImpl: overrides.fetch ?? safeFetch,
+      telegramFetchImpl: overrides.telegramFetch ?? overrides.fetch ?? telegramFetch,
+      webhookTimeoutMs: overrides.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS,
+      outages: overrides.outages ?? [],
+      telegram,
+    };
+  }
+  return {
+    webhookUrl: options.spaceWebhookUrl,
+    publicUrl: overrides.publicUrl ?? options.config.publicUrl,
+    mailTo: null,
+    mailer: null,
+    fetchImpl: overrides.fetch ?? safeFetch,
+    telegramFetchImpl: overrides.telegramFetch ?? overrides.fetch ?? telegramFetch,
+    webhookTimeoutMs: overrides.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS,
+    outages: overrides.outages ?? [],
+    telegram: null,
   };
 }
 
@@ -394,18 +475,13 @@ function computeConditions(
   settings: Settings,
   now: Date,
   activeByKey: Map<string, ActiveCondition>,
-  observedSince: Date | null = null,
+  outages: readonly Outage[] = [],
 ): Map<string, ConditionSpec> {
   const result = new Map<string, ConditionSpec>();
   const nowTime = now.getTime();
   const measurements = latestMeasurementMap(state.measurements, nowTime);
   const incidents = activeIncidents(state, nowTime);
   const recentByResource = groupMeasurementsByResource(loadRecentMeasurements(db, now));
-
-  // Пока Пульт сам не работал, замеры приходить не могли: после старта даём
-  // серверам те же 5 минут, прежде чем объявить новое молчание.
-  const canJudgeSilence =
-    observedSince === null || nowTime - observedSince.getTime() >= SILENT_AFTER_MS;
 
   // Сервер молчит 5 минут или на нём открыто происшествие.
   for (const resource of state.resources) {
@@ -414,21 +490,15 @@ function computeConditions(
     let since: number | null = null;
     if (latest) {
       const measured = parseTime(latest.measuredAt);
-      const silent = measured !== null && nowTime - measured >= SILENT_AFTER_MS;
-      if (silent && (canJudgeSilence || activeByKey.has(`server:${resource.id}`))) since = measured;
+      if (measured !== null) {
+        const fellAt = silenceReachedAt(measured, nowTime, outages);
+        if (fellAt !== null) since = fellAt - SILENT_AFTER_MS;
+      }
     }
     for (const incident of incidents) {
       if (incident.kind !== "server" || incident.resourceId !== resource.id) continue;
       const started = parseTime(incident.startedAt);
       if (started === null) continue;
-      // Происшествие по молчанию открывает сам Пульт — на него та же отсрочка.
-      if (
-        incident.id.startsWith(SILENCE_INCIDENT_PREFIX) &&
-        !canJudgeSilence &&
-        !activeByKey.has(`server:${resource.id}`)
-      ) {
-        continue;
-      }
       since = since === null ? started : Math.min(since, started);
     }
     if (since === null) continue;
@@ -958,6 +1028,19 @@ async function postWebhook(
     return { ok: false, error: `вебхук ответил ${response.status}` };
   } catch (error) {
     // Сырую ошибку не отдаём: в ней может оказаться адрес вебхука с секретом.
+    // Безопасные сообщения safeFetch (внутренний адрес и т.п.) не содержат
+    // ни IP, ни URL — их можно показать человеку.
+    if (error instanceof SafeFetchError) {
+      if (error.code === "blocked_address") return { ok: false, error: error.message };
+      if (error.code === "timeout") return { ok: false, error: "вебхук не ответил вовремя" };
+      if (
+        error.code === "too_many_redirects" ||
+        error.code === "invalid_url" ||
+        error.code === "unsupported_body"
+      ) {
+        return { ok: false, error: error.message };
+      }
+    }
     const aborted =
       error instanceof Error &&
       (error.name === "AbortError" || error.name === "TimeoutError");
@@ -968,6 +1051,32 @@ async function postWebhook(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function postTelegram(
+  runtime: AlertRuntime,
+  payload: AlertPayload,
+): Promise<AlertDeliveryResult> {
+  const channel = runtime.telegram;
+  if (!channel) return { ok: false, error: "вебхук не настроен" };
+  const { text, replyMarkup } = buildTelegramAlertBody(payload);
+  const result = await sendTelegramMessage(runtime.telegramFetchImpl, {
+    token: channel.token,
+    chatId: channel.chatId,
+    text,
+    ...(replyMarkup ? { replyMarkup } : {}),
+    timeoutMs: runtime.webhookTimeoutMs,
+  });
+  if (result.ok) return { ok: true };
+  if (result.kind === "forbidden") {
+    // Бота заблокировали: привязка больше не действует.
+    channel.onForbidden();
+    return { ok: false, error: "Telegram отключён: бот заблокирован" };
+  }
+  if (result.kind === "status") {
+    return { ok: false, error: `Telegram ответил ${result.status}` };
+  }
+  return { ok: false, error: "Telegram недоступен" };
 }
 
 /** Нарастающая пауза между повторами: 1, 2, 3… минут (не больше 10). */
@@ -983,6 +1092,16 @@ async function deliverDueAlerts(
   let sent = 0;
   let failed = 0;
   const due = listDueAlerts(db, now);
+  const hasChannel =
+    Boolean(runtime.webhookUrl) ||
+    Boolean(runtime.telegram) ||
+    Boolean(runtime.mailer && runtime.mailTo);
+  if (!hasChannel) {
+    // Канала нет: тревоги остаются видны на сайте (история и активные
+    // условия), но попытки доставки не растут и очередь повторов не копится.
+    for (const { alert } of due) skipAlert(db, alert.eventKey);
+    return { sent, failed };
+  }
   for (const { alert, payload } of due) {
     // Пока тик ждал вебхук, вид могли выключить и пометить строку skipped.
     const fresh = getAlert(db, alert.eventKey);
@@ -1000,7 +1119,10 @@ async function deliverDueAlerts(
       failed += 1;
       continue;
     }
-    const result = await postWebhook(runtime, parsed);
+    const result =
+      runtime.webhookUrl === null && runtime.telegram !== null
+        ? await postTelegram(runtime, parsed)
+        : await postWebhook(runtime, parsed);
     if (result.ok) {
       markAlertSent(db, alert.eventKey, now.toISOString());
       sent += 1;
@@ -1069,7 +1191,7 @@ function reconcile(
   state: ReturnType<typeof getState>,
   now: Date,
   publicUrl: string,
-  observedSince: Date | null,
+  outages: readonly Outage[],
 ): { conditions: number; created: number } {
   const nowIso = now.toISOString();
   const settings = state.settings;
@@ -1085,7 +1207,7 @@ function reconcile(
       settings,
       now,
       activeByKey,
-      observedSince,
+      outages,
     );
     conditions = current.size;
 
@@ -1259,8 +1381,14 @@ export function runAlertTick(
   const run = previous
     .catch(() => undefined)
     .then(async () => {
-      const state = getState(db, now);
-      const { conditions, created } = reconcile(db, state, now, runtime.publicUrl, runtime.observedSince);
+      const state = getState(db, now, runtime.outages);
+      const { conditions, created } = reconcile(
+        db,
+        state,
+        now,
+        runtime.publicUrl,
+        runtime.outages,
+      );
       const delivery = await deliverDueAlerts(db, now, runtime);
       const mail = await sendFallbackEmails(db, now, runtime);
       return {
@@ -1283,13 +1411,16 @@ export async function sendTestAlert(
   runtime: AlertRuntime,
   now: Date,
 ): Promise<AlertDeliveryResult> {
-  return postWebhook(runtime, {
+  const payload: AlertPayload = {
     title: "Проверка Пульта",
     text: "Проверочное сообщение: связь с каналом работает.",
     level: "info",
     link: { url: runtime.publicUrl, label: "Открыть Пульт" },
     dedupKey: `alerts:test:${now.toISOString()}`,
-  });
+  };
+  return runtime.webhookUrl === null && runtime.telegram !== null
+    ? postTelegram(runtime, payload)
+    : postWebhook(runtime, payload);
 }
 
 /**
@@ -1301,10 +1432,10 @@ export function applyAlertSettingsChange(
   db: PultDb,
   now: Date,
   changedKinds: readonly AlertKind[],
-  observedSince: Date | null = null,
+  outages: readonly Outage[] = [],
 ): void {
   if (changedKinds.length === 0) return;
-  const state = getState(db, now);
+  const state = getState(db, now, outages);
   const settings = state.settings;
   const nowIso = now.toISOString();
   withTransaction(db.raw, () => {
@@ -1316,7 +1447,7 @@ export function applyAlertSettingsChange(
       settings,
       now,
       activeByKey,
-      observedSince,
+      outages,
     );
     for (const kind of changedKinds) {
       const enabled = isAlertEnabled(settings, kind);
@@ -1358,52 +1489,146 @@ export function applyAlertSettingsChange(
 
 
 export type AlertSchedulerOptions = {
-  db: PultDb;
-  runtime: AlertRuntime;
+  /** Одна база (совместимость и тесты). */
+  db?: PultDb;
+  runtime?: AlertRuntime;
+  /** Все пространства из hub: свой рантайм и своя доставка у каждого. */
+  hub?: HubDb;
+  spaces?: Spaces;
+  ownerSub?: string;
+  config?: AlertConfig;
+  overrides?: AlertRuntimeOverrides;
   now?: () => Date;
   intervalMs?: number;
-  onError?: (message: string) => void;
+  onError?: (message: string, context?: string) => void;
 };
 
 /**
- * Тик раз в минуту. Перекрытие тиков запрещено: если предыдущий ещё идёт,
- * следующий пропускается. Таймер не держит процесс и снимается на закрытии.
+ * Тик раз в минуту. Признак «проход идёт» свой у каждого пространства: тик
+ * запускает свободные пространства и пропускает только занятые. Долгая или
+ * зависшая доставка одного пространства не задерживает остальные, а второй
+ * проход того же пространства поверх первого не запускается. Таймер не держит
+ * процесс и снимается на закрытии.
  */
 export function startAlertScheduler(options: AlertSchedulerOptions): () => void {
   const now = options.now ?? (() => new Date());
   const intervalMs = options.intervalMs ?? 60_000;
-  let running = false;
+  const runningSpaces = new Set<string>();
   let stopped = false;
-  const run = async () => {
-    if (running || stopped) return;
-    running = true;
+  const report = (message: string, context?: string) => {
+    options.onError?.(message, context);
+  };
+  const runOne = async (db: PultDb, runtime: AlertRuntime, context?: string) => {
     try {
-      const result = await runAlertTick(options.db, now(), options.runtime);
+      const result = await runAlertTick(db, now(), runtime);
       const failures: string[] = [];
       if (result.failed > 0) failures.push(`вебхуком не доставлено: ${result.failed}`);
       if (result.emailFailed > 0) failures.push(`писем не отправлено: ${result.emailFailed}`);
       if (failures.length > 0) {
-        options.onError?.(`Тревоги: ${failures.join(", ")}`);
+        const prefix = context ? `Тревоги пространства ${context}: ` : "Тревоги: ";
+        report(`${prefix}${failures.join(", ")}`, context);
       }
     } catch (error) {
-      options.onError?.(sanitizeAlertError(error, options.runtime));
-    } finally {
-      running = false;
+      report(sanitizeAlertError(error, runtime), context);
     }
   };
-  const timer = setInterval(() => void run(), intervalMs);
+  const launchSpace = (
+    spaceKey: string,
+    context: string | undefined,
+    task: () => Promise<void>,
+  ) => {
+    if (stopped || runningSpaces.has(spaceKey)) return;
+    runningSpaces.add(spaceKey);
+    void (async () => {
+      try {
+        await task();
+      } catch (error) {
+        report(
+          (error instanceof Error ? error.message : String(error)).slice(0, 500),
+          context,
+        );
+      } finally {
+        runningSpaces.delete(spaceKey);
+      }
+    })();
+  };
+  const run = () => {
+    if (stopped) return;
+    if (!(options.hub && options.spaces && options.config)) {
+      if (options.db && options.runtime) {
+        const db = options.db;
+        const runtime = options.runtime;
+        launchSpace("__single__", undefined, () => runOne(db, runtime));
+        return;
+      }
+      report("Тревоги: не настроен источник пространств");
+      return;
+    }
+    let opened: ReturnType<typeof openSpaceTargets>;
+    try {
+      opened = openSpaceTargets({
+        hub: options.hub,
+        spaces: options.spaces,
+        ownerSub: options.ownerSub ?? "",
+      });
+    } catch (error) {
+      report(
+        `Тревоги: не удалось прочитать пространства: ${
+          error instanceof Error ? error.message : String(error)
+        }`.slice(0, 500),
+      );
+      return;
+    }
+    for (const failure of opened.failures) {
+      report(`Тревоги пространства ${failure.spaceId}: база недоступна`, failure.spaceId);
+    }
+    const config = options.config;
+    for (const target of opened.targets) {
+      launchSpace(target.spaceId, target.spaceId, async () => {
+        let runtime: AlertRuntime;
+        try {
+          const telegram = buildTelegramChannel(
+            options.hub!,
+            target.spaceId,
+            config.telegramBotToken ?? null,
+          );
+          runtime = buildSpaceAlertRuntime({
+            config,
+            isOwner: target.isOwner,
+            spaceWebhookUrl: getWebhookUrl(target.db),
+            telegram,
+            overrides: options.overrides,
+          });
+        } catch (error) {
+          report(
+            `Тревоги пространства ${target.spaceId}: ошибка базы: ${
+              error instanceof Error ? error.message : String(error)
+            }`.slice(0, 500),
+            target.spaceId,
+          );
+          return;
+        }
+        await runOne(target.db, runtime, target.spaceId);
+      });
+    }
+  };
+  const timer = setInterval(run, intervalMs);
   timer.unref?.();
-  void run();
+  run();
   return () => {
     stopped = true;
     clearInterval(timer);
   };
 }
 
-/** Безопасный текст ошибки для журнала: адрес вебхука вырезан. */
+/** Безопасный текст ошибки для журнала: адрес вебхука и токен Telegram вырезаны. */
 export function sanitizeAlertError(error: unknown, runtime: AlertRuntime): string {
   const raw = error instanceof Error ? error.message : String(error);
-  const secret = runtime.webhookUrl;
-  const withoutSecret = secret ? raw.split(secret).join("[вебхук]") : raw;
-  return withoutSecret.slice(0, 500);
+  let cleaned = raw;
+  if (runtime.webhookUrl) cleaned = cleaned.split(runtime.webhookUrl).join("[вебхук]");
+  if (runtime.telegram?.token) {
+    cleaned = cleaned.split(runtime.telegram.token).join("[телеграм]");
+    cleaned = cleaned.split(TELEGRAM_API_BASE).join("[телеграм]");
+  }
+  return cleaned.slice(0, 500);
 }

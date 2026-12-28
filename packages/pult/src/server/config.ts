@@ -18,6 +18,7 @@ export type PultConfig = {
   ownerSub: string;
   oidcIssuer: string;
   oidcClientId: string;
+  /** Секрет необязателен: без него Пульт — публичный клиент с PKCE. */
   oidcClientSecret: string;
   /** Публичный адрес Пульта (для redirect_uri и проверки Origin). */
   publicUrl: string;
@@ -75,7 +76,6 @@ export function missingAuthConfig(config: PultConfig): string[] {
   const missing: string[] = [];
   if (config.ownerSub.trim().length === 0) missing.push("PULT_OWNER_SUB");
   if (config.oidcClientId.trim().length === 0) missing.push("PULT_OIDC_CLIENT_ID");
-  if (config.oidcClientSecret.trim().length === 0) missing.push("PULT_OIDC_CLIENT_SECRET");
   return missing;
 }
 

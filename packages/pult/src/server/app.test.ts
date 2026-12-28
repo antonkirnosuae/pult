@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resourceSchema } from "../contract/index.js";
 import { getResource, upsertResource } from "./resources.repo.js";
 import { buildApp, openDb } from "./app.js";
+import { hashSessionKey } from "./auth.js";
+import { createSession } from "./sessions.repo.js";
 
 const AUTH = {
   ownerSub: "owner",
@@ -108,6 +110,45 @@ describe("server/app", () => {
       expect(response.statusCode, route).toBe(404);
       expect(response.body, route).not.toContain('<div id="root">');
     }
+  });
+
+  it("прямой адрес приглашения отдаёт index.html, а с действующей сессией — 302 на /", async () => {
+    const db = openDb(":memory:");
+    const webDir = webFixture();
+    const app = await buildApp({
+      db,
+      config: { version: "9.9.9", webDir, ...AUTH },
+      now: () => new Date("2026-11-18T10:00:00Z"),
+    });
+    apps.push(app);
+
+    const guest = await app.inject({ method: "GET", url: "/invite/abc_DEF-123" });
+    expect(guest.statusCode).toBe(200);
+    expect(guest.body).toContain('<div id="root">');
+
+    const stale = await app.inject({
+      method: "GET",
+      url: "/invite/abc_DEF-123",
+      headers: { cookie: "pult_session=expired-or-unknown" },
+    });
+    expect(stale.statusCode).toBe(200);
+    expect(stale.body).toContain('<div id="root">');
+
+    const key = "invite-session-key";
+    createSession(app.pultHub, {
+      id: hashSessionKey(key),
+      sub: AUTH.ownerSub,
+      name: "Илья",
+      createdAt: new Date("2026-11-18T09:00:00Z").toISOString(),
+      expiresAt: new Date("2026-12-18T09:00:00Z").toISOString(),
+    });
+    const signedIn = await app.inject({
+      method: "GET",
+      url: "/invite/abc_DEF-123",
+      headers: { cookie: `pult_session=${key}` },
+    });
+    expect(signedIn.statusCode).toBe(302);
+    expect(signedIn.headers.location).toBe("/");
   });
 
   it("без собранного веба / отвечает 503 с объяснением, а healthz жив", async () => {

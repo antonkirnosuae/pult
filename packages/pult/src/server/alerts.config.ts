@@ -18,6 +18,8 @@ export type AlertConfig = {
   publicUrl: string;
   smtp: SmtpConfig | null;
   mailTo: string | null;
+  /** Токен бота Telegram. Секрет: стоит в адресе запроса, наружу не отдаётся. */
+  telegramBotToken?: string | null;
 };
 
 export type AlertConfigBase = {
@@ -66,6 +68,7 @@ export function readAlertConfig(
   const publicHost = base.host === "0.0.0.0" || base.host === "::" ? "127.0.0.1" : base.host;
   const publicUrl = env.PULT_PUBLIC_URL?.trim() || `http://${publicHost}:${base.port}`;
   const mailTo = (env.PULT_MAIL_TO ?? env.PULT_SMTP_TO ?? "").trim() || null;
+  const telegramBotToken = (env.PULT_TELEGRAM_BOT_TOKEN ?? "").trim() || null;
   const smtpHost = (env.PULT_SMTP_HOST ?? "").trim();
   let smtp: SmtpConfig | null = null;
   if (smtpHost !== "") {
@@ -79,5 +82,5 @@ export function readAlertConfig(
       to: mailTo ?? "",
     };
   }
-  return { webhookUrl, publicUrl, smtp, mailTo };
+  return { webhookUrl, publicUrl, smtp, mailTo, telegramBotToken };
 }

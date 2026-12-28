@@ -23,6 +23,8 @@ export type PanelSpec = {
   content?: ReactNode;
   footer?: ReactNode;
   ariaLabel?: string;
+  /** На телефоне закрыть нижние шторки, пока открыта эта (как в макете k1-m). */
+  cover?: boolean;
   /** Спрашивает/отменяет закрытие (несохранённые правки) до анимации. */
   beforeClose?: () => boolean;
   /** Есть ли несохранённые изменения — без вопроса человеку. */
@@ -46,6 +48,8 @@ type PanelsContextValue = {
   phone: boolean;
   closingToken: number | null;
   openPanel: (spec: PanelSpec, options?: PanelOpenOptions) => void;
+  /** Обновить заголовок/футер уже открытой панели, не меняя стек. */
+  updatePanel: (token: number, patch: Partial<PanelSpec>) => void;
   closePanel: (token?: number) => void;
   closeAll: () => boolean;
   hasDirtyChanges: () => boolean;
@@ -371,6 +375,18 @@ export function PanelProvider({
     [requestCloseToken, requestCloseTop],
   );
 
+  const updatePanel = useCallback(
+    (token: number, patch: Partial<PanelSpec>) => {
+      const current = stackRef.current;
+      if (!current.some((entry) => entry.token === token)) return;
+      const next = current.map((entry) =>
+        entry.token === token ? { ...entry, spec: { ...entry.spec, ...patch } } : entry,
+      );
+      setStack(next);
+    },
+    [setStack],
+  );
+
   const closeAll = useCallback(() => {
     if (stackRef.current.length === 0) return false;
     for (let index = stackRef.current.length - 1; index >= 0; index -= 1) {
@@ -555,6 +571,7 @@ export function PanelProvider({
     phone,
     closingToken,
     openPanel,
+    updatePanel,
     closePanel,
     closeAll,
     hasDirtyChanges,
@@ -622,11 +639,13 @@ export function PanelHost() {
     if (shouldClose) closePanel();
   };
 
+  const coverBelow = phone && stack[stack.length - 1]?.spec.cover === true;
+
   const renderPanel = (entry: PanelEntry, index: number) => {
     const top = index === stack.length - 1;
     const spec = entry.spec;
     const closing = closingToken === entry.token;
-    const hidden = !phone && !top;
+    const hidden = !top && (!phone || coverBelow);
     const classes = [
       phone ? "sheet" : "panel",
       spec.variant ?? "",
@@ -653,7 +672,7 @@ export function PanelHost() {
         <PanelTokenContext.Provider value={entry.token}>
           {phone ? <div className="grab" /> : null}
           <div className="shead">
-            {!phone && stack.length > 1 ? (
+            {stack.length > 1 ? (
               <button className="back" type="button" aria-label="Назад" onClick={() => closePanel()}>
                 <Icon name="arrow-left" size={20} />
               </button>
@@ -682,10 +701,13 @@ export function PanelHost() {
       {stack.map((entry, index) => {
         const isFirst = index === 0;
         const isLast = index === stack.length - 1;
+        const hiddenBelow = coverBelow && !isLast;
+        const showVeil =
+          phone && !hiddenBelow && (coverBelow ? isLast : isFirst || isLast);
         const veilClosing = closingToken === entry.token && stack.length === 1;
         return (
           <Fragment key={entry.token}>
-            {phone && (isFirst || isLast) ? (
+            {showVeil ? (
               <div
                 className={`veil ${veilClosing ? "out" : "in"}`}
                 onClick={(event) => {

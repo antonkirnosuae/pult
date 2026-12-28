@@ -1381,7 +1381,10 @@ describe("server/alerts правила", () => {
     expect(fetchState.accepted).toHaveLength(1);
 
     const restarted = at("2026-11-18T10:00:00.000Z");
-    const afterRestart = { ...runtime, observedSince: restarted };
+    const afterRestart = {
+      ...runtime,
+      outages: [{ from: at("2026-11-18T09:04:00.000Z").getTime(), to: restarted.getTime() }],
+    };
     await runAlertTick(db, restarted, afterRestart);
     await runAlertTick(db, at("2026-11-18T10:04:00.000Z"), afterRestart);
     expect(fetchState.accepted).toHaveLength(1);

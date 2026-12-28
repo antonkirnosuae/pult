@@ -9,6 +9,7 @@ import {
   moscowDateParts,
   moscowTimeLabel,
   resourceDueDate,
+  silenceReachedAt,
   type Check,
   type Currency,
   type Incident,
@@ -25,7 +26,6 @@ import { resolveServerDisks, type ResolvedDisks } from "./disks";
 
 export const NBSP = "\u00a0";
 const DAY_MS = 86_400_000;
-const SILENT_AFTER_MS = 5 * 60 * 1000;
 
 export type MeterView = {
   label: string;
@@ -605,7 +605,7 @@ export function deriveResourceView(
   let silent: ResourceView["silent"] = null;
   if (!activeServer && resource.kind === "server" && measurement) {
     const measured = parseTime(measurement.measuredAt);
-    if (measured !== null && nowMs - measured >= SILENT_AFTER_MS) {
+    if (measured !== null && silenceReachedAt(measured, nowMs, state.outages) !== null) {
       const elapsedDays = Math.floor((nowMs - measured) / DAY_MS);
       const title =
         elapsedDays >= 1

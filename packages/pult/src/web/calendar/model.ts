@@ -253,6 +253,7 @@ export function buildCalendarData(
       checks: state.checks ?? [],
       modelLimits: state.modelLimits ?? [],
       incidents: state.incidents ?? [],
+      outages: state.outages ?? [],
     },
     settings,
     now,

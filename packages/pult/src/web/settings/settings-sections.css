@@ -1,0 +1,14 @@
+/* TAS-1396: «Куда писать о проблемах» и «Приглашения» в настройках Пульта.
+   Только новые элементы; общие .cp/.rw2/.pill/.form/.btns уже в style.css и
+   connect.css. Цвета — только токенами темы. */
+
+.settings-channel-form{margin-top:12px}
+.settings-channel-form>label{max-width:none}
+.settings-channel-text{font-size:16px;line-height:24px;max-width:100%;overflow-wrap:anywhere}
+.settings-channel-fallback{margin-top:12px}
+.settings-channel-row{flex-wrap:wrap;row-gap:8px}
+.settings-channel-row>span{flex:1 1 140px}
+.settings-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;max-width:100%}
+.settings-channel>.note.err,.settings-invites>.note.err,.settings-channel-row+.note.err{margin-top:6px!important}
+.settings-invites>.pill{margin-top:10px}
+.settings-invite-note{margin-top:8px!important}

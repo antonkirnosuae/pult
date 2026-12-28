@@ -661,36 +661,6 @@ describe("настройки: тревоги", () => {
     expect(bodies).toEqual([{ alerts: { memory: false } }, { alerts: { cpu: true } }]);
   });
 
-  it("проверочное сообщение показывает «Отправлено» или причину", async () => {
-    const initial = state();
-    let testCalls = 0;
-    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
-      if (input === "/auth/me") return jsonResponse(200, { name: "Илья" });
-      if (input === "/api/alerts/test" && init?.method === "POST") {
-        testCalls += 1;
-        if (testCalls === 1) {
-          return jsonResponse(200, {
-            delivered: false,
-            ok: false,
-            error: "вебхук не настроен",
-          });
-        }
-        return jsonResponse(200, { delivered: true, ok: true });
-      }
-      return jsonResponse(404, { error: "not_found" });
-    });
-    renderSettings(initial, { fetchImpl });
-    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      "Не дошло: вебхук не настроен",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Отправлено/ })).toBeTruthy(),
-    );
-    expect(testCalls).toBe(2);
-  });
 });
 
 describe("настройки: кто вошёл и выход", () => {

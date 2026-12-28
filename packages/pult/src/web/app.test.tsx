@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { measurementSchema, resourceSchema } from "../contract/index";
-import { App, loginPhaseFromSearch, parseViewPath, pathForView } from "./App";
+import { App, loginPhaseFromSearch, parseInviteCode, parseViewPath, pathForView } from "./App";
 import { Header } from "./Header";
 import type { PultStateResponse } from "./state";
 
@@ -187,7 +187,12 @@ describe("адрес вида и экраны входа", () => {
     expect(pathForView("cal")).toBe("/calendar");
     expect(pathForView("resources")).toBe("/resources");
     expect(loginPhaseFromSearch("?why=wrong")).toBe("wrong");
+    expect(loginPhaseFromSearch("?why=invite")).toBe("invite");
+    expect(loginPhaseFromSearch("?why=old")).toBe("old");
     expect(loginPhaseFromSearch("?why=off")).toBe("off");
+    expect(parseInviteCode("/invite/abc_123")).toBe("abc_123");
+    expect(parseInviteCode("/invite/")).toBeNull();
+    expect(parseInviteCode("/login")).toBeNull();
     expect(loginPhaseFromSearch("?check=1")).toBe("check");
     expect(loginPhaseFromSearch("")).toBe("in");
   });
@@ -204,6 +209,23 @@ describe("адрес вида и экраны входа", () => {
     expect(screen.getByRole("button", { name: "Сменить аккаунт" })).toBeTruthy();
     wrong.unmount();
 
+    window.history.replaceState(null, "", "/login?why=invite");
+    const invite = render(<App />);
+    expect(screen.getByRole("heading", { name: "Нужно приглашение" })).toBeTruthy();
+    expect(screen.getByText("Попросите ссылку у того, кто вас позвал")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Сменить аккаунт" })).toBeTruthy();
+    invite.unmount();
+
+    window.history.replaceState(null, "", "/login?why=old");
+    const old = render(<App />);
+    expect(screen.getByRole("heading", { name: "Ссылка не действует" })).toBeTruthy();
+    expect(screen.getByText("Её уже открыли или прошло 7 дней")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Войти через Taskless" }).getAttribute("href")).toBe(
+      "/auth/login",
+    );
+    expect(screen.getByText("Если вы уже пользуетесь Пультом, просто войдите.")).toBeTruthy();
+    old.unmount();
+
     window.history.replaceState(null, "", "/login?why=off");
     const off = render(<App />);
     expect(screen.getByRole("heading", { name: "Taskless не отвечает" })).toBeTruthy();
@@ -213,6 +235,90 @@ describe("адрес вида и экраны входа", () => {
     window.history.replaceState(null, "", "/login?check=1");
     render(<App />);
     expect(screen.getByRole("status").textContent).toContain("Проверяем вход");
+  });
+
+  it("/invite/<код>: пока ответ не пришёл — экран без имени и рабочая ссылка; ok с именем меняет заголовок, /api/state не запрашивается", async () => {
+    let resolveStatus!: (value: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveStatus = resolve;
+    });
+    const fetchMock = vi.fn((input: string) => {
+      if (input === "/auth/invite/abc_123") return pending;
+      return Promise.resolve(response(404, { error: "not_found" }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState(null, "", "/invite/abc_123");
+    const { unmount } = render(<App />);
+
+    expect(screen.getByRole("heading", { name: "Вас зовут в Пульт" })).toBeTruthy();
+    expect(screen.getByText("Серверы, домены и оплаты в одном месте")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Войти через Taskless" }).getAttribute("href")).toBe(
+      "/auth/login?invite=abc_123",
+    );
+    expect(screen.getByText("Если аккаунта нет, заведёте его там же.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/invite/abc_123");
+    expect(fetchMock.mock.calls.some(([input]) => input === "/api/state")).toBe(false);
+
+    await act(async () => {
+      resolveStatus(response(200, { status: "ok", inviter: "Илья" }));
+    });
+    expect(await screen.findByRole("heading", { name: "Илья зовёт в Пульт" })).toBeTruthy();
+    expect(screen.getByText("Серверы, домены и оплаты в одном месте")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Войти через Taskless" }).getAttribute("href")).toBe(
+      "/auth/login?invite=abc_123",
+    );
+    expect(screen.getByText("Если аккаунта нет, заведёте его там же.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([input]) => input === "/api/state")).toBe(false);
+    unmount();
+  });
+
+  it("/invite/<код>: ok без имени, dead и ошибка сети дают тексты макета и нужные ссылки", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) =>
+        input === "/auth/invite/no-name"
+          ? response(200, { status: "ok", inviter: null })
+          : response(404, { error: "not_found" }),
+      ),
+    );
+    window.history.replaceState(null, "", "/invite/no-name");
+    const noName = render(<App />);
+    expect(await screen.findByRole("heading", { name: "Вас зовут в Пульт" })).toBeTruthy();
+    expect(screen.getByText("Серверы, домены и оплаты в одном месте")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Войти через Taskless" }).getAttribute("href")).toBe(
+      "/auth/login?invite=no-name",
+    );
+    expect(screen.getByText("Если аккаунта нет, заведёте его там же.")).toBeTruthy();
+    noName.unmount();
+
+    vi.stubGlobal("fetch", vi.fn(async () => response(200, { status: "dead" })));
+    window.history.replaceState(null, "", "/invite/dead-code");
+    const dead = render(<App />);
+    expect(await screen.findByRole("heading", { name: "Ссылка не действует" })).toBeTruthy();
+    expect(screen.getByText("Её уже открыли или прошло 7 дней")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Войти через Taskless" }).getAttribute("href")).toBe(
+      "/auth/login",
+    );
+    expect(screen.getByText("Если вы уже пользуетесь Пультом, просто войдите.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/invite/dead-code");
+    dead.unmount();
+
+    const fetchMock = vi.fn(async (_input: string): Promise<Response> => {
+      throw new Error("сеть недоступна");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState(null, "", "/invite/net-err");
+    const failed = render(<App />);
+    expect(screen.getByRole("heading", { name: "Вас зовут в Пульт" })).toBeTruthy();
+    expect(screen.getByText("Серверы, домены и оплаты в одном месте")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Войти через Taskless" }).getAttribute("href")).toBe(
+      "/auth/login?invite=net-err",
+    );
+    expect(screen.getByText("Если аккаунта нет, заведёте его там же.")).toBeTruthy();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/auth/invite/net-err", expect.anything()));
+    expect(fetchMock.mock.calls.some(([input]) => input === "/api/state")).toBe(false);
+    expect(window.location.pathname).toBe("/invite/net-err");
+    failed.unmount();
   });
 
   it("вид из адреса и запомненный вид: / запоминает выбор, переключатель пишет в адрес", async () => {
@@ -447,6 +553,7 @@ describe("401 при открытой форме", () => {
       }),
     );
     render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Добавить самому" }));
     fireEvent.click(await screen.findByRole("button", { name: "Подписка" }));
     fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Kimi Code" } });
     fireEvent.click(screen.getByRole("button", { name: "Добавить" }));

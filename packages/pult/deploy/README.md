@@ -27,8 +27,9 @@
 
    Обязательно: `PULT_DOMAIN`, `ACME_EMAIL`, `PULT_PUBLIC_URL`
    (`https://<домен>`), `PULT_OWNER_SUB`, `PULT_OIDC_CLIENT_ID`,
-   `PULT_OIDC_CLIENT_SECRET`, `PULT_BACKUP_DIR` (путь на смонтированном
-   хранилище **вне сервера**). `PULT_VERSION` выставляет `deploy.sh`;
+   `PULT_BACKUP_DIR` (путь на смонтированном хранилище **вне сервера**).
+   `PULT_OIDC_CLIENT_SECRET` необязателен: без него Пульт работает как
+   публичный клиент с PKCE. `PULT_VERSION` выставляет `deploy.sh`;
    `PULT_IMAGE` по умолчанию `ghcr.io/ilyasmurov/taskless-pult`.
 
    Источники лимитов и балансов: `PULT_TEAMCLAUDE_URL`,
@@ -37,6 +38,12 @@
    `TIMEWEB_CLOUD_TOKEN` — не опрашиваются лимиты Timeweb. `127.0.0.1` внутри
    контейнера — сам контейнер, а не сервер: для TeamClaude укажите адрес,
    доступный из контейнера (внешний URL или адрес хоста).
+
+   Тревоги в Telegram: `PULT_TELEGRAM_BOT_TOKEN` — токен бота от `@BotFather`
+   (необязательно). С ним в настройках Пульта появляется «Подключить
+   Telegram»: человек открывает бота, нажимает «Старт», и тревоги идут ему в
+   личный чат. Без токена Telegram недоступен, остальные каналы работают как
+   раньше. Токен — секрет: в журнал и ответы API он не попадает.
 
 3. **Первый запуск.** Образ берётся из GHCR по тегу. Опубликуйте первый тег
    `pult-v0.1.0` (см. «Выпуск по тегу» ниже) — workflow сам выложит deploy-файлы
@@ -53,15 +60,20 @@
    Ожидается `{"ok":true,"version":"pult-v0.1.0"}` и статус 200. База лежит в
    томе `pult_data` (`/data/pult.sqlite`), контейнер работает не от root.
 
-   Перед поднятием новой версии `deploy.sh` снимает согласованный снимок базы
-   в том же томе (`/data/pult.sqlite.snapshot`, хранится только последний).
-   Если снимок снять не удалось, выпуск не начинается. После успешного
-   `/healthz` сохраняются рабочие `docker-compose.yml` и `Caddyfile`; при
-   откате возвращаются они, а если новая версия успела поднять схему базы
-   (`PRAGMA user_version` стал больше, чем в снимке), приложение
-   останавливается, база возвращается из снимка с удалением
-   `pult.sqlite-wal`/`pult.sqlite-shm` и сохранением владельца `10001:10001`.
-   Если схема не менялась, база не трогается.
+   Перед поднятием новой версии `deploy.sh` снимает согласованный снимок
+   всего набора баз в том же томе: база владельца `/data/pult.sqlite`,
+   общий `/data/hub.sqlite` и все `/data/spaces/*.sqlite`. Снимок — каталог
+   `/data/pult.sqlite.snapshot/` (хранится только последний), каждая база
+   проходит `integrity_check`; если снимок снять не удалось, выпуск не
+   начинается. После успешного `/healthz` сохраняются рабочие
+   `docker-compose.yml` и `Caddyfile`; при откате возвращаются они, а если
+   новая версия успела поднять схему хотя бы одной базы набора
+   (`PRAGMA user_version` стал больше, чем в снимке) или набор баз изменился,
+   приложение останавливается, и из снимка возвращается **весь набор** —
+   либо все базы, либо ни одна: при сбое возврата живые файлы остаются как
+   были. У возвращённых баз удаляются `pult.sqlite-wal`/`pult.sqlite-shm`
+   (и такие же sidecar-файлы у `hub.sqlite` и `spaces/*.sqlite`), владелец
+   сохраняется `10001:10001`. Если схема не менялась, базы не трогаются.
 
 4. **Копии базы раз в сутки.** Каталог `PULT_BACKUP_DIR` должен быть
    смонтированным хранилищем вне сервера, доступным на запись uid `10001`
@@ -81,17 +93,24 @@
    systemctl start pult-backup.service   # проверочный прогон
    ```
 
-   Скрипт делает `VACUUM INTO` во временный файл рядом с базой (на локальном
-   диске, а не на сетевом хранилище), проверяет `PRAGMA integrity_check` там
-   же, затем копирует во временное имя на хранилище, сверяет размер и
-   переименовывает в `pult-*.sqlite`; временные файлы убираются и после
-   ошибки. Хранятся 14 последних копий; если внешний каталог не смонтирован,
-   скрипт падает и не пишет копии на локальный диск. У службы
-   `TimeoutStartSec=30min`.
+   Скрипт снимает `VACUUM INTO` каждой базы набора (`pult.sqlite`, `hub.sqlite`,
+   все `spaces/*.sqlite`) во временные файлы рядом с базами (на локальном
+   диске, а не на сетевом хранилище), проверяет `PRAGMA integrity_check`
+   каждой и упаковывает набор в tar-архив `pult-<дата>.sqlite` (внутри пути
+   `pult.sqlite`, `hub.sqlite`, `spaces/<id>.sqlite`). Если не скопировалась
+   или не прошла проверку хотя бы одна база, вся копия считается неудачной,
+   а прошлые копии не трогаются. Архив копируется во временное имя на
+   хранилище, сверяется размер и переименовывается в готовое имя
+   `pult-*.sqlite` — по этой же маске сборщик проверяет свежесть; временные
+   файлы убираются и после ошибки. Хранятся 14 последних копий; если внешний
+   каталог не смонтирован, скрипт падает и не пишет копии на локальный диск.
+   У службы `TimeoutStartSec=30min`.
 
-   **Восстановление из копии (в том числе на пустом сервере).** Остановите
-   Пульт, положите выбранную копию в том `pult_data` на место
-   `/data/pult.sqlite`, удалите старые `-wal`/`-shm` и верните владельца
+   **Восстановление всего набора из копии (в том числе на пустом сервере).**
+   Остановите Пульт, распакуйте выбранный архив `pult-*.sqlite` в том
+   `pult_data`: положите `pult.sqlite` и `hub.sqlite` на место
+   `/data/pult.sqlite` и `/data/hub.sqlite`, каталог `spaces` — на место
+   `/data/spaces`, удалите старые `-wal`/`-shm` у всех баз, верните владельца
    `10001:10001`, затем поднимите compose и проверьте `/healthz`:
 
    ```sh
@@ -99,16 +118,56 @@
    docker compose -f docker-compose.yml stop pult || true
    docker compose -f docker-compose.yml run --rm --no-deps -T --user 0:0 \
      --entrypoint sh -v /mnt/pult-backups:/backup:ro pult -c '
-       cp /backup/pult-2026-12-26T03-30-00-000Z.sqlite /data/pult.sqlite &&
-       rm -f /data/pult.sqlite-wal /data/pult.sqlite-shm &&
-       chown 10001:10001 /data/pult.sqlite
+       rm -rf /tmp/pult-restore && mkdir -p /tmp/pult-restore &&
+       tar -xf /backup/pult-2026-12-26T03-30-00-000Z.sqlite -C /tmp/pult-restore &&
+       rm -f /data/pult.sqlite-wal /data/pult.sqlite-shm /data/hub.sqlite-wal /data/hub.sqlite-shm /data/spaces/*.sqlite-wal /data/spaces/*.sqlite-shm &&
+       cp /tmp/pult-restore/pult.sqlite /data/pult.sqlite &&
+       if [ -f /tmp/pult-restore/hub.sqlite ]; then cp /tmp/pult-restore/hub.sqlite /data/hub.sqlite; fi &&
+       rm -rf /data/spaces &&
+       if [ -d /tmp/pult-restore/spaces ]; then cp -a /tmp/pult-restore/spaces /data/spaces; fi &&
+       chown 10001:10001 /data/pult.sqlite &&
+       if [ -f /data/hub.sqlite ]; then chown 10001:10001 /data/hub.sqlite; fi &&
+       if [ -d /data/spaces ]; then chown -R 10001:10001 /data/spaces; fi
      '
    docker compose -f docker-compose.yml up -d
    curl -fsS "https://<домен>/healthz"
    ```
 
    Замените имя `pult-2026-12-26T03-30-00-000Z.sqlite` на выбранную копию из
-   `/mnt/pult-backups`. Если образа Пульта на сервере ещё нет (пустой сервер),
+   `/mnt/pult-backups`. Восстановление меняет только перечисленные файлы
+   тома: если распаковка или копирование оборвались, повторите команду целиком.
+   Копии, снятые до TAS-1388, — один SQLite-файл, а не tar-архив: такой файл
+   кладётся на `/data/pult.sqlite` прежней командой `cp` без `tar -xf`.
+
+   **Восстановление одного человека.** Если потеряна база только одного
+   пространства, не трогайте остальные: найдите в архиве нужный файл
+   `spaces/<id>.sqlite` (список файлов — `tar -tf /backup/pult-*.sqlite`;
+   id человека и его пространства видны в `hub.sqlite`, таблица `people`),
+   остановите Пульт, положите этот файл на место `/data/spaces/<id>.sqlite`,
+   удалите его `-wal`/`-shm` и верните владельца `10001:10001`, затем
+   поднимите compose:
+
+   ```sh
+   cd /opt/pult
+   docker compose -f docker-compose.yml stop pult || true
+   docker compose -f docker-compose.yml run --rm --no-deps -T --user 0:0 \
+     --entrypoint sh -v /mnt/pult-backups:/backup:ro pult -c '
+       rm -rf /tmp/pult-one && mkdir -p /tmp/pult-one &&
+       tar -xf /backup/pult-2026-12-26T03-30-00-000Z.sqlite -C /tmp/pult-one spaces/sp_xxxxxxxx.sqlite &&
+       rm -f /data/spaces/sp_xxxxxxxx.sqlite-wal /data/spaces/sp_xxxxxxxx.sqlite-shm &&
+       cp /tmp/pult-one/spaces/sp_xxxxxxxx.sqlite /data/spaces/sp_xxxxxxxx.sqlite &&
+       chown 10001:10001 /data/spaces/sp_xxxxxxxx.sqlite
+     '
+   docker compose -f docker-compose.yml up -d
+   curl -fsS "https://<домен>/healthz"
+   ```
+
+   Если у человека база владельца (старое пространство), вместо
+   `spaces/sp_xxxxxxxx.sqlite` восстанавливайте файл `pult.sqlite` из архива
+   на `/data/pult.sqlite` по той же команде. Если пропал и сам человек в
+   `hub.sqlite`, восстановите набор целиком командой выше.
+
+   Если образа Пульта на сервере ещё нет (пустой сервер),
    сначала войдите в ghcr.io тем же способом, что в «Ручной выпуск»:
    `printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u <github-пользователь> --password-stdin`.
    Если на сервере ещё не было выпуска и `PULT_VERSION` в `.env` пуст,

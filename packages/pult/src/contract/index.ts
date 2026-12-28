@@ -24,7 +24,6 @@ export {
   withBalanceDue,
 } from "./limits.js";
 export {
-  SILENT_AFTER_MS,
   counts,
   formatPercent,
   projectStatus,
@@ -33,6 +32,8 @@ export {
   rows,
 } from "./status.js";
 export type { PultState, Row, RowKind, RowSection, Status } from "./status.js";
+export { SILENT_AFTER_MS, silenceReachedAt } from "./silence.js";
+export type { Outage } from "./silence.js";
 export { monthlyTotals, totals } from "./money.js";
 export type { Totals } from "./money.js";
 export {

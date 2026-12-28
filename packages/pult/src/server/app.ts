@@ -1,7 +1,8 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 import { apiPlugin } from "./api.js";
@@ -11,18 +12,26 @@ import { authPlugin } from "./auth.routes.js";
 import { defaultSessionLookup, requireSameOrigin, type SessionLookup } from "./auth.js";
 import { assertAuthConfig, defaultConfig, type PultConfig } from "./config.js";
 import { isPultDb, wrapDb, type PultDb } from "./db.js";
+import { createPerson, getPersonBySub, openHubDb, type HubDb } from "./hub.js";
 import { createLimitsPoller, type LimitsPollerExtraOptions } from "./limits/index.js";
 import { applyAutoPayments } from "./payments.repo.js";
 import {
   authenticateBuilderKey,
   extractBuilderToken,
+  hashBuilderToken,
   INGEST_BODY_LIMIT,
   ingestBodySchema,
   ingestMeasurement,
+  resolveIngestTarget,
   sweepSilence,
 } from "./ingest.js";
 import { compactMeasurements } from "./telemetry.repo.js";
+import { recordPultStart } from "./outages.js";
 import { resolvePultLogger, type PultLoggerOption } from "./logger.js";
+import { mcpPlugin } from "./mcp/routes.js";
+import { Spaces } from "./spaces.js";
+import { runForAllSpaces } from "./space-jobs.js";
+import { createTelegramService, TELEGRAM_API_BASE } from "./telegram.js";
 
 export { assertAuthConfig, defaultConfig, missingAuthConfig, type PultConfig } from "./config.js";
 export { isPultDb, openDb, wrapDb, type PultDb } from "./db.js";
@@ -44,11 +53,12 @@ export {
 } from "./ingest.js";
 export { compactMeasurements, compactMeasurementsInBackground } from "./telemetry.repo.js";
 export { createPultLoggerOptions, resolvePultLogger, stripQueryString } from "./logger.js";
-export { startAlertScheduler, runAlertTick, applyAlertSettingsChange, sendTestAlert, retryDelayMs, buildAlertRuntime, sanitizeAlertError } from "./alerts.js";
+export { startAlertScheduler, runAlertTick, applyAlertSettingsChange, sendTestAlert, retryDelayMs, buildAlertRuntime, buildSpaceAlertRuntime, sanitizeAlertError } from "./alerts.js";
 export type { AlertRuntime, AlertPayload, AlertTickResult, AlertMailer, AlertDeliveryResult } from "./alerts.js";
 export { readAlertConfig, type AlertConfig, type SmtpConfig } from "./alerts.config.js";
 export {
   ChecksRunner,
+  MAX_CONCURRENT_NETWORK_CHECKS,
   startChecks,
   type ChecksRunnerOptions,
   type ChecksScheduler,
@@ -58,7 +68,15 @@ export {
 export type Now = () => Date;
 
 export type BuildAppOptions = {
-  db: PultDb | DatabaseSync;
+  /**
+   * База старого пространства владельца (для фоновых задач и совместимости
+   * тестов). В маршрутах она не используется — база запроса берётся из сессии.
+   */
+  db?: PultDb | DatabaseSync;
+  /** Общая база людей/входов/приглашений. Вместе с `spaces` — рабочий режим. */
+  hub?: HubDb;
+  /** Хранилище баз пространств. */
+  spaces?: Spaces;
   config?: Partial<PultConfig>;
   now?: Now | Date;
   logger?: PultLoggerOption;
@@ -87,19 +105,75 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // Даже если конфиг пришёл не через окружение (встраивание/тесты),
   // сервер без обязательных настроек входа не поднимаем.
   assertAuthConfig(config);
-  const db = normalizeDb(options.db);
   const now = normalizeNow(options.now);
+  const hasHub = options.hub !== undefined;
+  const hasSpaces = options.spaces !== undefined;
+  if (hasHub !== hasSpaces) {
+    throw new Error("buildApp: hub и spaces передаются только вместе");
+  }
+
+  let db: PultDb;
+  let hub: HubDb;
+  let spaces: Spaces;
+  let ownHub = false;
+  let ownSpaces = false;
+  let syntheticDir: string | null = null;
+
+  if (options.hub && options.spaces) {
+    hub = options.hub;
+    spaces = options.spaces;
+    if (options.db) {
+      db = normalizeDb(options.db);
+    } else {
+      const owner = getPersonBySub(hub, config.ownerSub);
+      if (!owner) {
+        throw new Error("Владелец не найден в hub — сначала bootstrapOwnerSpace");
+      }
+      db = spaces.open(owner.spaceId);
+    }
+  } else {
+    // Совместимость со старыми тестами и встраиванием: одна база владельца
+    // без файлов hub/spaces. Маршруты всё равно идут через сессию → person → space.
+    if (!options.db) throw new Error("buildApp нужна база db или пара hub+spaces");
+    db = normalizeDb(options.db);
+    hub = openHubDb(":memory:");
+    ownHub = true;
+    const owner =
+      getPersonBySub(hub, config.ownerSub) ??
+      createPerson(hub, {
+        sub: config.ownerSub,
+        name: null,
+        createdAt: now().toISOString(),
+      });
+    syntheticDir = mkdtempSync(join(tmpdir(), "pult-app-"));
+    spaces = new Spaces({
+      baseDir: syntheticDir,
+      legacy: { spaceId: owner.spaceId, dbPath: ":memory:", db },
+    });
+    ownSpaces = true;
+  }
   const getSession: SessionLookup = options.getSession ?? defaultSessionLookup;
   const alertConfig = readAlertConfig(process.env, { host: config.host, port: config.port });
   const alertRuntime: AlertRuntime = buildAlertRuntime(alertConfig, {
-    observedSince: now(),
+    outages: recordPultStart(hub, now()),
     ...options.alerts,
   });
-  const limitsPoller = createLimitsPoller({ db, now, ...(options.limits ?? {}) });
+  const limitsPoller =
+    hasHub && hasSpaces
+      ? createLimitsPoller({
+          hub,
+          spaces,
+          ownerSub: config.ownerSub,
+          now,
+          ...(options.limits ?? {}),
+        })
+      : createLimitsPoller({ db, now, ...(options.limits ?? {}) });
   const logger = resolvePultLogger(options.logger, [
     alertRuntime.webhookUrl,
     alertConfig.smtp?.pass,
     config.oidcClientSecret,
+    alertConfig.telegramBotToken ?? null,
+    alertConfig.telegramBotToken ? TELEGRAM_API_BASE : null,
   ]);
   // Пульт в проде сидит за Caddy в приватной docker-сети и наружу не торчит.
   // Доверяем X-Forwarded-For только соединению из private-сети (Caddy
@@ -108,12 +182,23 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // подменой X-Forwarded-For в обход Caddy.
   const app = Fastify({ logger, trustProxy: ["uniquelocal"] });
 
-  app.decorate("pultDb", db);
+  app.decorate("pultHub", hub);
+  app.decorate("pultSpaces", spaces);
   app.decorate("pultConfig", config);
   app.decorate("pultNow", now);
   app.decorate("pultGetSession", getSession);
   app.decorate("pultAlerts", alertRuntime);
+  app.decorate("pultAlertConfig", alertConfig);
+  const telegram = createTelegramService({
+    hub,
+    token: alertConfig.telegramBotToken ?? null,
+    fetchImpl: alertRuntime.telegramFetchImpl,
+    now,
+    onError: (message) => app.log.error(message),
+  });
+  app.decorate("pultTelegram", telegram);
   app.decorateRequest("pultSession", null);
+  app.decorateRequest("pultSpaceDb", null);
 
   // Раньше входа и разбора тела: чужой Origin на меняющем запросе — 403.
   app.addHook("onRequest", requireSameOrigin);
@@ -124,11 +209,23 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { ok: true, version: config.version };
   });
 
-  if (db.ping()) {
-    applyAutoPayments(db, now());
-    sweepSilence(db, now());
-    compactMeasurements(db, now());
-  }
+  await runForAllSpaces(
+    {
+      hub,
+      spaces,
+      ownerSub: config.ownerSub,
+      onError: (error, spaceId) => {
+        app.log.error({ err: error, spaceId }, "Пульт: ошибка стартовой задачи пространства");
+      },
+    },
+    ({ db: spaceDb }) => {
+      if (!spaceDb.ping()) return;
+      const at = now();
+      applyAutoPayments(spaceDb, at);
+      sweepSilence(spaceDb, at, alertRuntime.outages);
+      compactMeasurements(spaceDb, at);
+    },
+  );
 
   const probeDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../probe");
   const probeRoutes: Array<{ route: string; file: string; type: string }> = [
@@ -165,18 +262,39 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     async (request, reply) => {
       const at = now();
       const token = extractBuilderToken(request.headers);
-      const key = authenticateBuilderKey(db, token);
+      // Указатель в hub ведёт ключ сборщика в пространство его человека;
+      // старая база владельца остаётся запасным путём для ключей до переноса.
+      const target = resolveIngestTarget({ hub, spaces, legacyDb: db, token });
+      if (!target.ok) {
+        request.log.error("Не удалось открыть пространство ключа сборщика");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      const ingestDb = target.db;
+      let key;
+      try {
+        key = authenticateBuilderKey(ingestDb, token);
+      } catch (error) {
+        request.log.error({ err: error }, "Не удалось проверить ключ сборщика");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
       if (!key) return reply.code(401).send({ error: "unauthorized" });
       const parsed = ingestBodySchema.safeParse(request.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: "validation", details: parsed.error.flatten() });
       }
-      const result = ingestMeasurement(db, key, parsed.data, at);
+      let result;
+      try {
+        result = ingestMeasurement(ingestDb, key, parsed.data, at);
+      } catch (error) {
+        request.log.error({ err: error }, "Не удалось записать замер в пространство");
+        return reply.code(503).send({ error: "space_unavailable" });
+      }
       if (!result.ok) return reply.code(result.code).send({ error: result.error });
       return reply.code(200).send({ ok: true, measurement: result.measurement });
     },
   );
 
+  await app.register(mcpPlugin);
   await app.register(authPlugin);
   await app.register(apiPlugin);
 
@@ -189,12 +307,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // отдаём index.html, а не 404. /api, /auth, /healthz и файлы не перехватываем.
     const spaRoutes = new Set(["/", "/links", "/calendar", "/load", "/resources", "/login"]);
     const calendarMonth = /^\/calendar\/\d{4}-(0[1-9]|1[0-2])$/;
-    app.setNotFoundHandler((request, reply) => {
+    const invitePath = /^\/invite\/[^/]+$/;
+    app.setNotFoundHandler(async (request, reply) => {
       const pathname = request.url.split("?")[0] ?? "/";
-      if (
-        (request.method === "GET" || request.method === "HEAD") &&
-        (spaRoutes.has(pathname) || calendarMonth.test(pathname))
-      ) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return reply.code(404).send({ error: "not_found" });
+      }
+      if (invitePath.test(pathname)) {
+        const session = await getSession(request);
+        const person = session ? getPersonBySub(hub, session.sub) : null;
+        if (session && person) return reply.code(302).redirect("/");
+        return reply.type("text/html; charset=utf-8").sendFile("index.html");
+      }
+      if (spaRoutes.has(pathname) || calendarMonth.test(pathname)) {
         return reply.type("text/html; charset=utf-8").sendFile("index.html");
       }
       return reply.code(404).send({ error: "not_found" });
@@ -210,10 +335,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.addHook("onReady", async () => {
     limitsPoller.start();
+    telegram.start();
   });
 
   app.addHook("onClose", async () => {
+    await telegram.stop();
     await limitsPoller.stop();
+    if (ownSpaces) spaces.closeAll();
+    if (ownHub) hub.close();
+    if (syntheticDir !== null) rmSync(syntheticDir, { recursive: true, force: true });
     db.close();
   });
 

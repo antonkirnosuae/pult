@@ -283,7 +283,12 @@ describe("server/api состояние", () => {
         { resourceId: "srv", date: "2026-12-21" },
       ],
       paymentLog: [],
-      settings: settingsSchema.parse({ showForeign: false }),
+      settings: {
+        ...settingsSchema.parse({ showForeign: false }),
+        webhookConfigured: false,
+        webhookSource: null,
+      },
+      outages: [],
       now: NOW.toISOString(),
     });
   });
@@ -813,12 +818,17 @@ describe("server/api настройки и проекты", () => {
     };
     const put = await app.inject({ method: "PUT", url: "/api/settings", payload: full });
     expect(put.statusCode).toBe(200);
-    expect(put.json()).toEqual(full);
+    expect(put.json()).toEqual({ ...full, webhookConfigured: false, webhookSource: null });
     expect(getSettings(db)).toEqual(full);
 
     const partial = await app.inject({ method: "PUT", url: "/api/settings", payload: { showForeign: true } });
     expect(partial.statusCode).toBe(200);
-    expect(partial.json()).toEqual({ ...full, showForeign: true });
+    expect(partial.json()).toEqual({
+      ...full,
+      showForeign: true,
+      webhookConfigured: false,
+      webhookSource: null,
+    });
     expect(getSettings(db)).toEqual({ ...full, showForeign: true });
 
     for (const payload of [

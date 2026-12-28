@@ -69,9 +69,10 @@ fi
 IMAGE_REPO=$(env_value PULT_IMAGE)
 [ -n "$IMAGE_REPO" ] || IMAGE_REPO="ghcr.io/ilyasmurov/taskless-pult"
 
-# TAS-1372: база и последний снимок лежат в одном томе /data; рабочие
-# compose/Caddyfile прошлого успешного выпуска — скрытыми файлами рядом
-# (scp-action с маской `*` их не затирает).
+# TAS-1372, TAS-1388: набор баз (pult.sqlite владельца, hub.sqlite и
+# spaces/*.sqlite) и последний снимок всего набора лежат в одном томе /data;
+# рабочие compose/Caddyfile прошлого успешного выпуска — скрытыми файлами
+# рядом (scp-action с маской `*` их не затирает).
 DB_PATH=/data/pult.sqlite
 SNAPSHOT_PATH=/data/pult.sqlite.snapshot
 DB_TOOL="$DIR/pult-db.mjs"
@@ -135,7 +136,7 @@ snapshot_db() {
       SNAPSHOT_READY=no
       ;;
     ok)
-      printf 'pult-deploy: снимок базы снят\n'
+      printf 'pult-deploy: снимок набора баз снят\n'
       SNAPSHOT_READY=yes
       ;;
     *)
@@ -257,7 +258,7 @@ rollback() {
       rb_needs=$(printf '%s\n' "$rb_needs_raw" | tail -n 1 | tr -d '\r')
       case "$rb_needs" in
         yes)
-          printf 'pult-deploy: схема базы новее снимка — останавливаю приложение и возвращаю снимок\n' >&2
+          printf 'pult-deploy: схема базы в наборе новее снимка — останавливаю приложение и возвращаю весь набор\n' >&2
           if docker compose -f "$DIR/docker-compose.yml" stop pult >/dev/null 2>&1; then
             if db_tool restore "$DB_PATH" "$SNAPSHOT_PATH"; then
               printf 'pult-deploy: база возвращена из снимка\n' >&2

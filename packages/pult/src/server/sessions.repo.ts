@@ -1,6 +1,9 @@
 import type { PultDb } from "./db.js";
 import { toUtcIso } from "./iso.js";
 
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const SESSION_MAX_AGE_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
+
 /** Вход в Пульт; `id` — хеш ключа из куки (сам ключ в базе не лежит). */
 export type Session = {
   id: string;

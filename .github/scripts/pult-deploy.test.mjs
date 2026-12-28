@@ -128,7 +128,7 @@ function fakeDeployTooling(
   mkdirSync(dataDir, { recursive: true });
   const docker = `#!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 const args = process.argv.slice(2);
@@ -154,6 +154,35 @@ if (args.includes("up") && args.includes("-d")) {
           db.prepare("INSERT INTO resources (id, kind, name) VALUES (?, ?, ?)").run(
             "new-version-data", "server", "Новая версия"
           );
+          const hubPath = join(dataDir, "hub.sqlite");
+          if (existsSync(hubPath)) {
+            const hub = new DatabaseSync(hubPath);
+            try {
+              hub.exec("PRAGMA user_version = 99");
+              hub.prepare("INSERT INTO people (sub, name, space_id, created_at) VALUES (?, ?, ?, ?)").run(
+                "new-hub-person", "Новый человек", "sp_new_person", "2026-12-26T00:00:00.000Z"
+              );
+            } finally {
+              hub.close();
+            }
+          }
+          const spacesDir = join(dataDir, "spaces");
+          if (existsSync(spacesDir)) {
+            for (const name of readdirSync(spacesDir).filter((n) => n.endsWith(".sqlite"))) {
+              const spacePath = join(spacesDir, name);
+              const space = new DatabaseSync(spacePath);
+              try {
+                space.exec("PRAGMA user_version = 9");
+                space.prepare("INSERT INTO resources (id, kind, name) VALUES (?, ?, ?)").run(
+                  "new-space-data", "server", "Данные новой версии"
+                );
+              } finally {
+                space.close();
+              }
+              writeFileSync(spacePath + "-wal", "");
+              writeFileSync(spacePath + "-shm", "");
+            }
+          }
         } else {
           db.prepare("INSERT INTO resources (id, kind, name) VALUES (?, ?, ?)").run(
             "new-data", "server", "Новые замеры"
@@ -270,6 +299,73 @@ function seedDb(dataDir, version = 8) {
 function dbState(dataDir) {
   const dbPath = join(dataDir, "pult.sqlite");
   const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const version = db.prepare("PRAGMA user_version").get().user_version;
+    const ids = db
+      .prepare("SELECT id FROM resources ORDER BY id")
+      .all()
+      .map((row) => row.id);
+    return { version, ids };
+  } finally {
+    db.close();
+  }
+}
+
+function seedHub(hubPath) {
+  mkdirSync(dirname(hubPath), { recursive: true });
+  const db = new DatabaseSync(hubPath);
+  try {
+    db.exec(`CREATE TABLE people (
+      sub TEXT PRIMARY KEY,
+      name TEXT,
+      space_id TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    )`);
+    db.exec("PRAGMA user_version = 1");
+    db.prepare("INSERT INTO people (sub, name, space_id, created_at) VALUES (?, ?, ?, ?)").run(
+      "owner-sub",
+      "Владелец",
+      "sp_owner",
+      "2026-12-26T00:00:00.000Z",
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function hubState(hubPath) {
+  const db = new DatabaseSync(hubPath, { readOnly: true });
+  try {
+    const version = db.prepare("PRAGMA user_version").get().user_version;
+    const subs = db
+      .prepare("SELECT sub FROM people ORDER BY sub")
+      .all()
+      .map((row) => row.sub);
+    return { version, subs };
+  } finally {
+    db.close();
+  }
+}
+
+function seedSpace(spacePath) {
+  mkdirSync(dirname(spacePath), { recursive: true });
+  const db = new DatabaseSync(spacePath);
+  try {
+    db.exec("CREATE TABLE resources (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL)");
+    db.exec("PRAGMA user_version = 8");
+    db.prepare("INSERT INTO resources (id, kind, name) VALUES (?, ?, ?)").run(
+      "old-space-resource",
+      "server",
+      "Старый ресурс пространства",
+    );
+  } finally {
+    db.close();
+  }
+  chmodSync(spacePath, 0o640);
+}
+
+function spaceState(spacePath) {
+  const db = new DatabaseSync(spacePath, { readOnly: true });
   try {
     const version = db.prepare("PRAGMA user_version").get().user_version;
     const ids = db
@@ -458,6 +554,58 @@ test("deploy.sh: новая версия подняла схему и не пр�
   }
 });
 
+test("deploy.sh: неудачный выпуск, поднявший схему, возвращает hub и все пространства к снимку", async () => {
+  const dir = tmp("pult-deploy-spaces-rollback-");
+  try {
+    const tools = deployFixture(dir, {
+      previous: "pult-v1.0.0",
+      badVersion: "pult-v1.2.0",
+      badMigration: true,
+    });
+    seedDb(tools.dataDir, 8);
+    const hubPath = join(tools.dataDir, "hub.sqlite");
+    seedHub(hubPath);
+    const spaces = ["sp_one", "sp_two", "sp_three"].map((id) => ({
+      id,
+      path: join(tools.dataDir, "spaces", `${id}.sqlite`),
+    }));
+    for (const space of spaces) seedSpace(space.path);
+
+    const good = await run("sh", [join(dir, "deploy.sh"), "pult-v1.1.0"], {
+      env: deployEnv(tools),
+    });
+    assert.equal(good.code, 0, good.stderr);
+    assert.deepEqual(hubState(hubPath), { version: 1, subs: ["owner-sub"] });
+    for (const space of spaces) {
+      assert.deepEqual(spaceState(space.path), { version: 8, ids: ["old-space-resource"] });
+    }
+
+    const bad = await run("sh", [join(dir, "deploy.sh"), "pult-v1.2.0"], {
+      env: deployEnv(tools),
+    });
+    assert.notEqual(bad.code, 0);
+    const output = bad.stdout + bad.stderr;
+    assert.match(output, /возвращаю pult-v1\.1\.0/);
+    assert.match(output, /база возвращена из снимка/);
+    assert.equal(readFileSync(join(dir, ".pult-version"), "utf8").trim(), "pult-v1.1.0");
+    assert.equal(readFileSync(tools.running, "utf8").trim(), "pult-v1.1.0");
+
+    assert.deepEqual(dbState(tools.dataDir), { version: 8, ids: ["old-resource"] });
+    assert.deepEqual(hubState(hubPath), { version: 1, subs: ["owner-sub"] });
+    for (const space of spaces) {
+      assert.deepEqual(spaceState(space.path), { version: 8, ids: ["old-space-resource"] });
+      assert.equal(statSync(space.path).mode & 0o777, 0o640);
+      assert.equal(existsSync(space.path + "-wal"), false);
+      assert.equal(existsSync(space.path + "-shm"), false);
+    }
+    assert.equal(existsSync(hubPath + "-wal"), false);
+    assert.equal(existsSync(hubPath + "-shm"), false);
+    assert.doesNotMatch(output, /super-secret-value/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("deploy.sh: откат без смены схемы и неудачный снимок", async () => {
   const unchangedDir = tmp("pult-deploy-same-schema-");
   const snapshotDir = tmp("pult-deploy-snapshot-fail-");
@@ -601,6 +749,111 @@ test("pult-db.mjs: ошибка снимка и возврата не остав
     ]);
     assert.notEqual(back.code, 0);
     assert.deepEqual(names(), ["fail-rename.cjs", "pult.sqlite.snapshot"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pult-db.mjs: сбой возврата посередине оставляет все базы набора как были", async () => {
+  const dir = tmp("pult-db-atomic-");
+  try {
+    const tool = join(deployDir, "pult-db.mjs");
+    const dbPath = seedDb(dir, 8);
+    const hubPath = join(dir, "hub.sqlite");
+    seedHub(hubPath);
+    const spaces = ["sp_one", "sp_two"].map((id) => join(dir, "spaces", `${id}.sqlite`));
+    for (const space of spaces) seedSpace(space);
+    const snapshotPath = join(dir, "pult.sqlite.snapshot");
+    const snap = await run(process.execPath, [tool, "snapshot", dbPath, snapshotPath]);
+    assert.equal(snap.code, 0, snap.stderr);
+
+    // Новая версия подняла схему во всех базах набора и добавила данные.
+    const pult = new DatabaseSync(dbPath);
+    pult.exec("PRAGMA user_version = 9");
+    pult.prepare("INSERT INTO resources (id, kind, name) VALUES (?, ?, ?)").run(
+      "new-version-data",
+      "server",
+      "Новая версия",
+    );
+    pult.close();
+    const hub = new DatabaseSync(hubPath);
+    hub.exec("PRAGMA user_version = 9");
+    hub.prepare("INSERT INTO people (sub, name, space_id, created_at) VALUES (?, ?, ?, ?)").run(
+      "new-hub-person",
+      "Новый человек",
+      "sp_new_person",
+      "2026-12-26T00:00:00.000Z",
+    );
+    hub.close();
+    for (const space of spaces) {
+      const db = new DatabaseSync(space);
+      db.exec("PRAGMA user_version = 9");
+      db.prepare("INSERT INTO resources (id, kind, name) VALUES (?, ?, ?)").run(
+        "new-space-resource",
+        "server",
+        "Данные новой версии",
+      );
+      db.close();
+    }
+
+    writeFileSync(join(dir, "fail-middle.cjs"), [
+      'const fs = require("node:fs");',
+      'const { syncBuiltinESMExports } = require("node:module");',
+      "const orig = fs.renameSync;",
+      "fs.renameSync = (src, dst) => {",
+      '  const s = String(src); const d = String(dst);',
+      '  if (d.endsWith("hub.sqlite") && s.includes(".restore-") && !s.includes(".restore-old-")) {',
+      '    throw new Error("сбой посередине");',
+      "  }",
+      "  return orig(src, dst);",
+      "};",
+      "fs.chownSync = () => {};",
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"));
+
+    const back = await run(process.execPath, [
+      "--require",
+      join(dir, "fail-middle.cjs"),
+      tool,
+      "restore",
+      dbPath,
+      snapshotPath,
+    ]);
+    assert.notEqual(back.code, 0);
+    assert.match(back.stderr, /сбой посередине/);
+
+    assert.deepEqual(dbState(dir), { version: 9, ids: ["new-version-data", "old-resource"] });
+    assert.deepEqual(hubState(hubPath), { version: 9, subs: ["new-hub-person", "owner-sub"] });
+    for (const space of spaces) {
+      assert.deepEqual(spaceState(space), {
+        version: 9,
+        ids: ["new-space-resource", "old-space-resource"],
+      });
+    }
+    const leftovers = [
+      ...readdirSync(dir),
+      ...readdirSync(join(dir, "spaces")).map((name) => `spaces/${name}`),
+    ].filter((name) => name.includes(".restore-"));
+    assert.deepEqual(leftovers, []);
+    // Снимок остался целым для повторной попытки.
+    const retryPreload = join(dir, "noop.cjs");
+    writeFileSync(retryPreload, "require('node:module').syncBuiltinESMExports();\n");
+    const retry = await run(process.execPath, [
+      "--require",
+      retryPreload,
+      tool,
+      "restore",
+      dbPath,
+      snapshotPath,
+    ]);
+    assert.equal(retry.code, 0, retry.stderr);
+    assert.match(retry.stdout, /restored/);
+    assert.deepEqual(dbState(dir), { version: 8, ids: ["old-resource"] });
+    assert.deepEqual(hubState(hubPath), { version: 1, subs: ["owner-sub"] });
+    for (const space of spaces) {
+      assert.deepEqual(spaceState(space), { version: 8, ids: ["old-space-resource"] });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

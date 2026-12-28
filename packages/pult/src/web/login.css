@@ -1,0 +1,6 @@
+/* TAS-1395: пояснение под кнопкой на экранах входа и приглашения (макет new.css). */
+[data-board] .sm{margin-top:14px;color:var(--mute);font-size:14px;background:var(--bg)}
+.lgm .sm{padding:0!important;text-align:center;width:auto!important}
+.lgm .sm{margin-top:14px!important}
+/* Узкий телефон (320): длинная строка не должна уходить за край. */
+.lgm :is(h1,p){max-width:100%}
