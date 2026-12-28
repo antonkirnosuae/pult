@@ -1,0 +1,28 @@
+import type { LinksMessages } from "../types.js";
+
+export const enLinks: LinksMessages = {
+  title: "Links",
+  phoneDown: "down",
+  phoneDebt: "debt",
+  phoneNoDate: "no date",
+  phoneMonthShort: "mo",
+  noProject: "No project",
+  emptyProject: "No resources",
+  noFreeResources: "No resources without a project",
+  backupFailing: "backup failing",
+  backupFailingDays: (daysText) => `failing for ${daysText}`,
+  backupNotScheduled: "no scheduled backup",
+  manualToday: "manual, today",
+  manualAgo: (daysText) => `manual, ${daysText} ago`,
+  failingPrefix: "failing",
+  manualPrefix: "manual",
+  copyFailing: "backup failing",
+  copyManual: "manual backup",
+  foreign: "not yours",
+  noDate: "no date",
+  siteDown: "site not responding",
+  notResponding: "not responding",
+  fellDown: "down",
+  fellNoManagement: "no management",
+  fellNoCopy: "no backup",
+};

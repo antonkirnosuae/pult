@@ -12,6 +12,7 @@ import {
   resourceStatus,
   rows,
   toDayNumber,
+  type Locale,
   type Project,
   type Resource,
   type ResourceKind,
@@ -19,12 +20,10 @@ import {
   type Settings,
   type Status,
 } from "../../contract/index";
+import { dictionaries } from "../../i18n";
 import type { PultStateResponse } from "../state";
-import {
-  activeIncidentFor,
-  formatShortDuration,
-  thresholdDays,
-} from "../resource";
+import { activeIncidentFor, thresholdDays } from "../resource";
+import { formatShortDuration } from "../dates/format";
 
 export type LinkSize = "big" | "mid" | "low";
 export type LinkTone = "red" | "yellow";
@@ -100,31 +99,41 @@ function daysBetween(now: Date, iso: string | null | undefined): number | null {
   return Math.max(0, diff);
 }
 
-function backupSay(row: Row, state: PultStateResponse, now: Date): string | null {
+function backupSay(
+  row: Row,
+  state: PultStateResponse,
+  now: Date,
+  locale: Locale,
+): string | null {
   if (!row.id.startsWith("backup:")) return null;
+  const m = dictionaries[locale].links;
   const checkId = row.id.slice("backup:".length);
   const check = (state.checks ?? []).find((item) => item.id === checkId);
   if (!check) return null;
   const days = daysBetween(now, check.lastSuccessAt ?? check.lastErrorAt ?? check.checkedAt);
   if (row.status === "red") {
-    if (days !== null) return days >= 1 ? `не проходит ${daysLabel(days)}` : "не проходит";
-    return "копия не проходит";
+    if (days !== null) {
+      return days >= 1
+        ? m.backupFailingDays(daysLabel(days, locale))
+        : m.failingPrefix;
+    }
+    return m.backupFailing;
   }
   if (row.status === "yellow") {
     if (check.manual) {
       if (days !== null) {
-        return days >= 1 ? `вручную, ${daysLabel(days)} назад` : "вручную, сегодня";
+        return days >= 1 ? m.manualAgo(daysLabel(days, locale)) : m.manualToday;
       }
-      return "копии нет по расписанию";
+      return m.backupNotScheduled;
     }
-    return "копии нет по расписанию";
+    return m.backupNotScheduled;
   }
   return null;
 }
 
-function specialSay(row: Row, state: PultStateResponse, now: Date): string {
+function specialSay(row: Row, state: PultStateResponse, now: Date, locale: Locale): string {
   if (row.kind === "backup") {
-    const say = backupSay(row, state, now);
+    const say = backupSay(row, state, now, locale);
     if (say) return say;
   }
   return row.label;
@@ -150,12 +159,14 @@ function describeResource(
   projectIds: string[],
   status: Status,
   down: boolean,
+  locale: Locale,
 ): LinkResourceRow {
+  const m = dictionaries[locale].links;
   const due = resourceDueDate(resource, now);
   const dueDay = due === null ? null : toDayNumber(due);
   const today = toDayNumber(now);
-  const dueText = due === null ? null : dueLabel(due, now);
-  const dateText = due === null ? null : dateLabel(due, now);
+  const dueText = due === null ? null : dueLabel(due, now, locale);
+  const dateText = due === null ? null : dateLabel(due, now, locale);
   const foreign = resource.ownership === "other";
   const resourceRow = rowList.find(
     (row) => row.kind === "resource" && row.resourceId === resource.id,
@@ -188,22 +199,22 @@ function describeResource(
       special &&
       (special.kind === "backup" || special.status === "red" || due === null)
     ) {
-      say = specialSay(special, state, now);
+      say = specialSay(special, state, now, locale);
     } else if (due !== null && dueText !== null) {
       say = dueText;
       hoverDate = true;
     } else if (special) {
-      say = specialSay(special, state, now);
+      say = specialSay(special, state, now, locale);
     } else if (resourceRow) {
       say = resourceRow.label;
     } else {
-      say = foreign ? "чужой" : "без срока";
+      say = foreign ? m.foreign : m.noDate;
     }
   } else if (due !== null && dueText !== null) {
     say = dueText;
     hoverDate = true;
   } else {
-    say = foreign ? "чужой" : "без срока";
+    say = foreign ? m.foreign : m.noDate;
   }
 
   if (down) {
@@ -211,9 +222,9 @@ function describeResource(
     if (incident) {
       const started = Date.parse(incident.startedAt);
       const elapsed = Number.isFinite(started) ? now.getTime() - started : 0;
-      const duration = formatShortDuration(elapsed);
-      const base = incident.kind === "site" ? "сайт не отвечает" : "не отвечает";
-      say = duration ? `${base} ${duration}` : base;
+      const duration = formatShortDuration(elapsed, locale);
+      const base = incident.kind === "site" ? m.siteDown : m.notResponding;
+      say = duration ? `${base}${locale === "en" ? " for" : ""} ${duration}` : base;
     }
     hoverDate = false;
   }
@@ -256,7 +267,11 @@ function describeResource(
   };
 }
 
-export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel {
+export function buildLinksModel(
+  state: PultStateResponse,
+  now: Date,
+  locale: Locale = "ru",
+): LinksModel {
   const settings = state.settings;
   const projectsRaw = [...(state.projects ?? [])].sort(
     (a, b) =>
@@ -269,7 +284,7 @@ export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel
   const visible = settings.showForeign
     ? allResources
     : allResources.filter((resource) => resource.ownership !== "other");
-  const rowList = rows(state, settings, now);
+  const rowList = rows(state, settings, now, locale);
 
   const described: Array<LinkResourceRow & { sourceIndex: number }> = visible.map(
     (raw, sourceIndex) => {
@@ -295,6 +310,7 @@ export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel
         projectIds,
         status,
         down,
+        locale,
       );
       return { ...row, sourceIndex };
     },
@@ -343,6 +359,7 @@ export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel
   const down = rowsOut.filter((row) => row.down);
 
   const fellFor = (project: Project): string | null => {
+    const m = dictionaries[locale].links;
     const name = project.name.toLowerCase().trim();
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const phrase = new RegExp(`(^|[^\\p{L}\\p{N}_])${escaped}($|[^\\p{L}\\p{N}_])`, "u");
@@ -352,7 +369,7 @@ export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel
     let copy = false;
     for (const row of down) {
       if (!row.projectIds.includes(project.id)) continue;
-      if (fallback === null) fallback = "лежит";
+      if (fallback === null) fallback = m.fellDown;
       const text = `${row.resource.breaksWithout ?? ""}\n${row.resource.note ?? ""}`;
       for (const part of text.split(/[\n,;]+/)) {
         const segment = part.trim().toLowerCase();
@@ -362,17 +379,18 @@ export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel
           continue;
         }
         if (!name || !phrase.test(segment)) continue;
-        if (segment.includes("управлен")) management = true;
-        if (segment.includes("копи")) copy = true;
+        if (segment.includes("управлен") || segment.includes("manag")) management = true;
+        if (segment.includes("копи") || segment.includes("backup") || segment.includes("copy")) copy = true;
       }
     }
-    if (exact) return "лежит";
-    if (management) return "без управления";
-    if (copy) return "без копии";
+    if (exact) return m.fellDown;
+    if (management) return m.fellNoManagement;
+    if (copy) return m.fellNoCopy;
     return fallback;
   };
 
   const projects: LinkProject[] = projectsRaw.map((project: Project) => {
+    const m = dictionaries[locale].links;
     const projectRows = rowsOut.filter((row) => row.projectIds.includes(project.id));
     const status = projectStatus(project.id, state, settings, now);
     const fell = fellFor(project);
@@ -393,10 +411,10 @@ export function buildLinksModel(state: PultStateResponse, now: Date): LinksModel
             a.id.localeCompare(b.id),
         )[0];
       if (own) {
-        if (own.say.startsWith("не проходит")) {
-          phoneNote = "копия не проходит";
-        } else if (own.say.startsWith("вручную")) {
-          phoneNote = "копия вручную";
+        if (own.say.startsWith(m.failingPrefix)) {
+          phoneNote = m.copyFailing;
+        } else if (own.say.startsWith(m.manualPrefix)) {
+          phoneNote = m.copyManual;
         } else {
           phoneNote = own.say;
         }

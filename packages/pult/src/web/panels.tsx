@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "./icons";
+import { useT } from "./i18n";
 
 export type PanelSpec = {
   /** Класс-модификатор, например "edit" для шторки правки. */
@@ -74,8 +75,23 @@ export function withoutPanelToken(state: unknown): unknown {
 
 export function usePanels(): PanelsContextValue {
   const value = useContext(PanelsContext);
-  if (!value) throw new Error("usePanels вне PanelProvider");
+  if (!value) throw new Error("usePanels outside PanelProvider");
   return value;
+}
+
+/** Обновить текущую панель, если она есть; вне PanelProvider — тихий no-op. */
+export function usePanelUpdater(): (patch: Partial<PanelSpec>) => void {
+  const value = useContext(PanelsContext);
+  const token = useContext(PanelTokenContext);
+  const valueRef = useRef(value);
+  const tokenRef = useRef(token);
+  valueRef.current = value;
+  tokenRef.current = token;
+  return useCallback((patch: Partial<PanelSpec>) => {
+    const current = valueRef.current;
+    const currentToken = tokenRef.current;
+    if (current && currentToken !== null) current.updatePanel(currentToken, patch);
+  }, []);
 }
 
 function reducedMotion(): boolean {
@@ -582,6 +598,7 @@ export function PanelProvider({
 
 export function PanelHost() {
   const { stack, phone, closingToken, closePanel } = usePanels();
+  const t = useT();
   const dragRef = useRef<{
     pointerId: number;
     y0: number;
@@ -673,7 +690,7 @@ export function PanelHost() {
           {phone ? <div className="grab" /> : null}
           <div className="shead">
             {stack.length > 1 ? (
-              <button className="back" type="button" aria-label="Назад" onClick={() => closePanel()}>
+              <button className="back" type="button" aria-label={t.common.back} onClick={() => closePanel()}>
                 <Icon name="arrow-left" size={20} />
               </button>
             ) : null}
@@ -682,7 +699,7 @@ export function PanelHost() {
               {spec.sub ? <p>{spec.sub}</p> : null}
             </div>
             {phone || stack.length === 1 ? (
-              <button className="x" type="button" aria-label="Закрыть" onClick={() => closePanel()}>
+              <button className="x" type="button" aria-label={t.common.close} onClick={() => closePanel()}>
                 <Icon name="x" size={20} />
               </button>
             ) : null}

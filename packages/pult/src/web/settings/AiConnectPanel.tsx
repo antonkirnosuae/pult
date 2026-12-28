@@ -4,10 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   CopyBlock,
-  KEY_ONCE_NOTE,
   ProgramPicker,
-  READY_PHRASE,
-  READY_PHRASE_HEADING,
   buildMcpCommand,
   commandHeading,
   createMcpKey,
@@ -20,6 +17,7 @@ import {
 } from "../connect";
 import { usePanelToken, usePanels } from "../panels";
 import type { PultStateController } from "../state";
+import { useT } from "../i18n";
 
 type CreatedState = {
   token: string;
@@ -35,6 +33,8 @@ export function AiConnectPanel({
   controller: PultStateController;
   onKeyCreated?: (key: McpKey) => void;
 }) {
+  const t = useT();
+  const ai = t.settings.ai;
   const { updatePanel, closePanel } = usePanels();
   const panelToken = usePanelToken();
   const [step, setStep] = useState<"setup" | "command">("setup");
@@ -61,10 +61,11 @@ export function AiConnectPanel({
     const name = programLabel(program);
     const access: McpKeyAccess = canWrite ? "write" : "read";
     try {
-      const key = await createMcpKey((input, init) => controller.request(input, init), {
-        name,
-        access,
-      });
+      const key = await createMcpKey(
+        (input, init) => controller.request(input, init),
+        { name, access },
+        t.connect,
+      );
       // Ключ уже создан на сервере: даже если панель успели закрыть, список
       // настроек должен узнать о нём (если сам список ещё жив).
       onKeyCreated?.(publicMcpKey(key));
@@ -78,12 +79,12 @@ export function AiConnectPanel({
       setStep("command");
     } catch (cause) {
       if (!mountedRef.current) return;
-      setError(mcpKeyErrorMessage(cause, "Не удалось создать ключ. Попробуйте снова."));
+      setError(mcpKeyErrorMessage(cause, ai.panel.createError));
     } finally {
       creatingRef.current = false;
       if (mountedRef.current) setCreating(false);
     }
-  }, [canWrite, controller, onKeyCreated, program]);
+  }, [ai.panel.createError, canWrite, controller, onKeyCreated, program, t.connect]);
 
   // Заголовок/футер панели живут в PanelHost: меняем их по мере шага, до
   // отрисовки — иначе на экране команды мелькает старый «Создаём…».
@@ -91,10 +92,12 @@ export function AiConnectPanel({
     if (panelToken === null) return;
     if (step === "command" && created) {
       updatePanel(panelToken, {
-        sub: `${created.name}, ${created.access === "write" ? "читает и меняет" : "только читает"}`,
+        sub: `${created.name}, ${
+          created.access === "write" ? ai.accessWriteSub : ai.accessReadSub
+        }`,
         footer: (
           <button className="pill main wide" type="button" onClick={() => closePanel()}>
-            Готово
+            {ai.panel.done}
           </button>
         ),
       });
@@ -110,27 +113,42 @@ export function AiConnectPanel({
           aria-busy={creating}
           onClick={() => void showCommand()}
         >
-          {creating ? "Создаём…" : error ? "Попробовать снова" : "Показать команду"}
+          {creating ? ai.panel.creating : error ? ai.panel.retry : ai.panel.showCommand}
         </button>
       ),
     });
-  }, [panelToken, step, created, creating, error, showCommand, updatePanel, closePanel]);
+  }, [
+    panelToken,
+    step,
+    created,
+    creating,
+    error,
+    showCommand,
+    updatePanel,
+    closePanel,
+    ai.accessReadSub,
+    ai.accessWriteSub,
+    ai.panel.creating,
+    ai.panel.done,
+    ai.panel.retry,
+    ai.panel.showCommand,
+  ]);
 
   if (step === "command" && created) {
     return (
       <>
         <section>
-          <h3>{commandHeading(created.program)}</h3>
+          <h3>{commandHeading(created.program, t)}</h3>
           <CopyBlock
             text={buildMcpCommand(created.program, created.token)}
             mono
-            ariaLabel="Скопировать команду"
+            ariaLabel={t.connect.copy.commandAria}
           />
-          <p className="note">{KEY_ONCE_NOTE}</p>
+          <p className="note">{t.connect.keyOnceNote}</p>
         </section>
         <section>
-          <h3>{READY_PHRASE_HEADING}</h3>
-          <CopyBlock text={READY_PHRASE} ariaLabel="Скопировать фразу" />
+          <h3>{t.connect.readyPhraseHeading}</h3>
+          <CopyBlock text={t.connect.readyPhrase} ariaLabel={t.connect.copy.phraseAria} />
         </section>
       </>
     );
@@ -146,10 +164,10 @@ export function AiConnectPanel({
         aria-checked={canWrite}
         onClick={() => setCanWrite((value) => !value)}
       >
-        <span>Может добавлять и менять</span>
+        <span>{ai.panel.canWrite}</span>
         <i />
       </button>
-      <p className="note">Удалять ИИ не может в любом случае.</p>
+      <p className="note">{ai.panel.cannotDelete}</p>
       {error ? (
         <p className="note err" role="alert">
           {error}

@@ -437,6 +437,41 @@ describe("server/auth: OIDC вход через Taskless", () => {
     expect(provider.requests.some((r) => r.path === `${API_PREFIX}/oauth/jwks`)).toBe(true);
   });
 
+  it("при входе сохраняет язык браузера в hub рядом с человеком; последний вход главнее", async () => {
+    const provider = await startProvider();
+    const { app, hub } = await makeApp({ issuer: provider.issuer });
+
+    const loginWithLanguage = async (acceptLanguage?: string): Promise<void> => {
+      const started = await startLogin(app);
+      provider.setNextToken(await provider.signToken({ nonce: started.nonce }));
+      const params = new URLSearchParams({
+        code: "code-locale",
+        state: started.state,
+      });
+      const headers: Record<string, string> = { cookie: started.bindCookie };
+      if (acceptLanguage !== undefined) headers["accept-language"] = acceptLanguage;
+      const response = await app.inject({
+        method: "GET",
+        url: `/auth/callback?${params.toString()}`,
+        headers,
+      });
+      expect(response.statusCode).toBe(302);
+    };
+
+    await loginWithLanguage("en-US,en;q=0.9");
+    expect(getPersonBySub(hub, OWNER_SUB)?.locale).toBe("en");
+
+    await loginWithLanguage("ru-RU,ru;q=0.9,en;q=0.8");
+    expect(getPersonBySub(hub, OWNER_SUB)?.locale).toBe("ru");
+
+    // Вход без Accept-Language не стирает уже записанный язык.
+    await loginWithLanguage();
+    expect(getPersonBySub(hub, OWNER_SUB)?.locale).toBe("ru");
+
+    await loginWithLanguage("ru;q=0, en;q=0.9");
+    expect(getPersonBySub(hub, OWNER_SUB)?.locale).toBe("en");
+  });
+
   it("поддельный издатель: чужой sub, state, nonce, aud, iss, истёкший id_token и чужая подпись отклоняются без входа", async () => {
     const provider = await startProvider();
     const { app, hub } = await makeApp({ issuer: provider.issuer });

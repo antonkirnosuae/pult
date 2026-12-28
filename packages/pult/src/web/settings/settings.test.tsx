@@ -33,6 +33,7 @@ function settings(overrides: Partial<Settings> = {}): Settings {
       modelLimit: true,
     },
     showForeign: true,
+    locale: "ru",
     ...overrides,
   });
 }
@@ -92,6 +93,7 @@ function mergeForTest(current: Settings, patch: SettingsPatch): Settings {
     thresholds: { ...current.thresholds, ...(patch.thresholds ?? {}) },
     alerts: { ...current.alerts, ...(patch.alerts ?? {}) },
     showForeign: patch.showForeign ?? current.showForeign,
+    locale: patch.locale !== undefined ? patch.locale : current.locale,
   });
 }
 
@@ -156,6 +158,7 @@ beforeEach(() => {
     dispatchEvent: () => true,
   })) as unknown as typeof window.matchMedia;
   document.documentElement.dataset.theme = "light";
+  document.documentElement.lang = "ru";
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => null);
@@ -168,6 +171,7 @@ afterEach(() => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   delete document.documentElement.dataset.theme;
+  document.documentElement.lang = "ru";
 });
 
 describe("настройки: пороги", () => {
@@ -787,5 +791,106 @@ describe("настройки: тема и живой фон в браузере"
     fireEvent.click(within(dialog).getByRole("button", { name: "Как в системе" }));
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("sys");
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("настройки: язык", () => {
+  it("English в настройках: PUT /api/settings с locale en, html lang en без перезагрузки и localStorage", async () => {
+    const initial = state({ settings: settings({ locale: "ru" }) });
+    let serverSettings = initial.settings;
+    const puts: SettingsPatch[] = [];
+    const pending = deferred<Response>();
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/state") return jsonResponse(200, { ...initial, settings: serverSettings });
+      if (url === "/auth/me") return jsonResponse(200, { name: "Илья" });
+      if (url === "/api/settings" && method === "PUT") {
+        const patch = JSON.parse(String(init?.body)) as SettingsPatch;
+        puts.push(patch);
+        serverSettings = mergeForTest(serverSettings, patch);
+        return pending.promise;
+      }
+      return jsonResponse(404, { error: "not_found" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Пульт" })).toBeTruthy();
+    await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
+    expect(localStorage.getItem("pult.locale")).toBe("ru");
+
+    fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
+    let dialog = screen.getByRole("dialog", { name: "Настройки" });
+    const english = within(dialog).getByRole("button", { name: "English" });
+    expect(english.getAttribute("aria-pressed")).toBe("false");
+    expect(within(dialog).getByRole("button", { name: "Русский" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    fireEvent.click(english);
+    // Язык меняется сразу, не дожидаясь ответа PUT и без перезагрузки.
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+    expect(puts).toEqual([{ locale: "en" }]);
+    expect(localStorage.getItem("pult.locale")).toBe("en");
+    dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "Appearance" })).toBeTruthy();
+    expect(within(dialog).getByText("Language")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "English" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(serverSettings.locale).toBe("en");
+
+    await act(async () => {
+      pending.resolve(jsonResponse(200, serverSettings));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+    expect(localStorage.getItem("pult.locale")).toBe("en");
+  });
+
+  it("ошибка сохранения языка возвращает прежний язык и html lang", async () => {
+    const initial = state({ settings: settings({ locale: "ru" }) });
+    const puts: SettingsPatch[] = [];
+    const pending = deferred<Response>();
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/state") return jsonResponse(200, initial);
+      if (url === "/auth/me") return jsonResponse(200, { name: "Илья" });
+      if (url === "/api/settings" && method === "PUT") {
+        puts.push(JSON.parse(String(init?.body)) as SettingsPatch);
+        return pending.promise;
+      }
+      return jsonResponse(404, { error: "not_found" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Пульт" })).toBeTruthy();
+    await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
+    const dialog = screen.getByRole("dialog", { name: "Настройки" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "English" }));
+    await waitFor(() => expect(puts).toEqual([{ locale: "en" }]));
+    // Оптимистично язык уже переключился и запомнился до ответа сервера.
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+    expect(localStorage.getItem("pult.locale")).toBe("en");
+    expect(within(dialog).getByRole("button", { name: "English" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    await act(async () => {
+      pending.resolve(jsonResponse(500, { error: "boom" }));
+      await Promise.resolve();
+    });
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    await waitFor(() => expect(document.documentElement.lang).toBe("ru"));
+    expect(localStorage.getItem("pult.locale")).toBe("ru");
+    expect(within(dialog).getByRole("button", { name: "Русский" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(within(dialog).getByRole("button", { name: "English" }).getAttribute("aria-pressed")).toBe(
+      "false",
+    );
   });
 });

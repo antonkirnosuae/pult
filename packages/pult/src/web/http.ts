@@ -1,13 +1,16 @@
 // TAS-1375: предел ожидания любого запроса веба — 12 секунд, включая чтение
 // тела ответа. Предел короче интервала опроса (30 с), поэтому истёкший запрос
 // становится обычной потерей связи, а схема seq/revision не меняется.
+import { dictionaries } from "../i18n";
+import type { Locale } from "../contract/index";
+
 export const REQUEST_TIMEOUT_MS = 12_000;
 
 export type WebFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export class RequestTimeoutError extends Error {
-  constructor() {
-    super("Превышено время ожидания ответа");
+  constructor(locale: Locale = "ru") {
+    super(dictionaries[locale].errors.requestTimeout);
     this.name = "RequestTimeoutError";
   }
 }
@@ -21,6 +24,7 @@ type AbortRace = {
 function createAbortRace(
   timeoutMs: number,
   externalSignal: AbortSignal | null | undefined,
+  locale: Locale = "ru",
 ): AbortRace {
   const controller = new AbortController();
   let rejectTimeout!: (error: Error) => void;
@@ -44,9 +48,9 @@ function createAbortRace(
     rejectTimeout(error);
   };
 
-  timer = setTimeout(() => abortWith(new RequestTimeoutError()), timeoutMs);
+  timer = setTimeout(() => abortWith(new RequestTimeoutError(locale)), timeoutMs);
   const onExternalAbort = () => {
-    const error = new Error("Запрос отменён");
+    const error = new Error(dictionaries[locale].errors.aborted);
     error.name = "AbortError";
     abortWith(error);
   };
@@ -102,8 +106,9 @@ export async function fetchWithTimeout(
   input: string,
   init: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT_MS,
+  locale: Locale = "ru",
 ): Promise<Response> {
-  const { controller, timeout, cleanup } = createAbortRace(timeoutMs, init.signal);
+  const { controller, timeout, cleanup } = createAbortRace(timeoutMs, init.signal, locale);
   let response: Response;
   try {
     response = await Promise.race([

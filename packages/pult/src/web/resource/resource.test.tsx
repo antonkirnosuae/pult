@@ -7,8 +7,14 @@ import {
   usePanels,
 } from "../panels";
 import { PultStateController, type PultStateResponse } from "../state";
-import { ResourcePanelContent, openResourceEditPanel, openResourcePanel } from "./index";
+import {
+  ResourcePanelContent,
+  openResourceCreatePanel,
+  openResourceEditPanel,
+  openResourcePanel,
+} from "./index";
 import { formatMoney } from "./derive";
+import { I18nProvider } from "../i18n";
 import { resourceFixtureState } from "./fixture";
 
 function response(status: number, body: unknown): Response {
@@ -70,24 +76,33 @@ function PanelHostFixture({
   );
 }
 
-function renderPanel(state: PultStateResponse, options: { phone?: boolean; fetchImpl?: (input: string, init?: RequestInit) => Promise<Response> } = {}) {
+function renderPanel(
+  state: PultStateResponse,
+  options: {
+    phone?: boolean;
+    fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+    locale?: "ru" | "en";
+  } = {},
+) {
   const controller = makeController(state, options.fetchImpl);
   const phone = options.phone ?? false;
   let panelsApi: ReturnType<typeof usePanels> | null = null;
   const result = render(
-    <PanelProvider phone={phone}>
-      <div data-board className={`board ${phone ? "phone" : "desktop"}`}>
-        <div className="host">
-          <PanelHostFixture
-            controller={controller}
-            phone={phone}
-            onReady={(api) => {
-              panelsApi = { ...api } as ReturnType<typeof usePanels>;
-            }}
-          />
+    <I18nProvider locale={options.locale ?? "ru"}>
+      <PanelProvider phone={phone}>
+        <div data-board className={`board ${phone ? "phone" : "desktop"}`}>
+          <div className="host">
+            <PanelHostFixture
+              controller={controller}
+              phone={phone}
+              onReady={(api) => {
+                panelsApi = { ...api } as ReturnType<typeof usePanels>;
+              }}
+            />
+          </div>
         </div>
-      </div>
-    </PanelProvider>,
+      </PanelProvider>
+    </I18nProvider>,
   );
   return { ...result, controller, phone, getPanels: () => panelsApi! };
 }
@@ -1135,18 +1150,21 @@ describe("«Оплачено»", () => {
 function renderPanelWithEnv(
   state: PultStateResponse,
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>,
+  locale: "ru" | "en" = "ru",
 ) {
   const controller = makeController(state, fetchImpl);
   let panels: ReturnType<typeof usePanels> | null = null;
   const utils = render(
-    <PanelProvider phone={false}>
-      <div data-board className="board desktop">
-        <div className="host">
-          <PanelsCapture onReady={(api) => (panels = api)} />
-          <PanelHost />
+    <I18nProvider locale={locale}>
+      <PanelProvider phone={false}>
+        <div data-board className="board desktop">
+          <div className="host">
+            <PanelsCapture onReady={(api) => (panels = api)} />
+            <PanelHost />
+          </div>
         </div>
-      </div>
-    </PanelProvider>,
+      </PanelProvider>
+    </I18nProvider>,
   );
   return {
     ...utils,
@@ -1680,5 +1698,372 @@ describe("правка ресурса", () => {
     } finally {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
+  });
+});
+
+
+function cyrillicIn(root: ParentNode): string[] {
+  const bad: string[] = [];
+  const text = root.textContent ?? "";
+  if (/[а-яё]/i.test(text)) bad.push(`text: ${text}`);
+  for (const element of root.querySelectorAll("[aria-label], [title], [placeholder]")) {
+    for (const attr of ["aria-label", "title", "placeholder"]) {
+      const value = element.getAttribute(attr);
+      if (value && /[а-яё]/i.test(value)) bad.push(`${attr}: ${value}`);
+    }
+  }
+  return bad;
+}
+
+function englishFixtureState(
+  kind: "server" | "domain" | "subscription" | "balance",
+  patch: Record<string, unknown> = {},
+): PultStateResponse {
+  const base = resourceFixtureState("server");
+  const resource = {
+    ...base.resources[0]!,
+    kind,
+    name: `prod-${kind}`,
+    hoster: "Hetzner",
+    location: "Berlin",
+    note: "Nightly backup",
+    projectIds: [],
+    breaksWithout: null,
+    consoleUrl: "https://console.example/resources/1",
+    ...patch,
+  };
+  return {
+    ...base,
+    resources: [resource],
+    projects: [],
+    incidents: [],
+    checks: [],
+    modelLimits: [],
+    settings: { ...base.settings, locale: "en" },
+  };
+}
+
+describe("английский язык: карточка и формы", () => {
+  it("карточки четырёх типов на английском без русских букв", () => {
+    const cases: Array<{
+      kind: "server" | "domain" | "subscription" | "balance";
+      patch: Record<string, unknown>;
+      expectText: string;
+    }> = [
+      {
+        kind: "server",
+        patch: { price: 20, currency: "USD", period: "month", paidUntil: "2026-11-21" },
+        expectText: "Mark paid",
+      },
+      {
+        kind: "domain",
+        patch: { price: 12, currency: "USD", period: "year", paidUntil: "2026-11-21" },
+        expectText: "Renew",
+      },
+      {
+        kind: "subscription",
+        patch: { price: 15, currency: "USD", period: "month", paidUntil: "2026-11-21" },
+        expectText: "Pay",
+      },
+      {
+        kind: "balance",
+        patch: {
+          price: null,
+          currency: "USD",
+          period: "month",
+          paidUntil: "2026-11-21",
+          balance: {
+            amount: 100,
+            dailySpend: 2,
+            recordedAt: "2026-11-18T07:00:00.000Z",
+            source: "manual",
+          },
+        },
+        expectText: "Balance $100",
+      },
+    ];
+    for (const { kind, patch, expectText } of cases) {
+      const state = englishFixtureState(kind, patch);
+      const rendered = renderPanel(state, { locale: "en" });
+      const text = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+      expect(text, kind).toContain(expectText);
+      expect(text, kind).toContain("Edit");
+      expect(text, kind).toContain("Remove");
+      expect(cyrillicIn(document.body), kind).toEqual([]);
+      rendered.unmount();
+    }
+  });
+
+  it("история за последние 30 дней на английском без русских букв", () => {
+    const base = englishFixtureState("server", {
+      price: 20,
+      currency: "USD",
+      period: "month",
+      paidUntil: "2026-11-21",
+    });
+    const resourceId = base.resources[0]!.id;
+    const state: PultStateResponse = {
+      ...base,
+      incidents: [
+        {
+          id: "inc-recent-server",
+          kind: "server",
+          title: "prod-server не отвечает",
+          resourceId,
+          startedAt: "2026-11-16T05:28:00.000Z",
+          endedAt: "2026-11-16T18:28:00.000Z",
+        },
+        {
+          id: "inc-recent-site",
+          kind: "site",
+          title: "Сайт prod-server не отвечает",
+          resourceId,
+          startedAt: "2026-11-15T05:28:00.000Z",
+          endedAt: "2026-11-15T06:28:00.000Z",
+        },
+      ],
+    };
+    renderPanel(state, { locale: "en" });
+    const text = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(text).toContain("Last 30 days");
+    expect(text).toContain("November 16 prod-server is not responding");
+    expect(text).toContain("November 15 Site prod-server is not responding");
+    expect(cyrillicIn(document.body)).toEqual([]);
+  });
+
+  it("старые происшествия на английском без русских букв", () => {
+    const base = englishFixtureState("server", {
+      price: 20,
+      currency: "USD",
+      period: "month",
+      paidUntil: "2026-11-21",
+    });
+    const resourceId = base.resources[0]!.id;
+    const state: PultStateResponse = {
+      ...base,
+      incidents: [
+        {
+          id: "inc-old-server",
+          kind: "server",
+          title: "prod-server не отвечает",
+          resourceId,
+          startedAt: "2026-09-01T05:00:00.000Z",
+          endedAt: "2026-09-01T06:00:00.000Z",
+        },
+      ],
+    };
+    renderPanel(state, { locale: "en" });
+    const text = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(text).toContain("Incidents");
+    expect(text).toContain("prod-server is not responding");
+    expect(text).not.toContain("Last 30 days");
+    expect(cyrillicIn(document.body)).toEqual([]);
+  });
+
+  it("история переименованного ресурса на английском сохраняет имя из сохранённого заголовка", () => {
+    const base = englishFixtureState("server", {
+      price: 20,
+      currency: "USD",
+      period: "month",
+      paidUntil: "2026-11-21",
+    });
+    const resourceId = base.resources[0]!.id;
+    const state: PultStateResponse = {
+      ...base,
+      incidents: [
+        {
+          id: "inc-renamed-server",
+          kind: "server",
+          title: "old-name не отвечает",
+          resourceId,
+          startedAt: "2026-11-16T05:28:00.000Z",
+          endedAt: "2026-11-16T18:28:00.000Z",
+        },
+        {
+          id: "inc-renamed-site",
+          kind: "site",
+          title: "Сайт old-name не отвечает",
+          resourceId,
+          startedAt: "2026-09-01T05:00:00.000Z",
+          endedAt: "2026-09-01T06:00:00.000Z",
+        },
+      ],
+    };
+    renderPanel(state, { locale: "en" });
+    const text = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(text).toContain("November 16 old-name is not responding");
+    expect(text).toContain("Site old-name is not responding");
+    expect(text).not.toContain("prod-server is not responding");
+    expect(cyrillicIn(document.body)).toEqual([]);
+  });
+
+  it("правка из английской карточки открывает диалог на английском и подтверждает закрытие по-английски", () => {
+    const state = englishFixtureState("server", {
+      price: 20,
+      currency: "USD",
+      period: "month",
+      paidUntil: "2026-11-21",
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { controller, getPanels } = renderPanelWithEnv(state, undefined, "en");
+    const api = getPanels();
+    const env = {
+      controller,
+      phone: false,
+      openPanel: api.openPanel,
+      closePanel: api.closePanel,
+      initialState: state,
+      locale: "en" as const,
+    };
+    act(() => openResourcePanel(env, state.resources[0]!.id));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit prod-server" });
+    expect(within(dialog).getByText("Price and due date")).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "prod-renamed" } });
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(String(confirm.mock.calls[0]![0])).toBe("Close without saving changes?");
+    expect(screen.getByRole("dialog", { name: "Edit prod-server" })).toBeTruthy();
+  });
+
+  it("формы добавления и правки, подсказки и ошибки полей на английском без русских букв", async () => {
+    const state = englishFixtureState("server", {
+      price: 20,
+      currency: "USD",
+      period: "month",
+      paidUntil: "2026-11-21",
+    });
+    let patchCalls = 0;
+    const fetchImpl = vi.fn(async (_input: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        patchCalls += 1;
+        return response(400, {
+          error: "validation",
+          details: { formErrors: [], fieldErrors: { siteUrl: ["Invalid url"] } },
+        });
+      }
+      return response(200, state);
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl, "en");
+    const api = getPanels();
+    const env = {
+      controller,
+      phone: false,
+      openPanel: api.openPanel,
+      closePanel: api.closePanel,
+      initialState: state,
+      locale: "en" as const,
+    };
+
+    act(() => openResourceCreatePanel(env));
+    let dialog = screen.getByRole("dialog", { name: "Add resource" });
+    expect(within(dialog).getByText("New resource")).toBeTruthy();
+    expect(within(dialog).getByText("Resource")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Name")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Type")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Price")).toBeTruthy();
+    expect(cyrillicIn(dialog.querySelector(".sbody")!)).toEqual([]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    act(() => openResourceEditPanel(env, state.resources[0]!.id));
+    dialog = screen.getByRole("dialog", { name: /Edit prod-server/ });
+    expect(within(dialog).getByRole("group", { name: "Currency" })).toBeTruthy();
+    expect(within(dialog).getByRole("group", { name: "Period" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Monthly" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Yearly" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "One-time" })).toBeTruthy();
+    expect(within(dialog).getByRole("group", { name: "Payment method" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "I pay manually" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Auto-charged" })).toBeTruthy();
+    expect(within(dialog).getByText("Paid until")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Previous month" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Next month" })).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", {
+        name: "November 21, click to clear due date",
+      }),
+    ).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "November 28" })).toBeTruthy();
+    expect(within(dialog).getByRole("group", { name: "Ownership" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Mine" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Someone else's" })).toBeTruthy();
+    expect(within(dialog).getByRole("switch", { name: "Required resource" })).toBeTruthy();
+    for (const label of [
+      "Name",
+      "Type",
+      "Hoster",
+      "Location",
+      "Console URL",
+      "Site URL",
+      "What stops without it",
+      "Note",
+      "Quota account",
+      "Balance: amount",
+      "Balance: daily spend",
+    ]) {
+      expect(within(dialog).getByLabelText(label), label).toBeTruthy();
+    }
+    expect(cyrillicIn(dialog.querySelector(".sbody")!)).toEqual([]);
+    expect(cyrillicIn(dialog.querySelector(".sfoot")!)).toEqual([]);
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "" } });
+    fireEvent.change(within(dialog).getByLabelText("Price"), { target: { value: "abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      const alerts = screen.getAllByRole("alert").map((node) => node.textContent ?? "");
+      expect(alerts).toContain("Enter a name");
+      expect(alerts).toContain("Price must be a number");
+    });
+    expect(cyrillicIn(dialog.querySelector(".sbody")!)).toEqual([]);
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "prod-server" } });
+    fireEvent.change(within(dialog).getByLabelText("Price"), { target: { value: "20" } });
+    fireEvent.change(within(dialog).getByLabelText("Site URL"), { target: { value: "bad" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Enter the full site URL starting with https://",
+      );
+    });
+    expect(patchCalls).toBe(1);
+    expect(cyrillicIn(dialog.querySelector(".sbody")!)).toEqual([]);
+  });
+
+  it("подключение сборщика на английском без русских букв", async () => {
+    const base = englishFixtureState("server");
+    const state: PultStateResponse = { ...base, measurements: [] };
+    const command = "curl -fsSL https://pult.test/probe.sh | sh";
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === "/api/state") return response(200, state);
+      if (input.includes("/builder-key") && init?.method === "POST") {
+        return response(201, { installCommand: command });
+      }
+      return response(404, { error: "not_found" });
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderPanel(state, { locale: "en", fetchImpl });
+
+    expect(screen.getByText("Connect server")).toBeTruthy();
+    expect(screen.getByText(/The server has not sent measurements yet/)).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Count containers" })).toBeTruthy();
+    expect(screen.getByText("Gives the collector root-level access on this server")).toBeTruthy();
+    expect(cyrillicIn(document.body)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Get new command" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(String(confirm.mock.calls[0]![0])).toContain("A new key revokes the old one");
+    expect(await screen.findByText(command)).toBeTruthy();
+    expect(screen.getByText(/The key is shown once/)).toBeTruthy();
+    expect(screen.getByText("Waiting for the server")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+    expect(cyrillicIn(document.body)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("switch", { name: "Count containers" }));
+    expect(screen.getByText(`${command} --docker`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("Could not copy — select the command manually.")).toBeTruthy();
+    expect(cyrillicIn(document.body)).toEqual([]);
   });
 });

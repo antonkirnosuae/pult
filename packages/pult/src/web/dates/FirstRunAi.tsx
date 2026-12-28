@@ -6,10 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CopyBlock,
-  KEY_ONCE_NOTE,
   ProgramPicker,
-  READY_PHRASE,
-  READY_PHRASE_HEADING,
   buildMcpCommand,
   commandHeading,
   createMcpKey,
@@ -18,6 +15,7 @@ import {
   type ConnectProgram,
 } from "../connect";
 import { usePult } from "../pultContext";
+import { useI18n } from "../i18n";
 import {
   firstRunKeyStore,
   markFirstRunKeyCreated,
@@ -31,6 +29,9 @@ export const FIRST_RUN_POLL_MS = 5000;
 
 export function FirstRunAi() {
   const { controller } = usePult();
+  const { locale, t } = useI18n();
+  const m = t.dates;
+  const c = t.connect;
   const store = firstRunKeyStore(controller);
   const [snapshot, setSnapshot] = useState<FirstRunKeyStore>(() => ({ ...store }));
   const mountedRef = useRef(true);
@@ -85,14 +86,14 @@ export function FirstRunAi() {
       sync(
         {
           status: "error",
-          error: mcpKeyErrorMessage(error, "Не удалось создать ключ. Попробуйте снова."),
+          error: mcpKeyErrorMessage(error, m.createKeyFailed, locale),
         },
         epoch,
       );
     } finally {
       creatingRef.current = false;
     }
-  }, [controller, store, sync]);
+  }, [controller, store, sync, m, locale]);
 
   // Автосоздание один раз: StrictMode-двойной запуск эффекта видит статус
   // «creating» и не шлёт второй POST. Повторное открытие шага в этой же
@@ -137,26 +138,26 @@ export function FirstRunAi() {
     return (
       <div className="connect-flow s2">
         <div className="fb">
-          <h2>Подключите ИИ</h2>
+          <h2>{m.connectAiTitle}</h2>
           <ol>
             <li>
-              <b>{commandHeading(program)}</b>
+              <b>{commandHeading(program, t)}</b>
               <ProgramPicker value={program} onChange={changeProgram} />
               <CopyBlock
                 text={buildMcpCommand(program, token)}
                 mono
-                ariaLabel="Скопировать команду"
+                ariaLabel={m.copyCommandAria}
               />
-              <p className="note">{KEY_ONCE_NOTE}</p>
+              <p className="note">{c.keyOnceNote}</p>
             </li>
             <li>
-              <b>{READY_PHRASE_HEADING}</b>
-              <CopyBlock text={READY_PHRASE} ariaLabel="Скопировать фразу" />
+              <b>{c.readyPhraseHeading}</b>
+              <CopyBlock text={c.readyPhrase} ariaLabel={m.copyPhraseAria} />
             </li>
           </ol>
           <p className="wait">
             <i className="pulse" />
-            Ждём первую запись от ИИ
+            {m.waitingAi}
           </p>
         </div>
       </div>
@@ -166,28 +167,28 @@ export function FirstRunAi() {
   return (
     <div className="connect-flow s2">
       <div className="fb">
-        <h2>Подключите ИИ</h2>
+        <h2>{m.connectAiTitle}</h2>
         <ProgramPicker value={program} onChange={changeProgram} />
         {status === "manual" ? (
           <div className="bt">
             <button className="pill main" type="button" onClick={() => void create()}>
-              Показать команду
+              {m.showCommand}
             </button>
           </div>
         ) : null}
         {status === "idle" || status === "creating" ? (
           <p className="note" role="status">
-            Создаём ключ…
+            {m.creatingKey}
           </p>
         ) : null}
         {status === "error" ? (
           <>
             <p className="note err" role="alert">
-              {error ?? "Не удалось создать ключ. Попробуйте снова."}
+              {error ?? m.createKeyFailed}
             </p>
             <div className="bt">
               <button className="pill main" type="button" onClick={() => void create()}>
-                Попробовать снова
+                {m.retry}
               </button>
             </div>
           </>

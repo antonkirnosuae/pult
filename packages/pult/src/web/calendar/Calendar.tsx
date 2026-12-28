@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { dayOfMonth } from "../../contract/dates";
+import type { Locale } from "../../contract/index";
 import { Icon } from "../icons";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import { Strand } from "../Strand";
@@ -29,6 +30,7 @@ import {
   monthTitle,
   shiftMonth,
   summaryParts,
+  weekdayHeaders,
   weekdayShort,
   type CalendarData,
   type CalendarItem,
@@ -36,6 +38,7 @@ import {
 } from "./model";
 import { CheckPanelContent, ResourceListPanel } from "./panels";
 import { useResourcePanels } from "../resource";
+import { useLocale, useT } from "../i18n";
 
 export type CalendarViewProps = {
   state: PultStateResponse;
@@ -46,8 +49,6 @@ export type CalendarViewProps = {
   openPanel: (spec: PanelSpec, options?: PanelOpenOptions) => void;
 };
 
-const WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"] as const;
-
 function CalendarHead({
   data,
   onMonthChange,
@@ -55,6 +56,7 @@ function CalendarHead({
   data: CalendarData;
   onMonthChange: (month: CalendarMonthParam | null) => void;
 }) {
+  const t = useT();
   const summary = summaryParts(data);
   const showSummary = summary.amounts.length > 0 || summary.withoutPrice !== null;
   const current = { year: data.year, month: data.month };
@@ -64,23 +66,23 @@ function CalendarHead({
         <button
           className="x"
           type="button"
-          aria-label="Прошлый месяц"
+          aria-label={t.calendar.prevMonth}
           onClick={() => onMonthChange(shiftMonth(current, -1))}
         >
           <Icon name="chevron-left" size={20} />
         </button>
-        <h2 aria-live="polite">{monthTitle(data.year, data.month)}</h2>
+        <h2 aria-live="polite">{monthTitle(data.year, data.month, data.locale)}</h2>
         <button
           className="x"
           type="button"
-          aria-label="Следующий месяц"
+          aria-label={t.calendar.nextMonth}
           onClick={() => onMonthChange(shiftMonth(current, 1))}
         >
           <Icon name="chevron-right" size={20} />
         </button>
         {data.cur ? null : (
           <button className="pill" type="button" onClick={() => onMonthChange(null)}>
-            Сегодня
+            {t.calendar.today}
           </button>
         )}
       </div>
@@ -114,12 +116,14 @@ function PhoneRow({
   A,
   dataF,
   onOpen,
+  locale,
 }: {
   item: CalendarItem;
   showDate: boolean;
   A: number;
   dataF?: string | undefined;
   onOpen: (item: CalendarItem) => void;
+  locale: Locale;
 }) {
   const big = item.tone !== "green" && !item.past;
   const capText = item.kind === "pay" ? item.hover ?? item.cap : item.cap;
@@ -139,7 +143,7 @@ function PhoneRow({
         {showDate ? (
           <>
             <b>{dayOfMonth(item.d)}</b>
-            <small>{item.d < A ? monthShortLabel(item.d) : weekdayShort(item.d)}</small>
+            <small>{item.d < A ? monthShortLabel(item.d, locale) : weekdayShort(item.d, locale)}</small>
           </>
         ) : null}
       </span>
@@ -171,6 +175,9 @@ function DesktopView({
   openNoneList: () => void;
   openResource: (resource: CalendarData["none"][number]) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
+  const weekdays = weekdayHeaders(locale);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState(FRAME_WIDTH);
   useLayoutEffect(() => {
@@ -195,7 +202,7 @@ function DesktopView({
       <div className="cgrid" ref={gridRef} style={{ height: layout.height }}>
         <Strand lines={layout.strands} rects={layout.rects} phone={false} />
         <div className="wd">
-          {WEEKDAYS.map((title, index) => (
+          {weekdays.map((title, index) => (
             <span key={title} style={{ left: layout.weekdayX[index] }}>
               {title}
             </span>
@@ -263,7 +270,7 @@ function DesktopView({
           <div className="rest">
             <h3>
               <span>
-                Без срока <span className="num">{data.none.length}</span>
+                {t.calendar.noDateTitle} <span className="num">{data.none.length}</span>
               </span>
             </h3>
             <div>
@@ -274,7 +281,7 @@ function DesktopView({
               ))}
               {data.none.length > 6 ? (
                 <button className="num" type="button" onClick={openNoneList}>
-                  ещё {data.none.length - 5}
+                  {t.calendar.more(data.none.length - 5)}
                 </button>
               ) : null}
             </div>
@@ -300,6 +307,9 @@ function PhoneView({
   openNoneList: () => void;
   openResource: (resource: CalendarData["none"][number]) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
+  const weekdays = weekdayHeaders(locale);
   const layout: PhoneLayout = useMemo(() => buildPhoneLayout(data), [data]);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const crsRef = useRef<HTMLDivElement | null>(null);
@@ -386,6 +396,7 @@ function PhoneView({
           A={data.A}
           dataF={markName ? `n${item.id}` : undefined}
           onOpen={openItem}
+          locale={locale}
         />,
       );
     });
@@ -394,7 +405,7 @@ function PhoneView({
   if (data.cur) {
     content.push(
       <div key="band" className="band">
-        <span>{dayMonthLabel(data.T)}</span>
+        <span>{dayMonthLabel(data.T, locale)}</span>
       </div>,
     );
   }
@@ -403,7 +414,7 @@ function PhoneView({
   } else if (layout.before.length === 0) {
     content.push(
       <p key="none" className="none">
-        Оплат нет
+        {t.calendar.noPayments}
       </p>,
     );
   }
@@ -413,7 +424,7 @@ function PhoneView({
       <CalendarHead data={data} onMonthChange={onMonthChange} />
       <div className="mini">
         <div className="mw">
-          {WEEKDAYS.map((title) => (
+          {weekdays.map((title) => (
             <span key={title}>{title}</span>
           ))}
         </div>
@@ -445,7 +456,7 @@ function PhoneView({
                 key={cell.d}
                 type="button"
                 className={classes}
-                aria-label={`${dayMonthLabel(cell.d)}, записей ${cell.items.length}`}
+                aria-label={`${dayMonthLabel(cell.d, locale)}, ${t.calendar.entriesAria(cell.items.length)}`}
                 onClick={() => scrollToDay(cell.d)}
               >
                 {inner}
@@ -461,7 +472,7 @@ function PhoneView({
       <div className="tail">
         {data.none.length > 0 ? (
           <button className="more" type="button" onClick={openNoneList}>
-            Без срока <span className="num">{data.none.length}</span>
+            {t.calendar.noDateTitle} <span className="num">{data.none.length}</span>
             <Icon name="chevron-right" size={16} />
           </button>
         ) : (
@@ -480,8 +491,13 @@ export function CalendarView({
   onMonthChange,
   openPanel,
 }: CalendarViewProps) {
+  const t = useT();
+  const locale = useLocale();
   const { openResource: openResourcePanel } = useResourcePanels();
-  const data = useMemo(() => buildCalendarData(state, month), [state, month]);
+  const data = useMemo(
+    () => buildCalendarData(state, month, undefined, locale),
+    [state, month, locale],
+  );
   const openResource = (resource: CalendarData["none"][number]) => {
     openResourcePanel(resource.id, { replace: true });
   };
@@ -493,7 +509,7 @@ export function CalendarView({
       openPanel(
         {
           title: item.name,
-          sub: "Проверка копии",
+          sub: t.calendar.checkTitle,
           variant: "res",
           content: <CheckPanelContent checkId={item.checkId} state={state} />,
         },
@@ -512,7 +528,7 @@ export function CalendarView({
       {
         title: item.name,
         variant: "res",
-        content: <p className="note">Нет данных о ресурсе.</p>,
+        content: <p className="note">{t.calendar.noResourceData}</p>,
       },
       { replace: true },
     );
@@ -520,7 +536,7 @@ export function CalendarView({
   const openNoneList = () => {
     openPanel(
       {
-        title: "Без срока",
+        title: t.calendar.noDateTitle,
         variant: "res",
         content: <ResourceListPanel resources={data.none} onOpen={openNestedResource} />,
       },

@@ -18,7 +18,9 @@ import {
   type LoadMetric,
   type LoadSeries,
 } from "./model";
-import type { LoadHistory } from "../../contract/index";
+import type { LoadHistory, Locale } from "../../contract/index";
+import { dictionaries } from "../../i18n";
+import { useLocale } from "../i18n";
 
 function plotGeometry(series: LoadSeries): { line: string; area: string; singles: Array<[number, number]> } {
   const span = Math.max(1, series.end - series.start);
@@ -107,9 +109,9 @@ export function ProbeTime({ probe, label }: { probe: number; label: string }) {
   );
 }
 
-function valueText(value: number | null): string {
-  if (value === null) return "нет замеров";
-  return formatLoadPercent(value);
+function valueText(value: number | null, locale: Locale): string {
+  if (value === null) return dictionaries[locale].load.noMeasurementsAt;
+  return formatLoadPercent(value, locale);
 }
 
 export function LoadChart({
@@ -133,6 +135,7 @@ export function LoadChart({
   probe?: number | null;
   className?: string;
 }) {
+  const locale = useLocale();
   const series = buildLoadSeries(history, serverId, range, metric, mount, nowMs);
   const probeValue = probe === null ? null : seriesValueAt(series, probe);
   // До первого замера периода за сервером ещё не следили: это не пропажа
@@ -153,7 +156,7 @@ export function LoadChart({
       <i className="cx" />
       {probe !== null && !beforeStart ? (
         <span className={`gv ${probe > 0.8 ? "lf" : ""}`} style={{ left: probeLeft(probe) }}>
-          {valueText(probeValue)}
+          {valueText(probeValue, locale)}
         </span>
       ) : null}
     </div>
@@ -174,7 +177,8 @@ export function fitTicks<T extends { fraction: number; label: string }>(
 }
 
 export function LoadTicks({ range, nowMs }: { range: LoadRange; nowMs: number }) {
-  const ticks = loadTicks(range, nowMs);
+  const locale = useLocale();
+  const ticks = loadTicks(range, nowMs, locale);
   const hostRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {

@@ -511,6 +511,7 @@ const SETTINGS: Settings = {
     modelLimit: true,
   },
   showForeign: true,
+  locale: "ru",
 };
 
 export function mockState(kind: "day" | "quiet" | "bad" | "many" | "empty" = "day"): PultStateResponse {

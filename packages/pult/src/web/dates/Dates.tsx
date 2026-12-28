@@ -13,7 +13,6 @@ import {
 } from "react";
 import {
   counts,
-  daysLabel,
   rows as buildRows,
   toDayNumber,
   type Currency,
@@ -38,7 +37,6 @@ import {
   serverAnswers,
   serverWithoutData,
   todayLabel,
-  NBSP,
 } from "./format";
 import { computeMainLines, emptyDesktopLines, emptyPhoneLines } from "./geometry";
 import {
@@ -53,6 +51,7 @@ import {
   type PendingResourceCreate,
 } from "../resource";
 import { usePult } from "../pultContext";
+import { useLocale, useT } from "../i18n";
 import { FirstRunAi } from "./FirstRunAi";
 
 export type DatesViewProps = {
@@ -95,9 +94,11 @@ function PayAction({
   state: PultStateResponse;
   onOpen: (row: Row) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
   const resource = resourceForRow(row, state);
   const url = resource?.consoleUrl?.trim();
-  const label = payVerb(row);
+  const label = payVerb(row, locale);
   if (url) {
     return (
       <a className="pill act" href={url} target="_blank" rel="noopener noreferrer">
@@ -110,7 +111,7 @@ function PayAction({
     <button
       className="pill act"
       type="button"
-      aria-label={`${label}: ссылка в кабинет не указана`}
+      aria-label={t.dates.payLinkMissing(label)}
       onClick={() => onOpen(row)}
     >
       {label}
@@ -120,18 +121,20 @@ function PayAction({
 }
 
 function When({ row }: { row: Row }) {
+  const locale = useLocale();
   if (!row.dueLabel || !row.dateLabel) return null;
   return (
     <span className="when2">
       <span className="wh">
-        <span>{displayLabel(row.dueLabel)}</span>
-        <span>{displayLabel(row.dateLabel)}</span>
+        <span>{displayLabel(row.dueLabel, locale)}</span>
+        <span>{displayLabel(row.dateLabel, locale)}</span>
       </span>
     </span>
   );
 }
 
 function RowDetails({ row }: { row: Row }) {
+  const locale = useLocale();
   return (
     <section
       className="when plain"
@@ -144,11 +147,11 @@ function RowDetails({ row }: { row: Row }) {
               : "var(--strip)",
       })}
     >
-      <b>{displayLabel(row.label)}</b>
+      <b>{displayLabel(row.label, locale)}</b>
       {row.dueLabel ? (
         <p>
-          <span>{displayLabel(row.dueLabel)}</span>
-          {row.dateLabel ? <span>{displayLabel(row.dateLabel)}</span> : null}
+          <span>{displayLabel(row.dueLabel, locale)}</span>
+          {row.dateLabel ? <span>{displayLabel(row.dateLabel, locale)}</span> : null}
         </p>
       ) : null}
     </section>
@@ -157,8 +160,14 @@ function RowDetails({ row }: { row: Row }) {
 
 function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
   const { openResource } = useResourcePanels();
+  const t = useT();
+  const locale = useLocale();
+  const m = t.dates;
   const now = useMemo(() => new Date(state.now), [state.now]);
-  const rowList = useMemo(() => buildRows(state, state.settings, now), [state, now]);
+  const rowList = useMemo(
+    () => buildRows(state, state.settings, now, locale),
+    [state, now, locale],
+  );
   const today = toDayNumber(now);
   const [openWeek, setOpenWeek] = useState<number | null>(null);
 
@@ -176,7 +185,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
     const rest: Row[] = [];
     for (const row of badRows) {
       const incident =
-        row.kind === "resource" && row.label === "не отвечает"
+        row.kind === "resource" && row.label === m.notResponding
           ? activeServerIncident(row.resourceId, state, now)
           : undefined;
       if (incident) outage.push(row);
@@ -199,7 +208,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
     };
     rest.sort((a, b) => rank(a) - rank(b));
     return [...outage, ...overdue, ...rest];
-  }, [rowList, state, now, today]);
+  }, [rowList, state, now, today, m]);
 
   // Справа — все оплаты на 30 дней вперёд и все строки раздела pay (например,
   // при пороге доменов 60 дней срок через 45 дней), включая ресурс, который
@@ -243,15 +252,15 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
   const rowCounts = useMemo(() => counts(rowList), [rowList]);
   const calm =
     freshMeasurement && rowCounts.red === 0 && rowCounts.yellow === 0
-      ? "Всё работает"
-      : "Проблем не видно, данных пока нет";
+      ? m.calm
+      : t.common.statusNoData;
   const aliveLine = (
     <>
-      {alive} {pluralServers(alive)}
+      {alive} {pluralServers(alive, locale)}
       {withoutData > 0 ? (
         <>
           {" "}
-          <span className="nodata">без данных {withoutData}</span>
+          <span className="nodata">{m.noDataCount(withoutData)}</span>
         </>
       ) : null}
     </>
@@ -299,13 +308,13 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
       }
       openPanel(
         {
-          title: resourceName(row),
+          title: resourceName(row, locale),
           content: <RowDetails row={row} />,
         },
         replace ? { replace: true } : undefined,
       );
     },
-    [openPanel, openResource, state],
+    [openPanel, openResource, state, locale],
   );
 
   const openList = useCallback(
@@ -318,7 +327,9 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
               {list.map((row) => (
                 <button className="li" type="button" key={row.id} onClick={() => openRow(row, false)}>
                   <span>{row.name}</span>
-                  <span className="num">{displayLabel(row.dueLabel ?? row.label)}</span>
+                  <span className="num">
+                    {displayLabel(row.dueLabel ?? row.label, locale)}
+                  </span>
                 </button>
               ))}
             </>
@@ -327,7 +338,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
         { replace: true },
       );
     },
-    [openPanel, openRow],
+    [openPanel, openRow, locale],
   );
 
   const renderPayRow = (row: Row) => {
@@ -371,7 +382,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
             {name}
           </span>
           <When row={row} />
-          <span className="pr">{rowCaption(row)}</span>
+          <span className="pr">{rowCaption(row, locale)}</span>
         </button>
         {z === "big" && !compact ? (
           <PayAction row={row} state={state} onOpen={openRow} />
@@ -388,7 +399,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
     });
     if (group.length === 0) return null;
     const open = openWeek === index;
-    const label = `через ${a}–${daysLabel(b).replace(" ", NBSP)}`;
+    const label = m.inDaysRange(a, b);
     const inner = !phone && b * W >= textWidth(label, 17, 500) + 26;
     const tone = group.some((row) => row.status === "yellow") ? "yellow" : "green";
     return (
@@ -437,10 +448,10 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
         ).map((range, index) => renderWeek(range, index, later))}
       </>
     );
-  }, [pay, today, openWeek, firstBig, phone, compact, state, now, W]);
+  }, [pay, today, openWeek, firstBig, phone, compact, state, now, W, locale, m]);
 
   const renderBadRow = (row: Row) => {
-    const view = describeBadRow(row, state, now);
+    const view = describeBadRow(row, state, now, locale);
     const fell = view.outage;
     const fullW = view.days > 0 && !fell ? view.days * W : 0;
     const pxName = fell ? 28 : 16;
@@ -452,7 +463,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
     const w = compact && !inner ? Math.min(fullW, Math.max(0, leftCol - nameWidth - 26)) : fullW;
     const cin = inner && w >= nameWidth + textWidth(view.say, 14, 400) + 38;
     const tone = row.status === "yellow" ? "pale" : row.status;
-    const kindIcon = rowKindIcon(row);
+    const kindIcon = rowKindIcon(row, locale);
     const className = [
       "row",
       "bad",
@@ -489,7 +500,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
           <PayAction row={row} state={state} onOpen={openRow} />
         ) : null}
         {fell && view.fell.length > 0 ? (
-          <ul className="fell" aria-label="Легли вместе с ним">
+          <ul className="fell" aria-label={m.downWith}>
             {view.fell.map((item, index) => (
               <li key={`${item}-${index}`}>{item}</li>
             ))}
@@ -525,7 +536,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
           ))}
           {list.length > 6 ? (
             <button className="num" type="button" onClick={() => openList(title, list)}>
-              ещё {list.length - 5}
+              {m.more(list.length - 5)}
             </button>
           ) : null}
         </div>
@@ -604,7 +615,7 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
               <>
                 <h2>
                   <span>
-                    Разобраться <span className="num">{bad.length}</span>
+                    {m.fixTitle} <span className="num">{bad.length}</span>
                   </span>
                 </h2>
                 {bad.map((row) => renderBadRow(row))}
@@ -627,25 +638,25 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
           </section>
           {phone ? (
             <div className="band">
-              <span>{todayLabel(now)}</span>
+              <span>{todayLabel(now, locale)}</span>
             </div>
           ) : (
             <div className="line" data-f="line">
-              <span>{todayLabel(now)}</span>
+              <span>{todayLabel(now, locale)}</span>
             </div>
           )}
           <section className="next">
             <h2>
               <span>
-                Оплатить <span className="num">{pay.length}</span>
+                {m.payTitle} <span className="num">{pay.length}</span>
               </span>
             </h2>
             {payRows ?? pay.map((row) => renderPayRow(row))}
           </section>
         </div>
         <div className="tail">
-          {rest("Без срока", none, "none")}
-          {rest("Дальше", far, "far")}
+          {rest(m.noDueTitle, none, "none")}
+          {rest(m.laterTitle, far, "far")}
         </div>
       </div>
     </>
@@ -653,19 +664,6 @@ function DatesMain({ state, phone, compact, openPanel }: DatesViewProps) {
 }
 
 type AddKind = "server" | "domain" | "subscription" | "balance";
-
-const ADD_KINDS: Array<{
-  kind: AddKind;
-  label: string;
-  icon: PultIconName;
-  title: string;
-  namePlaceholder: string;
-}> = [
-  { kind: "server", label: "Сервер", icon: "server", title: "Вставьте на сервере", namePlaceholder: "" },
-  { kind: "domain", label: "Домен", icon: "globe", title: "Домен", namePlaceholder: "taskless.ru" },
-  { kind: "subscription", label: "Подписка", icon: "refresh", title: "Подписка", namePlaceholder: "Kimi Code" },
-  { kind: "balance", label: "Баланс", icon: "wallet", title: "Баланс", namePlaceholder: "Deepgram" },
-];
 
 function parseAmount(raw: string): { price: number; currency: Currency } | null | undefined {
   const trimmed = raw.trim();
@@ -694,6 +692,7 @@ function FirstRunLanding({
   onAi: () => void;
   onManual: () => void;
 }) {
+  const m = useT().dates;
   const width = typeof window !== "undefined" ? window.innerWidth : 390;
   const desktopLines = useMemo(() => emptyDesktopLines(), []);
   const desktopAxisX = width < 1024 ? 16 + Math.min(504, width * 0.42) : 564;
@@ -701,17 +700,14 @@ function FirstRunLanding({
     return (
       <div className="connect-flow s1">
         <div className="fb">
-          <h2>Пока пусто</h2>
-          <p className="ld">
-            Здесь появятся серверы, домены и оплаты. ИИ сам найдёт ваши проекты и серверы и
-            заведёт их здесь.
-          </p>
+          <h2>{m.emptyTitle}</h2>
+          <p className="ld">{m.emptyDescPhone}</p>
           <div className="bt">
             <button className="pill main lg" type="button" onClick={onAi}>
-              Подключить ИИ
+              {m.connectAi}
             </button>
             <button className="pill lg" type="button" onClick={onManual}>
-              Добавить самому
+              {m.addManual}
             </button>
           </div>
         </div>
@@ -724,18 +720,18 @@ function FirstRunLanding({
       <div className="connect-landing">
         <div className="lgd">
           <div>
-            <h1>Пока пусто</h1>
-            <p>Здесь появятся серверы, домены и оплаты</p>
+            <h1>{m.emptyTitle}</h1>
+            <p>{m.emptyDescShort}</p>
           </div>
           <i></i>
           <div>
-            <p className="ld2">ИИ сам найдёт ваши проекты и серверы и заведёт их здесь</p>
+            <p className="ld2">{m.emptyDescAi}</p>
             <div className="bt">
               <button className="pill main lg" type="button" onClick={onAi}>
-                Подключить ИИ
+                {m.connectAi}
               </button>
               <button className="pill lg" type="button" onClick={onManual}>
-                Добавить самому
+                {m.addManual}
               </button>
             </div>
           </div>
@@ -756,12 +752,27 @@ function ManualAdd({
   initialResourceId: string | null;
   onRefresh?: () => unknown;
 }) {
+  const t = useT();
+  const locale = useLocale();
+  const m = t.dates;
+  const addKinds: Array<{
+    kind: AddKind;
+    label: string;
+    icon: PultIconName;
+    title: string;
+    namePlaceholder: string;
+  }> = [
+    { kind: "server", label: m.kindServer, icon: "server", title: m.kindTitleServer, namePlaceholder: "" },
+    { kind: "domain", label: m.kindDomain, icon: "globe", title: m.kindTitleDomain, namePlaceholder: "taskless.ru" },
+    { kind: "subscription", label: m.kindSubscription, icon: "refresh", title: m.kindTitleSubscription, namePlaceholder: "Kimi Code" },
+    { kind: "balance", label: m.kindBalance, icon: "wallet", title: m.kindTitleBalance, namePlaceholder: "Deepgram" },
+  ];
   const now = useMemo(() => new Date(state.now), [state.now]);
   const [kind, setKind] = useState<AddKind>("server");
   const width = typeof window !== "undefined" ? window.innerWidth : 390;
   const desktopLines = useMemo(() => emptyDesktopLines(), []);
   const phoneLines = useMemo(() => emptyPhoneLines(width), [width]);
-  const active = ADD_KINDS.find((item) => item.kind === kind) ?? ADD_KINDS[0]!;
+  const active = addKinds.find((item) => item.kind === kind) ?? addKinds[0]!;
   const desktopAxisX = width < 1024 ? 16 + Math.min(504, width * 0.42) : 564;
 
   const { controller } = usePult();
@@ -831,12 +842,12 @@ function ManualAdd({
     if (submitting || sessionExpired) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setFormError("Укажите название");
+      setFormError(m.nameRequired);
       return;
     }
     const parsedAmount = parseAmount(amount);
     if (parsedAmount === null) {
-      setFormError(kind === "balance" ? "Остаток должен быть числом" : "Цена должна быть числом");
+      setFormError(kind === "balance" ? m.balanceNumber : m.priceNumber);
       return;
     }
     const payload: Record<string, unknown> = {
@@ -851,7 +862,7 @@ function ManualAdd({
       const days = due ? toDayNumber(due) - toDayNumber(now) : null;
       if (days !== null && (days <= 0 || parsedAmount.price === 0)) {
         setFormError(
-          days <= 0 ? "Дата должна быть позже сегодняшней" : "При нулевом остатке уберите дату",
+          days <= 0 ? m.dateFuture : m.zeroBalanceNoDate,
         );
         return;
       }
@@ -886,8 +897,8 @@ function ManualAdd({
           if (!mountedRef.current || (error instanceof ApiError && error.status === 401)) return;
           setFormError(
             error instanceof ApiError
-              ? apiErrorMessage(error, "Не удалось сохранить изменения")
-              : "Не удалось сохранить изменения: нет связи. Введённые значения остались в форме.",
+              ? apiErrorMessage(error, m.saveChangesFailed, locale)
+              : m.saveChangesOffline,
           );
           return;
         }
@@ -911,7 +922,7 @@ function ManualAdd({
         const reloaded = await controller.load();
         if (!reloaded) {
           if (mountedRef.current) {
-            setFormError("Не удалось проверить, добавлен ли ресурс: нет связи.");
+            setFormError(m.checkAddedOffline);
           }
           return;
         }
@@ -936,8 +947,8 @@ function ManualAdd({
               if (!mountedRef.current || (error instanceof ApiError && error.status === 401)) return;
               setFormError(
                 error instanceof ApiError
-                  ? apiErrorMessage(error, "Не удалось сохранить изменения")
-                  : "Не удалось сохранить изменения: нет связи. Введённые значения остались в форме.",
+                  ? apiErrorMessage(error, m.saveChangesFailed, locale)
+                  : m.saveChangesOffline,
               );
               return;
             }
@@ -979,8 +990,8 @@ function ManualAdd({
         }
         setFormError(
           uncertain
-            ? "Не знаем, добавился ли ресурс. Нажмите ещё раз, мы проверим."
-            : apiErrorMessage(error, "Не удалось добавить ресурс"),
+            ? m.addUncertain
+            : apiErrorMessage(error, m.addFailed, locale),
         );
       }
     } finally {
@@ -993,9 +1004,9 @@ function ManualAdd({
       {!phone ? <Strand lines={desktopLines} axisX={desktopAxisX} /> : null}
       <div className="axis first">
         <section className="past">
-          <h2 className="huge">Добавить</h2>
-          <div className="kinds" role="group" aria-label="Что добавить">
-            {ADD_KINDS.map((item) => (
+          <h2 className="huge">{m.addTitle}</h2>
+          <div className="kinds" role="group" aria-label={m.addKindsAria}>
+            {addKinds.map((item) => (
               <button
                 key={item.kind}
                 type="button"
@@ -1013,24 +1024,24 @@ function ManualAdd({
         {phone ? (
           <div className="band live">
             <Strand lines={phoneLines} phone />
-            <span>{todayLabel(now)}</span>
+            <span>{todayLabel(now, locale)}</span>
           </div>
         ) : (
           <div className="line">
-            <span>{todayLabel(now)}</span>
+            <span>{todayLabel(now, locale)}</span>
           </div>
         )}
         <section className="next">
           {kind === "server" ? (
             <>
-              <h2>Вставьте на сервере</h2>
+              <h2>{m.kindTitleServer}</h2>
               <ServerConnect connect={connect} />
             </>
           ) : (
             <>
               <h2>{active.title}</h2>
               <label className="fld">
-                Название
+                {m.nameLabel}
                 <input
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -1038,7 +1049,7 @@ function ManualAdd({
                 />
               </label>
               <label className="fld">
-                {kind === "balance" ? "Хватит до" : "Оплачен до"}
+                {kind === "balance" ? m.balanceUntilLabel : m.paidUntilLabel}
                 <input
                   type="date"
                   value={due}
@@ -1046,12 +1057,12 @@ function ManualAdd({
                 />
               </label>
               <label className="fld">
-                {kind === "balance" ? "Остаток" : "Цена"}
+                {kind === "balance" ? m.balanceLabel : m.priceLabel}
                 <input
                   inputMode="decimal"
                   value={amount}
                   onChange={(event) => setAmount(event.target.value)}
-                  placeholder="2 989 ₽"
+                  placeholder={m.pricePlaceholder}
                 />
               </label>
               {formError ? (
@@ -1065,7 +1076,7 @@ function ManualAdd({
                 disabled={submitting || sessionExpired}
                 onClick={() => void submitForm()}
               >
-                {submitting ? "Добавляем…" : "Добавить"}
+                {submitting ? m.adding : m.addButton}
               </button>
             </>
           )}

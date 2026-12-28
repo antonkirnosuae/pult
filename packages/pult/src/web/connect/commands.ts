@@ -1,14 +1,13 @@
 // TAS-1389: общие детали подключения ИИ к Пульту. Их же использует
 // соседняя задача (приглашения/тревоги), поэтому здесь нет ничего про
 // конкретный экран.
+import { dictionaries, type Messages } from "../../i18n";
 
 export type ConnectProgram = "claude" | "codex" | "cursor";
 
 export type ConnectProgramInfo = {
   id: ConnectProgram;
   label: string;
-  /** Куда добавить конфигурацию (для Codex/Cursor) или где выполнить команду. */
-  where: string;
   docsUrl: string;
 };
 
@@ -16,19 +15,16 @@ export const CONNECT_PROGRAMS: readonly ConnectProgramInfo[] = [
   {
     id: "claude",
     label: "Claude Code",
-    where: "Выполните в терминале",
     docsUrl: "https://code.claude.com/docs/en/mcp",
   },
   {
     id: "codex",
     label: "Codex",
-    where: "Добавьте в файл ~/.codex/config.toml",
     docsUrl: "https://developers.openai.com/codex/mcp/",
   },
   {
     id: "cursor",
     label: "Cursor",
-    where: "Добавьте в файл ~/.cursor/mcp.json",
     docsUrl: "https://cursor.com/docs/context/mcp",
   },
 ] as const;
@@ -47,8 +43,11 @@ export function programLabel(program: ConnectProgram): string {
   return programInfo(program).label;
 }
 
-export function commandHeading(program: ConnectProgram): string {
-  return programInfo(program).where;
+export function commandHeading(
+  program: ConnectProgram,
+  messages: Messages = dictionaries.ru,
+): string {
+  return messages.connect.where[program];
 }
 
 /** Адрес MCP текущего сайта: origin + /mcp, не константа. */
@@ -94,9 +93,8 @@ export function buildMcpCommand(
   );
 }
 
-export const READY_PHRASE =
-  "Подключись к Пульту и заведи в нём мои проекты, серверы, домены и подписки. Поищи в моих папках и на серверах. Чего не нашёл, спроси. Цены и даты не придумывай.";
+export const READY_PHRASE = dictionaries.ru.connect.readyPhrase;
 
-export const KEY_ONCE_NOTE = "В команде ваш ключ. Пульт покажет его только сейчас.";
+export const KEY_ONCE_NOTE = dictionaries.ru.connect.keyOnceNote;
 
-export const READY_PHRASE_HEADING = "Напишите своему ИИ";
+export const READY_PHRASE_HEADING = dictionaries.ru.connect.readyPhraseHeading;

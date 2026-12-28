@@ -3,8 +3,10 @@ import * as contract from "./index.js";
 import {
   advance,
   dateLabel,
+  daysLabel,
   dueLabel,
   fitsPaymentDay,
+  monthsLabel,
   occurrences,
   resourceSchema,
   type Resource,
@@ -81,6 +83,88 @@ describe("contract/dates: подписи сроков", () => {
     expect(dateLabel("2026-11-18", NOW)).toBe("18 ноября, среда");
     expect(dateLabel("2027-05-13", NOW)).toBe("13 мая 2027");
     expect(dateLabel("2025-12-31", NOW)).toBe("31 декабря 2025");
+  });
+});
+
+describe("contract/dates: языки", () => {
+  it("дни и месяцы на обоих языках для 0, 1, 2, 5, 11, 21, 22", () => {
+    const ruDays: Record<number, string> = {
+      0: "0 дней",
+      1: "1 день",
+      2: "2 дня",
+      5: "5 дней",
+      11: "11 дней",
+      21: "21 день",
+      22: "22 дня",
+    };
+    for (const [n, expected] of Object.entries(ruDays)) {
+      expect(daysLabel(Number(n))).toBe(expected);
+      expect(daysLabel(Number(n), "ru")).toBe(expected);
+    }
+    for (const n of [0, 2, 5, 11, 21, 22]) {
+      expect(daysLabel(n, "en")).toBe(`${n} days`);
+    }
+    expect(daysLabel(1, "en")).toBe("1 day");
+    expect(daysLabel(1, "en")).not.toBe("1 days");
+
+    expect(monthsLabel(1, "ru")).toBe("1 месяц");
+    expect(monthsLabel(2, "ru")).toBe("2 месяца");
+    expect(monthsLabel(5, "ru")).toBe("5 месяцев");
+    expect(monthsLabel(11, "ru")).toBe("11 месяцев");
+    expect(monthsLabel(21, "ru")).toBe("21 месяц");
+    expect(monthsLabel(0, "en")).toBe("0 months");
+    expect(monthsLabel(1, "en")).toBe("1 month");
+    expect(monthsLabel(2, "en")).toBe("2 months");
+    expect(monthsLabel(21, "en")).toBe("21 months");
+  });
+
+  it("dueLabel: русский прежний до символа, английский in N days / N days overdue", () => {
+    expect(dueLabel("2026-11-18", NOW)).toBe("сегодня");
+    expect(dueLabel("2026-11-19", NOW)).toBe("завтра");
+    expect(dueLabel("2026-11-21", NOW)).toBe("через 3 дня");
+    expect(dueLabel("2026-11-18", NOW, "ru")).toBe("сегодня");
+    expect(dueLabel("2026-11-19", NOW, "ru")).toBe("завтра");
+    expect(dueLabel("2026-11-21", NOW, "ru")).toBe("через 3 дня");
+    expect(dueLabel("2026-11-14", NOW, "ru")).toBe("просрочено 4 дня");
+    expect(dueLabel("2027-05-13", NOW, "ru")).toBe("через 5 месяцев");
+
+    expect(dueLabel("2026-11-18", NOW, "en")).toBe("today");
+    expect(dueLabel("2026-11-19", NOW, "en")).toBe("tomorrow");
+    for (const n of [2, 5, 11, 21]) {
+      expect(dueLabel(addDays("2026-11-18", n), NOW, "en")).toBe(`in ${n} days`);
+    }
+    expect(dueLabel(addDays("2026-11-18", 1), NOW, "en")).toBe("tomorrow");
+    for (const n of [1, 2, 3, 5, 11, 21]) {
+      expect(dueLabel(addDays("2026-11-18", -n), NOW, "en")).toBe(
+        `${n} ${n === 1 ? "day" : "days"} overdue`,
+      );
+    }
+    expect(dueLabel("2026-11-15", NOW, "en")).toBe("3 days overdue");
+    expect(dueLabel("2027-05-13", NOW, "en")).toBe("in 5 months");
+    expect(dueLabel(addDays("2026-11-18", 61), NOW, "en")).toMatch(/^in \d+ months$/);
+  });
+
+  it("dateLabel: русский прежний, английский January 6 и день недели/год", () => {
+    expect(dateLabel("2026-11-21", NOW)).toBe("21 ноября, суббота");
+    expect(dateLabel("2027-05-13", NOW)).toBe("13 мая 2027");
+    expect(dateLabel("2026-11-21", NOW, "ru")).toBe("21 ноября, суббота");
+    expect(dateLabel("2027-05-13", NOW, "ru")).toBe("13 мая 2027");
+
+    expect(dateLabel("2026-01-06", NOW, "en")).toBe("January 6, Tuesday");
+    expect(dateLabel("2026-11-21", NOW, "en")).toBe("November 21, Saturday");
+    expect(dateLabel("2027-01-06", NOW, "en")).toBe("January 6, 2027");
+    expect(dateLabel("2027-05-13", NOW, "en")).toBe("May 13, 2027");
+  });
+
+  it("сутки по Москве на обоих языках при любом поясе машины", () => {
+    const lateUtc = new Date("2026-11-18T21:30:00Z");
+    expect(dueLabel("2026-11-19", lateUtc, "ru")).toBe("сегодня");
+    expect(dueLabel("2026-11-19", lateUtc, "en")).toBe("today");
+    expect(dueLabel("2026-11-18", lateUtc, "en")).toBe("1 day overdue");
+    expect(dateLabel("2026-11-21", lateUtc, "en")).toBe("November 21, Saturday");
+    const almostMidnight = new Date("2026-11-18T20:59:00Z");
+    expect(dueLabel("2026-11-18", almostMidnight, "en")).toBe("today");
+    expect(dueLabel("2026-11-19", almostMidnight, "en")).toBe("tomorrow");
   });
 });
 

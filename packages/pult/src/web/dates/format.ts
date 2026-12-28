@@ -1,76 +1,99 @@
 // TAS-1353: подписи вида «Сроки». Статусы и строки приходят из contract/rows,
 // здесь — только форматирование цен, сроков и длительности «как давно».
 import {
-  MONTHS_GENITIVE,
   SILENT_AFTER_MS,
   dateLabel,
   daysLabel,
-  pluralRu,
+  formatMoney,
   toDayNumber,
   type Check,
   type Incident,
+  type Locale,
   type PultState,
   type Resource,
   type Row,
 } from "../../contract/index";
+import { dictionaries } from "../../i18n";
 import {
   activeIncidentFor,
-  formatElapsed,
-  formatMoney,
   latestMeasurementFor,
   parseBreaksWithout,
 } from "../resource";
+import {
+  NBSP,
+  formatDecimal,
+  formatElapsed,
+  formatShortDuration,
+  shortDateLabel,
+  shortDateTimeLabel,
+} from "./labels";
 
-export { formatElapsed, formatMoney };
-
-export const NBSP = "\u00a0";
-
-const MONTHS_PATTERN = MONTHS_GENITIVE.join("|");
+export { formatMoney };
+export {
+  NBSP,
+  formatDecimal,
+  formatElapsed,
+  formatShortDuration,
+  shortDateLabel,
+  shortDateTimeLabel,
+};
 
 /** Неразрывный пробел между числом и единицей/месяцем — как в макете. */
-export function displayLabel(text: string): string {
-  return text
-    .replace(new RegExp(`(\\d) (?=(?:день|дня|дней|месяц|месяца|месяцев|%))`, "g"), `$1${NBSP}`)
-    .replace(new RegExp(`(\\d) (?=(?:${MONTHS_PATTERN})(?:\\s|,|$))`, "g"), `$1${NBSP}`)
+export function displayLabel(text: string, locale: Locale = "ru"): string {
+  const months = dictionaries[locale].dates.monthNames.join("|");
+  const units =
+    locale === "en" ? "day|days|month|months|%" : "день|дня|дней|месяц|месяца|месяцев|%";
+  let out = text
+    .replace(new RegExp(`(\\d) (?=(?:${units}))`, "g"), `$1${NBSP}`)
+    .replace(new RegExp(`(\\d) (?=(?:${months})(?:\\s|,|$))`, "g"), `$1${NBSP}`)
     .replace(/(\d) (?=20\d\d\b)/g, `$1${NBSP}`);
-}
-
-export function rowCaption(row: Row): string {
-  if (row.ownership === "other") return "чужой";
-  if (row.resourceKind === "balance") return "баланс";
-  if (row.price !== null && row.currency !== null && row.price > 0) {
-    return formatMoney(row.price, row.currency);
+  if (locale === "en") {
+    out = out.replace(new RegExp(`\\b(${months}) (?=\\d)`, "g"), `$1${NBSP}`);
   }
-  return `без${NBSP}цены`;
+  return out;
 }
 
-export function payVerb(row: Row): string {
-  if (row.resourceKind === "balance") return "Пополнить";
-  if (row.resourceKind === "domain") return "Продлить";
-  return "Оплатить";
+export function rowCaption(row: Row, locale: Locale = "ru"): string {
+  const m = dictionaries[locale].dates;
+  if (row.ownership === "other") return m.foreign;
+  if (row.resourceKind === "balance") return m.balance;
+  if (row.price !== null && row.currency !== null && row.price > 0) {
+    return formatMoney(row.price, row.currency, locale);
+  }
+  return m.noPrice;
 }
 
-export function resourceName(row: Row): string {
-  return row.kind === "disk" ? `Диск ${row.name}` : row.name;
+export function payVerb(row: Row, locale: Locale = "ru"): string {
+  const m = dictionaries[locale].dates;
+  if (row.resourceKind === "balance") return m.payBalance;
+  if (row.resourceKind === "domain") return m.payDomain;
+  return m.pay;
+}
+
+export function resourceName(row: Row, locale: Locale = "ru"): string {
+  const m = dictionaries[locale].dates;
+  return row.kind === "disk" ? m.diskPrefix(row.name) : row.name;
 }
 
 /** Иконка вида строки для строк сверх макета (домен, сертификат, служба). */
-export function rowKindIcon(row: Row): "globe" | "shield" | "wrench" | null {
+export function rowKindIcon(row: Row, locale: Locale = "ru"): "globe" | "shield" | "wrench" | null {
   if (row.kind === "domain") return "globe";
   if (row.kind === "certificate") return "shield";
-  if (row.kind === "resource" && row.label === "служба не работает") return "wrench";
+  if (row.kind === "resource" && row.label === dictionaries[locale].dates.serviceDown) {
+    return "wrench";
+  }
   return null;
 }
 
-/** Дата «сегодня» без дня недели: «18 ноября». */
-export function todayLabel(now: Date): string {
-  const full = dateLabel(now, now);
+/** Дата «сегодня» без дня недели: «18 ноября» / «November 18». */
+export function todayLabel(now: Date, locale: Locale = "ru"): string {
+  const full = dateLabel(now, now, locale);
   const head = full.split(",")[0] ?? full;
   return head.replace(/ /g, NBSP);
 }
 
-export function pluralServers(n: number): string {
-  return pluralRu(n, "сервер отвечает", "сервера отвечают", "серверов отвечают");
+export function pluralServers(n: number, locale: Locale = "ru"): string {
+  return dictionaries[locale].dates.serversAnswer(n);
 }
 
 function latestServerMeasurement(
@@ -184,16 +207,22 @@ export type BadRowView = {
 };
 
 /** Строка «Разобраться»: подпись, возраст для полосы и список того, что встало. */
-export function describeBadRow(row: Row, state: PultState, now: Date): BadRowView {
+export function describeBadRow(
+  row: Row,
+  state: PultState,
+  now: Date,
+  locale: Locale = "ru",
+): BadRowView {
+  const m = dictionaries[locale].dates;
   const resource = resourceForRow(row, state);
   const check = checkForRow(row, state);
   const incident =
-    row.kind === "resource" && row.label === "не отвечает"
+    row.kind === "resource" && row.label === m.notResponding
       ? activeServerIncident(row.resourceId, state, now)
       : undefined;
   const today = toDayNumber(now);
 
-  let say = displayLabel(row.label);
+  let say = displayLabel(row.label, locale);
   let days = 0;
 
   if (row.kind === "backup" && check) {
@@ -201,23 +230,29 @@ export function describeBadRow(row: Row, state: PultState, now: Date): BadRowVie
     if (row.status === "red") {
       if (age !== null) {
         days = age;
-        say = age >= 1 ? `не проходит ${displayLabel(daysLabel(age))}` : "не проходит";
+        say =
+          age >= 1
+            ? m.failingDays(displayLabel(daysLabel(age, locale), locale))
+            : m.failing;
       }
     } else if (check.manual) {
       if (age !== null) {
         days = age;
-        say = age >= 1 ? `вручную, ${displayLabel(daysLabel(age))} назад` : "вручную, сегодня";
+        say =
+          age >= 1
+            ? m.manualAgo(displayLabel(daysLabel(age, locale), locale))
+            : m.manualToday;
       }
     }
   } else if (incident) {
-    const elapsed = formatElapsed(incident.startedAt, now);
-    say = elapsed ? `не отвечает ${elapsed}` : displayLabel(row.label);
+    const elapsed = formatElapsed(incident.startedAt, now, locale);
+    say = elapsed ? `${m.notResponding}${locale === "en" ? " for" : ""} ${elapsed}` : displayLabel(row.label, locale);
   } else if (row.kind === "resource") {
     if (row.due !== null) {
       const dueDay = toDayNumber(row.due);
       if (dueDay < today) days = today - dueDay;
     }
-    if (row.label.startsWith("молчит") && days === 0) {
+    if (row.label.startsWith(m.silentPrefix) && days === 0) {
       const latest = latestMeasurementFor(row.resourceId, state.measurements ?? [], now.getTime());
       const measured = latest ? Date.parse(latest.measuredAt) : NaN;
       days = Number.isFinite(measured)
@@ -234,7 +269,7 @@ export function describeBadRow(row: Row, state: PultState, now: Date): BadRowVie
 
   return {
     row,
-    name: resourceName(row),
+    name: resourceName(row, locale),
     say,
     days,
     outage: incident !== undefined,

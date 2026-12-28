@@ -1,10 +1,38 @@
 import { occurrences, type DateInput } from "./dates.js";
-import type { Currency, Resource } from "./schema.js";
+import type { Currency, Locale, Resource } from "./schema.js";
+
+const NBSP = "\u00a0";
 
 export type Totals = {
   byCurrency: Record<Currency, number>;
   withoutPrice: number;
 };
+
+/**
+ * Цена с валютой. Русский вывод сохранён до символа (NBSP в разрядах и
+ * перед знаком валюты, запятая в дробной части); английский — запятая в
+ * разрядах, точка в дробной части, `$` перед числом, `₽`/`€` после.
+ */
+export function formatMoney(
+  value: number,
+  currency: Currency | string,
+  locale: Locale = "ru",
+): string {
+  const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+  const safe = Object.is(rounded, -0) ? 0 : rounded;
+  const negative = safe < 0;
+  const abs = Math.abs(safe);
+  const raw = Number.isInteger(abs) ? String(abs) : abs.toFixed(2);
+  const [whole = "0", fractional] = raw.split(".");
+  const grouping = locale === "en" ? "," : NBSP;
+  const decimal = locale === "en" ? "." : ",";
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, grouping);
+  const number = fractional ? `${grouped}${decimal}${fractional}` : grouped;
+  const signed = negative ? `-${number}` : number;
+  const symbol = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "RUB" ? "₽" : currency;
+  if (symbol === "$") return `${negative ? "-" : ""}$${number}`;
+  return `${signed}${NBSP}${symbol}`;
+}
 
 /**
  * Суммы по валютам и число ресурсов без цены. Чужие ресурсы и балансы

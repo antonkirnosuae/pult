@@ -1,4 +1,5 @@
 import net from "node:net";
+import { dictionaries, type Locale } from "../../i18n/index.js";
 
 export const RU_WHOIS_HOST = "whois.tcinet.ru";
 
@@ -7,6 +8,7 @@ export function fetchWhois(
   domain: string,
   host = RU_WHOIS_HOST,
   timeoutMs = 10_000,
+  locale: Locale = "ru",
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -25,7 +27,7 @@ export function fetchWhois(
       });
     };
     const timer = setTimeout(() => {
-      fail(new Error(`whois: таймаут ${timeoutMs} мс`));
+      fail(new Error(dictionaries[locale].errors.whoisTimeout(timeoutMs)));
     }, timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
 
@@ -49,13 +51,19 @@ export function fetchWhois(
 }
 
 /** RDAP-запрос для зон, у которых есть RDAP (не `.ru`). */
-export async function fetchRdap(domain: string, timeoutMs = 10_000): Promise<unknown> {
+export async function fetchRdap(
+  domain: string,
+  timeoutMs = 10_000,
+  locale: Locale = "ru",
+): Promise<unknown> {
   const response = await fetch(`https://rdap.org/domain/${encodeURIComponent(domain)}`, {
     // rdap.org за Cloudflare отвечает 403 на User-Agent: node по умолчанию.
     headers: { accept: "application/rdap+json", "user-agent": "pult-check/1.0" },
     redirect: "follow",
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!response.ok) throw new Error(`RDAP ответил HTTP ${response.status}`);
+  if (!response.ok) {
+    throw new Error(dictionaries[locale].errors.rdapHttpStatus(response.status));
+  }
   return (await response.json()) as unknown;
 }

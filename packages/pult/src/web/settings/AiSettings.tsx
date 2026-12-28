@@ -8,21 +8,34 @@ import {
   revokeMcpKey,
   type McpKey,
 } from "../connect";
-import { moscowDateParts, moscowTimeLabel } from "../../contract/index";
-import { shortDateLabel } from "../resource/derive";
+import { moscowDateParts, moscowTimeLabel, type Locale } from "../../contract/index";
+import { dictionaries, type Messages } from "../../i18n";
+import { useLocale, useT } from "../i18n";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import type { PultStateController } from "../state";
 import { AiConnectPanel } from "./AiConnectPanel";
+import { settingsShortDate } from "./format";
 
-export function mcpAccessLabel(access: McpKey["access"]): string {
-  return access === "write" ? "Читает и меняет" : "Только читает";
+export function mcpAccessLabel(
+  access: McpKey["access"],
+  messages: Messages = dictionaries.ru,
+): string {
+  return access === "write"
+    ? messages.settings.ai.accessWrite
+    : messages.settings.ai.accessRead;
 }
 
-export function mcpLastUsedLabel(lastUsedAt: string | null, nowIso: string): string {
-  if (!lastUsedAt) return "Ещё не подключался";
+export function mcpLastUsedLabel(
+  lastUsedAt: string | null,
+  nowIso: string,
+  messages: Messages = dictionaries.ru,
+  locale: Locale = "ru",
+): string {
+  const ai = messages.settings.ai;
+  if (!lastUsedAt) return ai.lastUsedNever;
   const time = moscowTimeLabel(lastUsedAt);
   const used = moscowDateParts(lastUsedAt);
-  if (!time || !used) return "Ещё не подключался";
+  if (!time || !used) return ai.lastUsedNever;
   const now = moscowDateParts(nowIso);
   if (
     now &&
@@ -30,14 +43,19 @@ export function mcpLastUsedLabel(lastUsedAt: string | null, nowIso: string): str
     used.month === now.month &&
     used.day === now.day
   ) {
-    return `Был сегодня в ${time}`;
+    return ai.lastUsedToday(time);
   }
-  const date = shortDateLabel(lastUsedAt, nowIso);
-  return date ? `Был ${date} в ${time}` : `Был в ${time}`;
+  const date = settingsShortDate(lastUsedAt, nowIso, messages, locale);
+  return date ? ai.lastUsedOn(date, time) : ai.lastUsedAt(time);
 }
 
-export function mcpKeySubtitle(key: McpKey, nowIso: string): string {
-  return `${mcpAccessLabel(key.access)}. ${mcpLastUsedLabel(key.lastUsedAt, nowIso)}`;
+export function mcpKeySubtitle(
+  key: McpKey,
+  nowIso: string,
+  messages: Messages = dictionaries.ru,
+  locale: Locale = "ru",
+): string {
+  return `${mcpAccessLabel(key.access, messages)}. ${mcpLastUsedLabel(key.lastUsedAt, nowIso, messages, locale)}`;
 }
 
 function mergeKeys(server: McpKey[], created: McpKey[]): McpKey[] {
@@ -55,6 +73,9 @@ export function AiSettingsSection({
   nowIso: string;
   openPanel?: (spec: PanelSpec, options?: PanelOpenOptions) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
+  const ai = t.settings.ai;
   const [keys, setKeys] = useState<McpKey[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -75,15 +96,15 @@ export function AiSettingsSection({
     const seq = ++loadSeqRef.current;
     setLoadError(null);
     try {
-      const list = await listMcpKeys((input, init) => controller.request(input, init));
+      const list = await listMcpKeys((input, init) => controller.request(input, init), t.connect);
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setKeys(mergeKeys(list, createdRef.current));
     } catch (cause) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setLoadError(mcpKeyErrorMessage(cause, "Не удалось загрузить ключи. Попробуйте ещё раз."));
+      setLoadError(mcpKeyErrorMessage(cause, ai.loadError));
       setKeys((current) => current ?? []);
     }
-  }, [controller]);
+  }, [ai.loadError, controller, t.connect]);
 
   useEffect(() => {
     void loadKeys();
@@ -102,25 +123,25 @@ export function AiSettingsSection({
     if (!openPanel) return;
     openPanel({
       variant: "set",
-      title: "Подключить ИИ",
+      title: ai.panelTitle,
       cover: true,
       content: (
         <AiConnectPanel controller={controller} onKeyCreated={rememberCreated} />
       ),
     });
-  }, [controller, openPanel, rememberCreated]);
+  }, [ai.panelTitle, controller, openPanel, rememberCreated]);
 
   const revoke = useCallback(
     async (key: McpKey) => {
       if (revokingRef.current) return;
       if (typeof window === "undefined" || typeof window.confirm !== "function") return;
-      const message = `Отозвать ключ «${key.name}»? ИИ с ним больше не сможет подключаться.`;
+      const message = ai.revokeConfirm(key.name);
       if (!window.confirm(message)) return;
       revokingRef.current = true;
       setRevokingId(key.id);
       setRevokeError(null);
       try {
-        await revokeMcpKey((input, init) => controller.request(input, init), key.id);
+        await revokeMcpKey((input, init) => controller.request(input, init), key.id, t.connect);
         if (!mountedRef.current) return;
         createdRef.current = createdRef.current.filter((item) => item.id !== key.id);
         setKeys((current) => (current ?? []).filter((item) => item.id !== key.id));
@@ -129,47 +150,45 @@ export function AiSettingsSection({
         if (cause instanceof McpKeyError && cause.status === 404) {
           createdRef.current = createdRef.current.filter((item) => item.id !== key.id);
           setKeys((current) => (current ?? []).filter((item) => item.id !== key.id));
-          setRevokeError("Ключ не найден — возможно, его уже отозвали.");
+          setRevokeError(ai.notFound);
         } else {
-          setRevokeError(
-            mcpKeyErrorMessage(cause, "Не удалось отозвать ключ. Попробуйте ещё раз."),
-          );
+          setRevokeError(mcpKeyErrorMessage(cause, ai.revokeError));
         }
       } finally {
         revokingRef.current = false;
         if (mountedRef.current) setRevokingId(null);
       }
     },
-    [controller],
+    [ai.notFound, ai.revokeError, ai.revokeConfirm, controller, t.connect],
   );
 
   return (
     <section className="settings-ai">
-      <h3>ИИ</h3>
+      <h3>{ai.heading}</h3>
       {loadError ? (
         <div className="note err" role="status">
           {loadError}{" "}
           <button className="pill" type="button" onClick={() => void loadKeys()}>
-            Повторить
+            {ai.retry}
           </button>
         </div>
       ) : null}
-      {keys === null ? <p className="note">Загрузка…</p> : null}
+      {keys === null ? <p className="note">{ai.loading}</p> : null}
       {keys?.map((key) => (
         <div className="ch rw2" key={key.id}>
           <span>
             {key.name}
-            <small>{mcpKeySubtitle(key, nowIso)}</small>
+            <small>{mcpKeySubtitle(key, nowIso, t, locale)}</small>
           </span>
           <button
             className="pill"
             type="button"
-            aria-label={`Отозвать ключ ${key.name}`}
+            aria-label={ai.revokeAria(key.name)}
             disabled={revokingId !== null}
             aria-busy={revokingId === key.id}
             onClick={() => void revoke(key)}
           >
-            Отозвать
+            {ai.revoke}
           </button>
         </div>
       ))}
@@ -179,7 +198,7 @@ export function AiSettingsSection({
         </p>
       ) : null}
       <button className="pill" type="button" onClick={openConnect}>
-        Подключить ИИ
+        {ai.connect}
       </button>
     </section>
   );

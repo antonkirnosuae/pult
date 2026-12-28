@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { loadRangeSchema } from "../contract/index.js";
 import { isoDate } from "../contract/schema.js";
+import { dictionaries, type Locale } from "../i18n/index.js";
 import { requireSession, spaceDbOf } from "./auth.js";
 import { listAlerts } from "./alerts.repo.js";
 import {
@@ -13,6 +14,13 @@ import {
 } from "./alerts.js";
 import { transaction } from "./db.js";
 import { getPersonBySub } from "./hub.js";
+import {
+  alertLocale,
+  localeFromAcceptLanguage,
+  localizeCheckError,
+  localizeDeliveryError,
+  localizeIncidentTitle,
+} from "./localize.js";
 import {
   createInvitation,
   INVITE_LABEL_MAX_LENGTH,
@@ -75,8 +83,79 @@ const inviteCreateSchema = z.preprocess(
   }),
 );
 
-function validationError(reply: FastifyReply, error: z.ZodError) {
-  return reply.code(400).send({ error: "validation", details: error.flatten() });
+function requestLocale(request: FastifyRequest): Locale {
+  return localeFromAcceptLanguage(request.headers["accept-language"]);
+}
+
+function hasCyrillic(text: string): boolean {
+  return /[а-яё]/i.test(text);
+}
+
+function localizeValidationIssue(issue: z.ZodIssue, locale: Locale): string {
+  const messages = dictionaries[locale].errors;
+  const field = typeof issue.path[0] === "string" ? issue.path[0] : "";
+  const raw = issue.message;
+  if (raw === "ожидается дата YYYY-MM-DD") return messages.invalidDate;
+  if (raw === "такой даты нет в календаре") return messages.noSuchDate;
+  if (raw === "некорректное смещение времени") return messages.invalidTimeOffset;
+  if (raw === "Адрес вебхука должен быть http(s) URL") return messages.webhookUrlInvalid;
+  if (issue.code === "invalid_string") {
+    if (issue.validation === "url" || /invalid url/i.test(raw)) {
+      if (field === "siteUrl") return messages.fieldSiteUrlInvalid;
+      if (field === "consoleUrl") return messages.fieldConsoleUrlInvalid;
+      return messages.fieldInvalidUrl;
+    }
+    if (issue.validation === "datetime") return messages.fieldInvalid;
+    return hasCyrillic(raw) ? (locale === "en" ? messages.fieldInvalid : raw) : messages.fieldInvalid;
+  }
+  if (issue.code === "too_small") {
+    return issue.type === "string" ? messages.fieldRequired : messages.fieldOutOfRange;
+  }
+  if (issue.code === "too_big" || issue.code === "not_finite") {
+    return messages.fieldOutOfRange;
+  }
+  if (issue.code === "invalid_type") {
+    return issue.received === "undefined" || issue.received === "null"
+      ? messages.fieldRequired
+      : messages.fieldInvalid;
+  }
+  if (issue.code === "invalid_enum_value" || issue.code === "invalid_literal") {
+    return messages.fieldInvalidValue;
+  }
+  if (issue.code === "invalid_union") {
+    for (const nested of issue.unionErrors.flatMap((unionError) => unionError.issues)) {
+      if (nested.code === "invalid_type" && nested.expected === "null") continue;
+      return localizeValidationIssue(nested, locale);
+    }
+    return messages.fieldInvalid;
+  }
+  if (hasCyrillic(raw)) return locale === "en" ? messages.fieldInvalid : raw;
+  return locale === "ru" ? messages.fieldInvalid : raw;
+}
+
+function localizeZodDetails(error: z.ZodError, locale: Locale): {
+  formErrors: string[];
+  fieldErrors: Record<string, string[]>;
+} {
+  const formErrors: string[] = [];
+  const fieldErrors: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const message = localizeValidationIssue(issue, locale);
+    const field = issue.path.length > 0 ? String(issue.path[0]) : null;
+    if (field === null) formErrors.push(message);
+    else {
+      const list = fieldErrors[field];
+      if (list) list.push(message);
+      else fieldErrors[field] = [message];
+    }
+  }
+  return { formErrors, fieldErrors };
+}
+
+function validationError(reply: FastifyReply, error: z.ZodError, locale: Locale) {
+  return reply
+    .code(400)
+    .send({ error: "validation", details: localizeZodDetails(error, locale) });
 }
 
 function isOwner(request: FastifyRequest): boolean {
@@ -94,6 +173,28 @@ function webhookSourceFor(request: FastifyRequest): "env" | "space" | null {
   return null;
 }
 
+/** Входящий вебхук Taskless: путь /api/hooks/tlhook_… (см. packages/api/src/rooms/bots.ts). */
+function isTasklessWebhookUrl(url: string): boolean {
+  try {
+    return /^\/api\/hooks\/tlhook_/.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Признак адреса Taskless для показа строки «Канал в Taskless» / «Свой адрес».
+ * Сам адрес наружу не отдаётся: только taskless | custom | null.
+ */
+function webhookKindFor(request: FastifyRequest): "taskless" | "custom" | null {
+  const url =
+    isOwner(request) && request.server.pultAlerts.webhookUrl !== null
+      ? request.server.pultAlerts.webhookUrl
+      : getWebhookUrl(spaceDbOf(request));
+  if (url === null) return null;
+  return isTasklessWebhookUrl(url) ? "taskless" : "custom";
+}
+
 function spaceIdOf(request: FastifyRequest): string | null {
   const sub = request.pultSession?.sub;
   if (!sub) return null;
@@ -106,14 +207,24 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
   api.addHook("onRequest", requireSession);
 
   api.get("/api/state", async (request) => {
+    const locale = requestLocale(request);
     const state = getState(spaceDbOf(request), api.pultNow(), api.pultAlerts.outages);
     const webhookSource = webhookSourceFor(request);
     return {
       ...state,
+      checks: state.checks.map((check) => ({
+        ...check,
+        lastError: localizeCheckError(check.lastError, locale),
+      })),
+      incidents: state.incidents.map((incident) => ({
+        ...incident,
+        title: localizeIncidentTitle(incident.title, locale),
+      })),
       settings: {
         ...state.settings,
         webhookConfigured: webhookSource !== null,
         webhookSource,
+        webhookKind: webhookKindFor(request),
       },
     };
   });
@@ -136,7 +247,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
   api.post("/api/invites", async (request, reply) => {
     if (!isOwner(request)) return reply.code(403).send({ error: "forbidden" });
     const parsed = inviteCreateSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const created = createInvitation(request.server.pultHub, {
       now: request.server.pultNow(),
       label: parsed.data.label ?? null,
@@ -175,7 +286,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
     const sub = request.pultSession?.sub;
     if (!sub) return reply.code(401).send({ error: "unauthorized" });
     const parsed = mcpKeyCreateSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const created = createMcpKey(request.server.pultHub, {
       sub,
       name: parsed.data.name,
@@ -186,7 +297,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
       return reply.code(409).send({
         error: "limit_reached",
         max: MAX_MCP_KEYS,
-        message: `Не больше ${MAX_MCP_KEYS} действующих ключей MCP. Отзовите лишний ключ.`,
+        message: dictionaries[requestLocale(request)].errors.mcpKeyLimit(MAX_MCP_KEYS),
       });
     }
     return reply.code(201).header("cache-control", "no-store").send({
@@ -211,7 +322,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
 
   api.post("/api/resources", async (request, reply) => {
     const parsed = resourceInputSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const db = spaceDbOf(request);
     const now = api.pultNow();
     const outcome = createResourceOutcome(db, parsed.data, now, { isOwner: isOwner(request) });
@@ -223,7 +334,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
         error: "limit_reached",
         limit: outcome.limit,
         max: outcome.max,
-        message: limitMessage(outcome.limit, outcome.max),
+        message: limitMessage(outcome.limit, outcome.max, requestLocale(request)),
       });
     }
     if (outcome.kind !== "created") {
@@ -234,7 +345,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
 
   api.patch<{ Params: { id: string } }>("/api/resources/:id", async (request, reply) => {
     const parsed = resourcePatchSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const id = request.params.id;
     if (parsed.data.id !== undefined && parsed.data.id !== id) {
       return reply.code(400).send({ error: "id_mismatch" });
@@ -245,13 +356,13 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
       isOwner: isOwner(request),
     });
     if (outcome.kind === "not_found") return reply.code(404).send({ error: "not_found" });
-    if (outcome.kind === "invalid") return validationError(reply, outcome.error);
+    if (outcome.kind === "invalid") return validationError(reply, outcome.error, requestLocale(request));
     if (outcome.kind === "limit") {
       return reply.code(409).send({
         error: "limit_reached",
         limit: outcome.limit,
         max: outcome.max,
-        message: limitMessage(outcome.limit, outcome.max),
+        message: limitMessage(outcome.limit, outcome.max, requestLocale(request)),
       });
     }
     if (outcome.kind !== "updated") {
@@ -272,7 +383,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
 
   api.post<{ Params: { id: string } }>("/api/resources/:id/paid", async (request, reply) => {
     const parsed = paidBodySchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const result = markResourcePaid(
       spaceDbOf(request),
       request.params.id,
@@ -318,7 +429,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
 
   api.put("/api/settings", async (request, reply) => {
     const parsed = settingsPatchSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const db = spaceDbOf(request);
     const hasWebhook = Object.prototype.hasOwnProperty.call(parsed.data, "webhookUrl");
     const webhookUrl = hasWebhook ? (parsed.data.webhookUrl ?? null) : undefined;
@@ -333,7 +444,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
         return next;
       });
     } catch (error) {
-      if (error instanceof z.ZodError) return validationError(reply, error);
+      if (error instanceof z.ZodError) return validationError(reply, error, requestLocale(request));
       throw error;
     }
     const changedKinds: AlertKind[] = ALERT_KINDS.filter(
@@ -347,6 +458,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
       ...merged,
       webhookConfigured: webhookSource !== null,
       webhookSource,
+      webhookKind: webhookKindFor(request),
     };
   });
 
@@ -391,7 +503,16 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
     return reply.code(204).send();
   });
 
-  api.get("/api/alerts", async (request) => ({ alerts: listAlerts(spaceDbOf(request), 200) }));
+  api.get("/api/alerts", async (request) => {
+    const locale = requestLocale(request);
+    return {
+      alerts: listAlerts(spaceDbOf(request), 200).map((alert) => ({
+        ...alert,
+        lastError: localizeDeliveryError(alert.lastError, locale),
+        emailLastError: localizeDeliveryError(alert.emailLastError, locale),
+      })),
+    };
+  });
 
   // Канал тревог один: вебхук из окружения (только у владельца) → Telegram →
   // вебхук пространства из настроек.
@@ -423,7 +544,12 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
         outages: ownerRuntime.outages,
       },
     });
-    const result = await sendTestAlert(runtime, api.pultNow());
+    const requestLoc = requestLocale(request);
+    const person = request.pultSession
+      ? getPersonBySub(request.server.pultHub, request.pultSession.sub)
+      : null;
+    const alertLoc = alertLocale(getSettings(db).locale, person?.locale ?? null);
+    const result = await sendTestAlert(runtime, api.pultNow(), alertLoc, requestLoc);
     if (result.ok) return { delivered: true, ok: true };
     return { delivered: false, ok: false, error: result.error };
   });
@@ -432,7 +558,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
 
   api.post("/api/projects", async (request, reply) => {
     const parsed = projectInputSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const db = spaceDbOf(request);
     const outcome = createProjectOutcome(db, parsed.data);
     if (outcome.kind === "conflict") {
@@ -446,7 +572,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
 
   api.patch<{ Params: { id: string } }>("/api/projects/:id", async (request, reply) => {
     const parsed = projectPatchSchema.safeParse(request.body);
-    if (!parsed.success) return validationError(reply, parsed.error);
+    if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
     const id = request.params.id;
     if (parsed.data.id !== undefined && parsed.data.id !== id) {
       return reply.code(400).send({ error: "id_mismatch" });
@@ -454,7 +580,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
     const db = spaceDbOf(request);
     const outcome = patchProjectOutcome(db, id, parsed.data);
     if (outcome.kind === "not_found") return reply.code(404).send({ error: "not_found" });
-    if (outcome.kind === "invalid") return validationError(reply, outcome.error);
+    if (outcome.kind === "invalid") return validationError(reply, outcome.error, requestLocale(request));
     if (outcome.kind !== "updated") {
       return reply.code(409).send({ error: "conflict" });
     }

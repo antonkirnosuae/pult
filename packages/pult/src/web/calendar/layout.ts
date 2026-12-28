@@ -2,6 +2,7 @@
 // десктопе (как в макете: недели, лейны, струны, подложки выходных) и
 // маленький месяц + список по дням на телефоне.
 import { dayOfMonth, fromDayNumber } from "../../contract/dates";
+import type { Locale } from "../../contract/index";
 import type { StrandSpec } from "../strandEngine";
 import { dayMonthLabel, type CalendarData, type CalendarItem } from "./model";
 
@@ -62,16 +63,28 @@ export type MonthGrid = {
   weeks: GridWeek[];
 };
 
-function dayCellLabel(d: number, col: number, A: number, B: number, T: number): string {
+function dayCellLabel(
+  d: number,
+  col: number,
+  A: number,
+  B: number,
+  T: number,
+  locale: Locale,
+): string {
   const out = d < A || d > B;
   const dom = dayOfMonth(d);
   if (d === T) return String(dom);
   if (!out && d !== A) return String(dom);
-  if (d === A || dom === 1 || col === 0) return dayMonthLabel(d);
+  if (d === A || dom === 1 || col === 0) return dayMonthLabel(d, locale);
   return String(dom);
 }
 
-export function buildMonthGrid(year: number, month: number, today?: number): MonthGrid {
+export function buildMonthGrid(
+  year: number,
+  month: number,
+  today?: number,
+  locale: Locale = "ru",
+): MonthGrid {
   const mo = month - 1;
   const A = Date.UTC(year, mo, 1) / DAY_MS;
   const B = Date.UTC(year, mo + 1, 0) / DAY_MS;
@@ -91,7 +104,7 @@ export function buildMonthGrid(year: number, month: number, today?: number): Mon
         inMonth: !out,
         weekday: i,
         isToday: d === T,
-        label: dayCellLabel(d, i, A, B, T),
+        label: dayCellLabel(d, i, A, B, T, locale),
       });
     }
     weeks.push({ start: w, days });
@@ -146,7 +159,7 @@ export function buildDesktopLayout(
 ): DesktopLayout {
   const C = compact;
   const { T, A, B } = data;
-  const grid = buildMonthGrid(data.year, data.month, T);
+  const grid = buildMonthGrid(data.year, data.month, T, data.locale ?? "ru");
   const L = C ? 24 : 60;
   const right = C ? viewport - PANEL_WIDTH : viewport;
   const CW = (right - L - (C ? 12 : 60)) / 7;
@@ -291,7 +304,7 @@ export type PhoneLayout = {
 
 export function buildPhoneLayout(data: CalendarData): PhoneLayout {
   const { A, B, T } = data;
-  const grid = buildMonthGrid(data.year, data.month, T);
+  const grid = buildMonthGrid(data.year, data.month, T, data.locale ?? "ru");
   const inMonth = (item: CalendarItem) => item.d >= A && item.d <= B;
   // Долгая проблема активна до сегодня: в текущем и прошедшем месяце она
   // видна, даже если началась раньше (с датой начала), а в будущем — нет.

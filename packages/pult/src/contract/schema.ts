@@ -28,6 +28,9 @@ export const isoDateTime = z
     "некорректное смещение времени",
   );
 
+export const localeSchema = z.enum(["ru", "en"]);
+export type Locale = z.infer<typeof localeSchema>;
+
 export const resourceKindSchema = z.enum(["server", "domain", "subscription", "balance", "other"]);
 export const resourcePeriodSchema = unknownable(z.enum(["month", "year", "none"]));
 export const resourcePaymentSchema = z.enum(["auto", "manual"]);
@@ -183,6 +186,8 @@ export const settingsSchema = z.object({
   thresholds: thresholdsSchema.default({}),
   alerts: alertSettingsSchema.default({}),
   showForeign: z.boolean().default(true),
+  // Явный выбор языка; null — по списку языков браузера/Accept-Language.
+  locale: localeSchema.nullable().default(null),
 });
 
 export type ResourceKind = z.infer<typeof resourceKindSchema>;
@@ -240,4 +245,5 @@ export type Settings = {
   thresholds: Thresholds;
   alerts: AlertSettings;
   showForeign: boolean;
+  locale: Locale | null;
 };

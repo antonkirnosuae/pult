@@ -1,3 +1,4 @@
+import type { Locale } from "../../i18n/index.js";
 import { safeRequest, type AddressCheck } from "../safeFetch.js";
 
 export type SiteProbeResult = {
@@ -13,6 +14,8 @@ export type SiteProbeOptions = {
   ca?: string;
   /** Подмена проверки адреса (только для тестов на местном сервере). */
   checkAddress?: AddressCheck;
+  /** Язык человекочитаемой ошибки; по умолчанию русский. */
+  locale?: Locale;
 };
 
 /** 5xx — неудача; 401, 403, переадресация и прочие ответы — удача. */
@@ -44,6 +47,7 @@ export async function probeSite(
       readBody: false,
       ...(options.ca !== undefined ? { ca: options.ca } : {}),
       ...(options.checkAddress !== undefined ? { checkAddress: options.checkAddress } : {}),
+      ...(options.locale !== undefined ? { locale: options.locale } : {}),
     });
     const status = response.status;
     const ok = isSuccessfulSiteStatus(status);

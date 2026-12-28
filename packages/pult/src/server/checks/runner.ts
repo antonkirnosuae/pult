@@ -1,4 +1,5 @@
 import { domainToASCII } from "node:url";
+import { dictionaries, type Locale } from "../../i18n/index.js";
 import { fitsPaymentDay } from "../../contract/dates.js";
 import type { Check, Incident, Resource } from "../../contract/schema.js";
 import { transaction, type PultDb } from "../db.js";
@@ -100,6 +101,8 @@ export type ChecksRunnerOptions = {
   siteTimeoutMs?: number;
   domainTimeoutMs?: number;
   domainIntervalMs?: number;
+  /** Язык сохраняемых человекочитаемых ошибок; по умолчанию русский. */
+  locale?: Locale;
   onError?: (error: unknown, context: string) => void;
 };
 
@@ -291,6 +294,7 @@ export class ChecksRunner {
   private readonly siteTimeoutMs: number;
   private readonly domainTimeoutMs: number;
   private readonly domainIntervalMs: number;
+  private readonly locale: Locale;
   private readonly onError: (error: unknown, context: string) => void;
   private readonly inFlight = new Set<string>();
 
@@ -298,13 +302,18 @@ export class ChecksRunner {
     this.db = options.db;
     this.spaceId = options.spaceId ?? "default";
     this.now = options.now ?? (() => new Date());
-    this.probe = options.probeSite ?? ((url, { timeoutMs }) => probeSite(url, { timeoutMs }));
+    this.probe =
+      options.probeSite ??
+      ((url, { timeoutMs }) => probeSite(url, { timeoutMs, locale: this.locale }));
     this.whois =
-      options.fetchWhois ?? ((domain, timeoutMs) => fetchWhois(domain, undefined, timeoutMs));
-    this.rdap = options.fetchRdap ?? ((domain, timeoutMs) => fetchRdap(domain, timeoutMs));
+      options.fetchWhois ??
+      ((domain, timeoutMs) => fetchWhois(domain, undefined, timeoutMs, this.locale));
+    this.rdap =
+      options.fetchRdap ?? ((domain, timeoutMs) => fetchRdap(domain, timeoutMs, this.locale));
     this.siteTimeoutMs = options.siteTimeoutMs ?? SITE_TIMEOUT_MS;
     this.domainTimeoutMs = options.domainTimeoutMs ?? DOMAIN_TIMEOUT_MS;
     this.domainIntervalMs = options.domainIntervalMs ?? DOMAIN_INTERVAL_MS;
+    this.locale = options.locale ?? "ru";
     this.onError = options.onError ?? (() => {});
   }
 
@@ -390,7 +399,11 @@ export class ChecksRunner {
       }
 
       const failures = (fresh.consecutiveFailures ?? 0) + 1;
-      const error = probe.error ?? (probe.status !== null ? `HTTP ${probe.status}` : "нет ответа");
+      const error =
+        probe.error ??
+        (probe.status !== null
+          ? `HTTP ${probe.status}`
+          : dictionaries[this.locale].errors.noResponse);
       upsertCheck(db, {
         ...fresh,
         lastErrorAt: nowIso,
@@ -450,16 +463,18 @@ export class ChecksRunner {
               this.whois(target, this.domainTimeoutMs),
             );
             paidUntil = parseWhoisPaidTill(text);
-            if (paidUntil === null) error = "whois: срок не найден в ответе";
+            if (paidUntil === null) error = dictionaries[this.locale].errors.whoisExpiryNotFound;
           } else {
             const data = await withNetworkSlot(this.spaceId, () =>
               this.rdap(target, this.domainTimeoutMs),
             );
             paidUntil = parseRdapExpiration(data);
-            if (paidUntil === null) error = "RDAP: срок не найден в ответе";
+            if (paidUntil === null) error = dictionaries[this.locale].errors.rdapExpiryNotFound;
           }
         } catch (caught) {
-          error = `${source}: ${messageOf(caught)}`;
+          const raw = messageOf(caught);
+          const prefix = `${source}: `;
+          error = raw.toLowerCase().startsWith(prefix) ? raw : `${prefix}${raw}`;
         }
         return this.applyDomainResult(resource, check.id, source, paidUntil, error);
       },
@@ -482,7 +497,11 @@ export class ChecksRunner {
       if (fresh === null) return { skipped: true };
 
       if (paidUntil === null) {
-        const message = error ?? `${source}: не удалось получить срок`;
+        const fallbackError =
+          source === "whois"
+            ? dictionaries[this.locale].errors.whoisExpiryUnavailable
+            : dictionaries[this.locale].errors.rdapExpiryUnavailable;
+        const message = error ?? fallbackError;
         upsertCheck(db, {
           ...fresh,
           lastErrorAt: nowIso,

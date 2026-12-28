@@ -3,7 +3,6 @@
 // (прогноз из `forecast` по mount). Ничего не считаем в вебе, кроме показа.
 import {
   LOAD_RANGES,
-  MONTHS_GENITIVE,
   daysLabel,
   moscowDateParts,
   moscowTimeLabel,
@@ -12,11 +11,14 @@ import {
   type LoadHistory,
   type LoadPoint,
   type LoadRange,
+  type Locale,
   type Measurement,
   type Resource,
 } from "../../contract/index";
+import { dictionaries } from "../../i18n";
 import type { PultStateResponse } from "../state";
-import { activeIncidentFor, formatElapsed, shortDateTimeLabel } from "../resource/derive";
+import { formatElapsed, shortDateTimeLabel } from "../dates/format";
+import { activeIncidentFor } from "../resource/derive";
 import { mostFilledDisk, resolveServerDisks, type ResolvedDisk } from "../resource/disks";
 import { visibleResources } from "../resources/model";
 
@@ -71,22 +73,24 @@ function parseNowIso(nowIso: string): Date {
   return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed;
 }
 
-function momentLabel(iso: string, nowIso: string): string | null {
+function momentLabel(iso: string, nowIso: string, locale: Locale): string | null {
+  const m = dictionaries[locale].load;
   const target = moscowDateParts(iso);
   const now = moscowDateParts(nowIso);
   if (target && now && target.year === now.year && target.month === now.month && target.day === now.day) {
     const time = moscowTimeLabel(iso);
-    return time ? `в ${time}` : null;
+    return time ? m.atTime(time) : null;
   }
-  const full = shortDateTimeLabel(iso, nowIso);
-  return full ? `в ${full}` : null;
+  const full = shortDateTimeLabel(iso, nowIso, locale);
+  return full ? m.atTime(full) : null;
 }
 
-function daysPhrase(days: number): string {
-  return daysLabel(days).replace(" ", LOAD_NBSP);
+function daysPhrase(days: number, locale: Locale): string {
+  return daysLabel(days, locale).replace(" ", LOAD_NBSP);
 }
 
-export function formatLoadPercent(value: number): string {
+export function formatLoadPercent(value: number, locale: Locale = "ru"): string {
+  if (locale === "en") return `${Math.round(value)}%`;
   return `${Math.round(value)}${LOAD_NBSP}%`;
 }
 
@@ -102,11 +106,13 @@ export function toneFor(
   return "green";
 }
 
-export function formatGb(value: number): string {
+export function formatGb(value: number, locale: Locale = "ru"): string {
+  const m = dictionaries[locale].load;
+  const decimal = locale === "en" ? "." : ",";
   if (value >= 1000) {
-    return `${(Math.round(value / 100) / 10).toFixed(1).replace(".", ",")}${LOAD_NBSP}ТБ`;
+    return `${(Math.round(value / 100) / 10).toFixed(1).replace(".", decimal)}${LOAD_NBSP}${m.tb}`;
   }
-  return `${Math.round(value)}${LOAD_NBSP}ГБ`;
+  return `${Math.round(value)}${LOAD_NBSP}${m.gb}`;
 }
 
 function forecastFor(
@@ -127,7 +133,9 @@ function rowFor(
   now: Date,
   nowMs: number,
   nowIso: string,
+  locale: Locale,
 ): LoadServerRow {
+  const m = dictionaries[locale].load;
   const resolved = resolveServerDisks(state.measurements, resource.id, nowMs);
   const measurement = resolved.latest;
   const latestTime = resolved.latestTime;
@@ -167,37 +175,37 @@ function rowFor(
   const forecast = primary ? forecastFor(history, resource.id, primary.mount) : null;
   const forecastDays = forecast && forecast.days !== null ? forecast.days : null;
   const forecastText =
-    forecastDays !== null ? `хватит на ${daysPhrase(forecastDays)}` : null;
+    forecastDays !== null ? m.lastsFor(daysPhrase(forecastDays, locale)) : null;
 
   const memoryWarn = memoryPercent !== null && memoryPercent >= 90;
   const diskWarn = primary?.known === true && primaryPercent !== null && primaryPercent >= 85;
   const warnings: string[] = [];
   if (memoryWarn && memoryPercent !== null) {
-    warnings.push(`память ${formatLoadPercent(memoryPercent)}`);
+    warnings.push(m.memoryWarning(formatLoadPercent(memoryPercent, locale)));
   }
   if (diskWarn && primaryPercent !== null) {
-    warnings.push(`занято ${formatLoadPercent(primaryPercent)}`);
+    warnings.push(m.diskUsed(formatLoadPercent(primaryPercent, locale)));
   }
 
   const incidentElapsed = incident
-    ? formatElapsed(incident.startedAt, now)
+    ? formatElapsed(incident.startedAt, now, locale)
     : null;
   const measuredAtText =
-    measurement !== null ? momentLabel(measurement.measuredAt, nowIso) : null;
+    measurement !== null ? momentLabel(measurement.measuredAt, nowIso, locale) : null;
 
   let reason = "";
   if (outage) {
-    reason = incidentElapsed ? `не отвечает ${incidentElapsed}` : "не отвечает";
+    reason = m.notResponding(incidentElapsed);
   } else if (!measurement) {
-    reason = "сборщик не подключён";
+    reason = m.collectorNotConnected;
   } else if (stale) {
-    reason = measuredAtText ? `последний замер ${measuredAtText}` : "последний замер";
+    reason = m.lastReading(measuredAtText);
   } else if (forecastText) {
     reason = forecastText;
   } else if (memoryWarn && memoryPercent !== null) {
-    reason = `память ${formatLoadPercent(memoryPercent)}`;
+    reason = m.memoryWarning(formatLoadPercent(memoryPercent, locale));
   } else if (diskWarn && primaryPercent !== null) {
-    reason = `занято ${formatLoadPercent(primaryPercent)}`;
+    reason = m.diskUsed(formatLoadPercent(primaryPercent, locale));
   }
 
   const reasonTone: "red" | "yellow" | null = outage
@@ -273,13 +281,14 @@ export function buildLoadRows(
   state: PultStateResponse,
   history: LoadHistory | null,
   nowOverride?: Date,
+  locale: Locale = "ru",
 ): LoadServerRow[] {
   const now = nowOverride ?? parseNowIso(state.now);
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
   const resources = visibleResources(state).filter((resource) => resource.kind === "server");
   return resources
-    .map((resource) => rowFor(state, resource, history, now, nowMs, nowIso))
+    .map((resource) => rowFor(state, resource, history, now, nowMs, nowIso, locale))
     .sort((a, b) => {
       const rank = statusRank(a) - statusRank(b);
       if (rank !== 0) return rank;
@@ -368,7 +377,13 @@ export function isBeforeFirstPoint(series: LoadSeries, fraction: number): boolea
 }
 
 /** Подпись времени под указателем. */
-export function loadAtLabel(range: LoadRange, nowMs: number, fraction: number, nowIso?: string): string {
+export function loadAtLabel(
+  range: LoadRange,
+  nowMs: number,
+  fraction: number,
+  nowIso?: string,
+  locale: Locale = "ru",
+): string {
   const config = LOAD_RANGES[range];
   const time = nowMs - config.durationMs * (1 - Math.max(0, Math.min(1, fraction)));
   const iso = new Date(time).toISOString();
@@ -376,15 +391,31 @@ export function loadAtLabel(range: LoadRange, nowMs: number, fraction: number, n
   if (range === "day") return moscowTimeLabel(iso) ?? "";
   const target = moscowDateParts(iso);
   if (!target) return "";
-  const month = MONTHS_GENITIVE[target.month - 1] ?? "";
-  const date = `${target.day}${LOAD_NBSP}${month}${target.year === moscowDateParts(now)?.year ? "" : ` ${target.year}`}`;
-  return `${date}, ${moscowTimeLabel(iso) ?? ""}`;
+  const tag = locale === "en" ? "en-US" : "ru-RU";
+  const date = new Intl.DateTimeFormat(tag, {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  })
+    .format(new Date(Date.UTC(target.year, target.month - 1, target.day)))
+    .replace(/ /g, LOAD_NBSP);
+  const sameYear = target.year === moscowDateParts(now)?.year;
+  const full =
+    sameYear
+      ? date
+      : locale === "en"
+        ? `${date}, ${target.year}`
+        : `${date} ${target.year}`;
+  return `${full}, ${moscowTimeLabel(iso) ?? ""}`;
 }
 
 /** Подпись дня недели по московской календарной дате (номер суток эпохи). */
-function weekdayLabel(dayNumber: number): string {
-  const weekdays = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
-  return weekdays[new Date(dayNumber * DAY_MS).getUTCDay()] ?? "";
+function weekdayLabel(dayNumber: number, locale: Locale): string {
+  const tag = locale === "en" ? "en-US" : "ru-RU";
+  return new Intl.DateTimeFormat(tag, {
+    weekday: "short",
+    timeZone: "UTC",
+  }).format(new Date(dayNumber * DAY_MS));
 }
 
 /** Оценка ширины подписи тика (12 px, system-ui), чтобы скрыть не влезающие у края. */
@@ -402,6 +433,7 @@ export function tickLabelWidth(label: string): number {
 export function loadTicks(
   range: LoadRange,
   nowMs: number,
+  locale: Locale = "ru",
 ): Array<{ fraction: number; label: string }> {
   const ticks: Array<{ fraction: number; label: string }> = [];
   const today = toDayNumber(new Date(nowMs));
@@ -426,7 +458,7 @@ export function loadTicks(
       if (time <= start || time >= nowMs) continue;
       ticks.push({
         fraction: (time - start) / duration,
-        label: weekdayLabel(dayNumber),
+        label: weekdayLabel(dayNumber, locale),
       });
     }
     return ticks;
@@ -435,9 +467,15 @@ export function loadTicks(
     const time = midnight(dayNumber);
     if (time <= start || time >= nowMs) continue;
     const date = new Date(dayNumber * DAY_MS);
+    const tag = locale === "en" ? "en-US" : "ru-RU";
+    const label = new Intl.DateTimeFormat(tag, {
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    }).format(date);
     ticks.push({
       fraction: (time - start) / duration,
-      label: `${date.getUTCDate()} ${MONTHS_GENITIVE[date.getUTCMonth()] ?? ""}`,
+      label,
     });
   }
   return ticks;

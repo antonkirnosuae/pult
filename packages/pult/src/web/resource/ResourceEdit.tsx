@@ -10,17 +10,19 @@ import {
   type ReactNode,
 } from "react";
 import {
-  MONTHS_GENITIVE,
   moscowDateParts,
   resourceOwnershipSchema,
   type Currency,
+  type Locale,
   type Resource,
   type ResourceKind,
   type ResourceOwnership,
   type ResourcePeriod,
 } from "../../contract/index";
+import { dictionaries, type ResourcesMessages } from "../../i18n/index";
 
 type ResourcePayment = "auto" | "manual";
+import { useLocale, useT } from "../i18n";
 import { Icon } from "../icons";
 import type { PultStateController, PultStateResponse } from "../state";
 import { usePanelToken } from "../panels";
@@ -51,22 +53,9 @@ export type ResourceEditEnv = {
   closePanel: (token?: number) => void;
   phone: boolean;
   initialState?: PultStateResponse | undefined;
+  locale?: Locale | undefined;
 };
 
-const MONTHS_NOMINATIVE = [
-  "Январь",
-  "Февраль",
-  "Март",
-  "Апрель",
-  "Май",
-  "Июнь",
-  "Июль",
-  "Август",
-  "Сентябрь",
-  "Октябрь",
-  "Ноябрь",
-  "Декабрь",
-] as const;
 const DAY_MS = 86_400_000;
 
 type Draft = {
@@ -91,17 +80,18 @@ type Draft = {
   balanceDailySpend: string;
 };
 
-function formatPriceInput(price: number | null | undefined): string {
+function formatPriceInput(price: number | null | undefined, locale: Locale = "ru"): string {
   if (price === null || price === undefined) return "";
-  const raw = Number.isInteger(price) ? String(price) : String(price).replace(".", ",");
+  const decimal = locale === "en" ? "." : ",";
+  const raw = Number.isInteger(price) ? String(price) : String(price).replace(".", decimal);
   const [whole = "0", fractional] = raw.split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
-  return fractional ? `${grouped},${fractional}` : grouped;
+  return fractional ? `${grouped}${decimal}${fractional}` : grouped;
 }
 
-function draftFromResource(resource: Resource): Draft {
+function draftFromResource(resource: Resource, locale: Locale = "ru"): Draft {
   return {
-    priceText: formatPriceInput(resource.price),
+    priceText: formatPriceInput(resource.price, locale),
     currency: resource.currency ?? null,
     period: resource.period ?? null,
     paidUntil: resource.paidUntil ?? null,
@@ -118,10 +108,10 @@ function draftFromResource(resource: Resource): Draft {
     breaksWithout: resource.breaksWithout ?? "",
     note: resource.note ?? "",
     quotaAccount: resource.quotaAccount ?? "",
-    balanceAmount: resource.balance ? formatPriceInput(resource.balance.amount) : "",
+    balanceAmount: resource.balance ? formatPriceInput(resource.balance.amount, locale) : "",
     balanceDailySpend:
       resource.balance && resource.balance.dailySpend !== null
-        ? formatPriceInput(resource.balance.dailySpend)
+        ? formatPriceInput(resource.balance.dailySpend, locale)
         : "",
   };
 }
@@ -159,18 +149,18 @@ function parseDecimal(value: string): number | null {
   return number;
 }
 
-function monthLabel(year: number, month: number): string {
-  return `${MONTHS_NOMINATIVE[month - 1]} ${year}`;
+function monthLabel(year: number, month: number, messages: ResourcesMessages): string {
+  return messages.dates.monthYear(month - 1, year);
 }
 
-function fullDateLabel(iso: string | null): string {
-  if (!iso) return "не указано";
+function fullDateLabel(iso: string | null, messages: ResourcesMessages): string {
+  if (!iso) return messages.dates.notSet;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) return iso;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  return `${day}${NBSP}${MONTHS_GENITIVE[month - 1]}${NBSP}${year}`;
+  return messages.dates.full(day, month - 1, year);
 }
 
 function dayNumber(year: number, month: number, day: number): number {
@@ -244,17 +234,19 @@ function buildPayload(
   initial: Draft,
   current: Resource | null,
   nowIso: string,
+  messages: ResourcesMessages,
 ): {
   payload: Record<string, unknown>;
   fieldErrors: Record<string, string>;
 } {
+  const errors = messages.edit.payloadErrors;
   const fieldErrors: Record<string, string> = {};
   const price = parseDecimal(draft.priceText);
-  if (Number.isNaN(price)) fieldErrors.price = "Цена должна быть числом";
+  if (Number.isNaN(price)) fieldErrors.price = errors.priceNumber;
   else if (price !== null && draft.currency === null) {
-    fieldErrors.currency = "Выберите валюту — без неё цена не сохранится";
+    fieldErrors.currency = errors.currencyRequired;
   }
-  if (!draft.name.trim()) fieldErrors.name = "Укажите название";
+  if (!draft.name.trim()) fieldErrors.name = errors.nameRequired;
   const changed = changedFields(plainFields(draft), plainFields(initial));
   // Создание всегда отправляет вид и имя; остальные поля — только если их
   // заполнили или поменяли относительно пустой формы.
@@ -268,13 +260,13 @@ function buildPayload(
   if (!amountChanged && !spendChanged) return { payload, fieldErrors };
   const balanceAmount = parseDecimal(draft.balanceAmount);
   const balanceDaily = parseDecimal(draft.balanceDailySpend);
-  if (Number.isNaN(balanceAmount)) fieldErrors.balanceAmount = "Остаток должен быть числом";
-  if (Number.isNaN(balanceDaily)) fieldErrors.balanceDailySpend = "Расход должен быть числом";
+  if (Number.isNaN(balanceAmount)) fieldErrors.balanceAmount = errors.balanceAmountNumber;
+  if (Number.isNaN(balanceDaily)) fieldErrors.balanceDailySpend = errors.balanceDailyNumber;
   if (draft.balanceAmount.trim() === "" && draft.balanceDailySpend.trim() === "") {
     payload.balance = null;
     return { payload, fieldErrors };
   }
-  if (balanceAmount === null) fieldErrors.balanceAmount = "Укажите остаток";
+  if (balanceAmount === null) fieldErrors.balanceAmount = errors.balanceAmountRequired;
   if (fieldErrors.balanceAmount || fieldErrors.balanceDailySpend) return { payload, fieldErrors };
   // Новый остаток записан сейчас и руками. Сменился только расход — остаток,
   // время и источник берём текущие, а не те, что были при открытии формы.
@@ -290,43 +282,42 @@ function draftSignature(draft: Draft): string {
   return JSON.stringify(draft);
 }
 
-const FIELD_ERROR_HINTS: Record<string, string> = {
-  name: "Укажите название ресурса",
-  kind: "Выберите вид ресурса",
-  hoster: "Проверьте хостера",
-  location: "Проверьте место",
-  consoleUrl: "Укажите ссылку в кабинет целиком, начиная с https://",
-  siteUrl: "Укажите адрес сайта целиком, начиная с https://",
-  price: "Цена должна быть неотрицательным числом",
-  currency: "Выберите валюту",
-  period: "Выберите период",
-  paidUntil: "Выберите дату в календаре",
-  payment: "Выберите способ оплаты",
-  ownership: "Выберите владение",
-  projectIds: "Проверьте выбранные проекты",
-  quotaAccount: "Проверьте аккаунт квоты",
-  balanceAmount: "Остаток должен быть неотрицательным числом",
-  balanceDailySpend: "Расход в день должен быть неотрицательным числом",
-};
-
 function hasCyrillic(text: string): boolean {
   return /[а-яё]/i.test(text);
 }
 
-function russianFieldError(field: string, raw: string): string {
-  if (hasCyrillic(raw)) return raw;
+function localizedFieldError(
+  field: string,
+  raw: string,
+  messages: ResourcesMessages,
+  locale: Locale,
+): string {
+  const hints = messages.edit.hints as Record<string, string>;
+  if (locale === "ru" && hasCyrillic(raw)) return raw;
   if ((field === "consoleUrl" || field === "siteUrl") && /url/i.test(raw)) {
-    return FIELD_ERROR_HINTS[field]!;
+    return hints[field]!;
   }
-  return FIELD_ERROR_HINTS[field] ?? "Проверьте поле и исправьте значение";
+  const hint = hints[field];
+  if (hint) return hint;
+  if (locale === "en" && raw && !hasCyrillic(raw)) return raw;
+  return messages.edit.fieldFallback;
 }
 
-function russianGeneralError(raw: string): string {
-  if (hasCyrillic(raw)) return raw;
-  return "Проверьте заполненные поля и исправьте ошибки.";
+function localizedGeneralError(
+  raw: string,
+  messages: ResourcesMessages,
+  locale: Locale,
+): string {
+  if (locale === "ru" && hasCyrillic(raw)) return raw;
+  if (locale === "en" && raw && !hasCyrillic(raw)) return raw;
+  return messages.edit.generalFallback;
 }
 
-function serverFieldErrors(payload: unknown): {
+function serverFieldErrors(
+  payload: unknown,
+  messages: ResourcesMessages,
+  locale: Locale,
+): {
   fieldErrors: Record<string, string>;
   general: string | null;
 } {
@@ -346,25 +337,25 @@ function serverFieldErrors(payload: unknown): {
             : typeof value === "string" && value
               ? value
               : "";
-        if (raw) fieldErrors[key] = russianFieldError(key, raw);
+        if (raw) fieldErrors[key] = localizedFieldError(key, raw, messages, locale);
       }
     }
     const formErrors = (details?.formErrors ?? object.formErrors) as unknown;
     if (Array.isArray(formErrors) && formErrors.length > 0) {
-      general = russianGeneralError(formErrors.map(String).join("; "));
+      general = localizedGeneralError(formErrors.map(String).join("; "), messages, locale);
     }
     if (fieldErrors.balance) {
       delete fieldErrors.balance;
-      general ??= "Сервер не принял баланс. Проверьте остаток и расход.";
+      general ??= messages.edit.balanceRejected;
     }
     if (!general && typeof object.error === "string" && object.error !== "validation") {
-      if (object.error === "not_found") general = "Ресурс не найден — возможно, его уже удалили.";
-      else if (object.error === "id_mismatch") general = "Нельзя сменить идентификатор ресурса.";
-      else if (Object.keys(fieldErrors).length === 0) general = "Сервер не принял изменения.";
+      if (object.error === "not_found") general = messages.edit.notFound;
+      else if (object.error === "id_mismatch") general = messages.edit.idMismatch;
+      else if (Object.keys(fieldErrors).length === 0) general = messages.edit.serverRejected;
     }
   }
   if (!general && Object.keys(fieldErrors).length === 0) {
-    general = "Не удалось сохранить. Попробуйте ещё раз.";
+    general = messages.edit.saveFailed;
   }
   return { fieldErrors, general };
 }
@@ -402,14 +393,6 @@ function Segmented<T extends string>({ label, value, options, onChange }: Segmen
   );
 }
 
-const KIND_OPTIONS: ReadonlyArray<readonly [ResourceKind, string]> = [
-  ["server", "Сервер"],
-  ["domain", "Домен"],
-  ["subscription", "Подписка"],
-  ["balance", "Баланс"],
-  ["other", "Другое"],
-];
-
 export function ResourceEditContent({
   resourceId,
   controller,
@@ -425,6 +408,9 @@ export function ResourceEditContent({
   submitHolder: SubmitHolder;
   autoFocusField?: "balanceDailySpend" | undefined;
 }): ReactNode {
+  const locale = useLocale();
+  const messages = useT().resources;
+  const editMessages = messages.edit;
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
@@ -440,7 +426,7 @@ export function ResourceEditContent({
     ? null
     : state?.resources.find((item) => item.id === editId) ?? null;
   const [draft, setDraft] = useState<Draft | null>(() =>
-    isCreate ? emptyDraft() : resource ? draftFromResource(resource) : null,
+    isCreate ? emptyDraft() : resource ? draftFromResource(resource, locale) : null,
   );
   const initialRef = useRef<Draft | null>(draft);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -477,11 +463,11 @@ export function ResourceEditContent({
 
   useEffect(() => {
     if (isCreate || draft || !resource) return;
-    const next = draftFromResource(resource);
+    const next = draftFromResource(resource, locale);
     initialRef.current = next;
     setDraft(next);
     setMonthView(monthFromIso(next.paidUntil, todayInMoscow(state?.now)));
-  }, [draft, isCreate, resource, state?.now]);
+  }, [draft, isCreate, locale, resource, state?.now]);
 
   useEffect(() => {
     if (autoFocusField !== "balanceDailySpend") return;
@@ -529,6 +515,7 @@ export function ResourceEditContent({
       initialRef.current ?? draftNow,
       isCreate ? null : resource,
       nowIso,
+      messages,
     );
     if (Object.keys(built.fieldErrors).length > 0) {
       setFieldErrors(built.fieldErrors);
@@ -563,9 +550,7 @@ export function ResourceEditContent({
         const reloaded = await controller.load();
         if (!reloaded) {
           setGeneralError(
-            retry.saved
-              ? "Ресурс уже добавлен, но не удалось обновить данные с сервера. Попробуйте обновить ещё раз."
-              : "Не удалось проверить, добавлен ли ресурс: нет связи. Введённые значения остались в форме.",
+            retry.saved ? editMessages.retryReloadAdded : editMessages.retryReloadCheck,
           );
           return;
         }
@@ -582,11 +567,11 @@ export function ResourceEditContent({
           // Введённое отличается от ушедшего в первом запросе: форму не
           // закрываем как успех, а переводим в правку найденного и шлём PATCH.
           setEditId(created.id);
-          const baseline = draftFromResource(created);
+          const baseline = draftFromResource(created, locale);
           initialRef.current = baseline;
           targetResource = created;
           creating = false;
-          const patchBuilt = buildPayload(draftNow, baseline, created, nowIso);
+          const patchBuilt = buildPayload(draftNow, baseline, created, nowIso, messages);
           if (Object.keys(patchBuilt.fieldErrors).length > 0) {
             setFieldErrors(patchBuilt.fieldErrors);
             setGeneralError(null);
@@ -629,9 +614,7 @@ export function ResourceEditContent({
           createRetryRef.current = { pending: pendingCreate, draftKey, saved: false };
         }
         setGeneralError(
-          isCreatingNow
-            ? "Не знаем, добавился ли ресурс. Нажмите ещё раз, мы проверим."
-            : "Не удалось сохранить: нет связи. Введённые значения остались в форме.",
+          isCreatingNow ? editMessages.createUnknown : editMessages.saveNetwork,
         );
         return;
       }
@@ -642,13 +625,13 @@ export function ResourceEditContent({
         payload = null;
       }
       if (response.status === 400) {
-        const parsed = serverFieldErrors(payload);
+        const parsed = serverFieldErrors(payload, messages, locale);
         setFieldErrors(parsed.fieldErrors);
         setGeneralError(parsed.general);
         return;
       }
       if (isCreatingNow && response.status === 409) {
-        setGeneralError("Такой ресурс уже есть");
+        setGeneralError(editMessages.conflict);
         return;
       }
       // Сессия истекла: об этом скажет плашка входа, форма ждёт.
@@ -661,12 +644,12 @@ export function ResourceEditContent({
         }
         setGeneralError(
           !isCreatingNow && response.status === 404
-            ? "Ресурс не найден — возможно, его уже удалили."
+            ? editMessages.notFound
             : isCreatingNow
               ? response.status >= 500
-                ? "Не знаем, добавился ли ресурс. Нажмите ещё раз, мы проверим."
-                : "Не удалось добавить ресурс. Введённые значения остались в форме."
-              : "Не удалось сохранить. Введённые значения остались в форме.",
+                ? editMessages.createUnknown
+                : editMessages.createFailed
+              : editMessages.saveValuesKept,
         );
         return;
       }
@@ -680,9 +663,7 @@ export function ResourceEditContent({
       guard.dirty = false;
       if (result === "reload_failed") {
         setGeneralError(
-          isCreatingNow
-            ? "Ресурс добавлен, но не удалось обновить данные с сервера. Попробуйте обновить ещё раз — повторно добавлять его не нужно."
-            : "Изменения сохранены, но не удалось обновить данные с сервера. Закройте правку и попробуйте обновить позже.",
+          isCreatingNow ? editMessages.createReloadFailed : editMessages.editReloadFailed,
         );
         return;
       }
@@ -702,7 +683,7 @@ export function ResourceEditContent({
   });
 
   if (!draft || (!isCreate && !resource)) {
-    return <p className="note">Ресурс не найден.</p>;
+    return <p className="note">{messages.notFound}</p>;
   }
 
   const update = (patch: Partial<Draft>) => {
@@ -730,9 +711,16 @@ export function ResourceEditContent({
     setMonthView({ year, month });
   };
   const periodOptions: Array<readonly ["month" | "year" | "none", string]> = [
-    ["month", "В месяц"],
-    ["year", "В год"],
-    ["none", "Нет"],
+    ["month", editMessages.periodOptions.month],
+    ["year", editMessages.periodOptions.year],
+    ["none", editMessages.periodOptions.none],
+  ];
+  const kindOptions: ReadonlyArray<readonly [ResourceKind, string]> = [
+    ["server", editMessages.kindOptions.server],
+    ["domain", editMessages.kindOptions.domain],
+    ["subscription", editMessages.kindOptions.subscription],
+    ["balance", editMessages.kindOptions.balance],
+    ["other", editMessages.kindOptions.other],
   ];
   const projects = state?.projects ?? [];
 
@@ -754,10 +742,10 @@ export function ResourceEditContent({
       ) : null}
 
       <label>
-        Цена
+        {editMessages.price}
         <input
           name="price"
-          aria-label="Цена"
+          aria-label={editMessages.price}
           inputMode="decimal"
           placeholder="0"
           value={draft.priceText}
@@ -767,7 +755,7 @@ export function ResourceEditContent({
       </label>
 
       <Segmented
-        label="Валюта"
+        label={editMessages.currency}
         value={draft.currency}
         options={[
           ["RUB", "₽"],
@@ -779,18 +767,18 @@ export function ResourceEditContent({
       <FieldError message={fieldErrors.currency} />
 
       <Segmented
-        label="Период"
+        label={editMessages.period}
         value={draft.period === "none" || draft.period === "month" || draft.period === "year" ? draft.period : null}
         options={periodOptions}
         onChange={(period) => update({ period })}
       />
 
       <Segmented
-        label="Как платится"
+        label={editMessages.payment}
         value={draft.payment}
         options={[
-          ["manual", "Плачу сам"],
-          ["auto", "Списывается само"],
+          ["manual", editMessages.paymentOptions.manual],
+          ["auto", editMessages.paymentOptions.auto],
         ] as const}
         onChange={(payment) => update({ payment })}
       />
@@ -798,16 +786,16 @@ export function ResourceEditContent({
       {draft.kind !== "balance" ? (
         <div className="cal">
           <div className="calh">
-            <span>Оплачен до</span>
-            <b>{fullDateLabel(draft.paidUntil)}</b>
+            <span>{editMessages.paidUntil}</span>
+            <b>{fullDateLabel(draft.paidUntil, messages)}</b>
           </div>
           <FieldError message={fieldErrors.paidUntil} />
           <div className="calt">
-            <button type="button" aria-label="Прошлый месяц" onClick={() => moveMonth(-1)}>
+            <button type="button" aria-label={editMessages.prevMonth} onClick={() => moveMonth(-1)}>
               <Icon name="chevron-left" />
             </button>
-            <span>{monthLabel(monthView.year, monthView.month)}</span>
-            <button type="button" aria-label="Следующий месяц" onClick={() => moveMonth(1)}>
+            <span>{monthLabel(monthView.year, monthView.month, messages)}</span>
+            <button type="button" aria-label={editMessages.nextMonth} onClick={() => moveMonth(1)}>
               <Icon name="chevron-right" />
             </button>
           </div>
@@ -819,14 +807,14 @@ export function ResourceEditContent({
                 monthView.month === currentMonth &&
                 cell.day === currentDay;
               const selected = draft.paidUntil === cell.iso;
-              const label = `${cell.day} ${MONTHS_GENITIVE[monthView.month - 1]}`;
+              const label = messages.dates.day(cell.day, monthView.month - 1);
               return (
                 <button
                   key={cell.iso}
                   type="button"
                   className={isToday ? "today" : undefined}
                   aria-pressed={selected}
-                  aria-label={selected ? `${label}, нажмите, чтобы убрать срок` : label}
+                  aria-label={selected ? messages.dates.dayClear(label) : label}
                   onClick={() =>
                     update({ paidUntil: selected ? null : cell.iso })
                   }
@@ -838,15 +826,15 @@ export function ResourceEditContent({
           </div>
         </div>
       ) : (
-        <p className="note">Срок баланса считается из остатка и расхода в день.</p>
+        <p className="note">{editMessages.balanceNote}</p>
       )}
 
       <div className="extra-fields">
       <label>
-        Название
+        {editMessages.name}
         <input
           name="name"
-          aria-label="Название"
+          aria-label={editMessages.name}
           value={draft.name}
           onChange={(event) => update({ name: event.target.value })}
         />
@@ -854,14 +842,14 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Вид
+        {editMessages.kind}
         <select
           name="kind"
-          aria-label="Вид"
+          aria-label={editMessages.kind}
           value={draft.kind}
           onChange={(event) => update({ kind: event.target.value as ResourceKind })}
         >
-          {KIND_OPTIONS.map(([value, title]) => (
+          {kindOptions.map(([value, title]) => (
             <option key={value} value={value}>
               {title}
             </option>
@@ -871,10 +859,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Хостер
+        {editMessages.hoster}
         <input
           name="hoster"
-          aria-label="Хостер"
+          aria-label={editMessages.hoster}
           value={draft.hoster}
           onChange={(event) => update({ hoster: event.target.value })}
         />
@@ -882,10 +870,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Место
+        {editMessages.location}
         <input
           name="location"
-          aria-label="Место"
+          aria-label={editMessages.location}
           value={draft.location}
           onChange={(event) => update({ location: event.target.value })}
         />
@@ -893,10 +881,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Ссылка в кабинет
+        {editMessages.consoleUrl}
         <input
           name="consoleUrl"
-          aria-label="Ссылка в кабинет"
+          aria-label={editMessages.consoleUrl}
           type="url"
           value={draft.consoleUrl}
           onChange={(event) => update({ consoleUrl: event.target.value })}
@@ -905,10 +893,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Адрес сайта
+        {editMessages.siteUrl}
         <input
           name="siteUrl"
-          aria-label="Адрес сайта"
+          aria-label={editMessages.siteUrl}
           type="url"
           value={draft.siteUrl}
           onChange={(event) => update({ siteUrl: event.target.value })}
@@ -923,22 +911,22 @@ export function ResourceEditContent({
         aria-checked={draft.required}
         onClick={() => update({ required: !draft.required })}
       >
-        <span>Обязательный ресурс</span>
+        <span>{editMessages.required}</span>
         <i />
       </button>
 
       <Segmented
-        label="Владение"
+        label={editMessages.ownership}
         value={draft.ownership}
         options={resourceOwnershipSchema.options.map((value) => [
           value,
-          value === "other" ? "Чужой" : "Свой",
+          value === "other" ? editMessages.ownershipOptions.other : editMessages.ownershipOptions.own,
         ] as const)}
         onChange={(ownership) => update({ ownership })}
       />
 
       <div className="fld">
-        Проекты
+        {editMessages.projects}
         <div className="checks">
           {projects.map((project) => (
             <label key={project.id} className="check">
@@ -963,10 +951,10 @@ export function ResourceEditContent({
       </div>
 
       <label>
-        Что встанет без него
+        {editMessages.breaksWithout}
         <textarea
           name="breaksWithout"
-          aria-label="Что встанет без него"
+          aria-label={editMessages.breaksWithout}
           rows={2}
           value={draft.breaksWithout}
           onChange={(event) => update({ breaksWithout: event.target.value })}
@@ -975,10 +963,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Заметка
+        {editMessages.note}
         <textarea
           name="note"
-          aria-label="Заметка"
+          aria-label={editMessages.note}
           rows={2}
           value={draft.note}
           onChange={(event) => update({ note: event.target.value })}
@@ -987,10 +975,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Аккаунт квоты
+        {editMessages.quotaAccount}
         <input
           name="quotaAccount"
-          aria-label="Аккаунт квоты"
+          aria-label={editMessages.quotaAccount}
           value={draft.quotaAccount}
           onChange={(event) => update({ quotaAccount: event.target.value })}
         />
@@ -998,10 +986,10 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Баланс: остаток
+        {editMessages.balanceAmount}
         <input
           name="balanceAmount"
-          aria-label="Баланс: остаток"
+          aria-label={editMessages.balanceAmount}
           inputMode="decimal"
           value={draft.balanceAmount}
           onChange={(event) => update({ balanceAmount: event.target.value })}
@@ -1010,11 +998,11 @@ export function ResourceEditContent({
       </label>
 
       <label>
-        Баланс: расход в день
+        {editMessages.balanceDailySpend}
         <input
           ref={dailySpendRef}
           name="balanceDailySpend"
-          aria-label="Баланс: расход в день"
+          aria-label={editMessages.balanceDailySpend}
           inputMode="decimal"
           value={draft.balanceDailySpend}
           onChange={(event) => update({ balanceDailySpend: event.target.value })}
@@ -1024,7 +1012,9 @@ export function ResourceEditContent({
 
       {!isCreate && resource?.balance && state ? (
         <p className="note">
-          Остаток записан {shortDateTimeLabel(resource.balance.recordedAt, state.now)}
+          {editMessages.balanceRecorded(
+            shortDateTimeLabel(resource.balance.recordedAt, state.now, locale),
+          )}
         </p>
       ) : null}
       </div>
@@ -1055,6 +1045,7 @@ function makeEditControls() {
   };
   const submitHolder: SubmitHolder = { current: null };
   const SaveButton = () => {
+    const saveLabel = useT().resources.actions.save;
     const saving = useSyncExternalStore(
       guard.subscribe,
       () => guard.saving,
@@ -1069,23 +1060,23 @@ function makeEditControls() {
       <button
         className="pill main wide"
         type="button"
-        aria-label="Сохранить"
+        aria-label={saveLabel}
         disabled={saving || blocked}
         aria-busy={saving}
         onClick={() => submitHolder.current?.()}
       >
-        Сохранить
+        {saveLabel}
       </button>
     );
   };
   return { guard, submitHolder, SaveButton };
 }
 
-function beforeEditClose(guard: EditGuard): boolean {
+function beforeEditClose(guard: EditGuard, messages: ResourcesMessages): boolean {
   if (guard.saving) return false;
   if (!guard.dirty) return true;
   if (typeof window === "undefined" || typeof window.confirm !== "function") return true;
-  return window.confirm("Закрыть без сохранения изменений?");
+  return window.confirm(messages.actions.closeConfirm);
 }
 
 export function openResourceEditPanel(
@@ -1096,12 +1087,14 @@ export function openResourceEditPanel(
   const state = env.controller.getSnapshot().data ?? env.initialState;
   const resource = state?.resources.find((item) => item.id === resourceId);
   if (!resource) return;
+  const locale = env.locale ?? "ru";
+  const messages = dictionaries[locale].resources;
   const { guard, submitHolder, SaveButton } = makeEditControls();
   const spec: PanelSpec = {
     variant: "edit",
-    title: "Цена и срок",
+    title: messages.edit.title,
     sub: resource.name || resource.id,
-    ariaLabel: `Изменить ${resource.name || resource.id}`,
+    ariaLabel: messages.edit.editLabel(resource.name || resource.id),
     content: (
       <ResourceEditContent
         resourceId={resourceId}
@@ -1114,7 +1107,7 @@ export function openResourceEditPanel(
       />
     ),
     footer: <SaveButton />,
-    beforeClose: () => beforeEditClose(guard),
+    beforeClose: () => beforeEditClose(guard, messages),
     isDirty: () => guard.dirty,
   };
   env.openPanel(spec, options.replace ? { replace: true } : undefined);
@@ -1126,12 +1119,14 @@ export function openResourceCreatePanel(
   options: { replace?: boolean } = {},
 ): void {
   const state = env.controller.getSnapshot().data ?? env.initialState;
+  const locale = env.locale ?? "ru";
+  const messages = dictionaries[locale].resources;
   const { guard, submitHolder, SaveButton } = makeEditControls();
   const spec: PanelSpec = {
     variant: "edit",
-    title: "Новый ресурс",
-    sub: "Ресурс",
-    ariaLabel: "Добавить ресурс",
+    title: messages.edit.createTitle,
+    sub: messages.edit.createSub,
+    ariaLabel: messages.edit.createLabel,
     content: (
       <ResourceEditContent
         resourceId={null}
@@ -1143,7 +1138,7 @@ export function openResourceCreatePanel(
       />
     ),
     footer: <SaveButton />,
-    beforeClose: () => beforeEditClose(guard),
+    beforeClose: () => beforeEditClose(guard, messages),
     isDirty: () => guard.dirty,
   };
   env.openPanel(spec, options.replace ? { replace: true } : undefined);

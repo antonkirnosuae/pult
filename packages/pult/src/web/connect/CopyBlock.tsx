@@ -3,13 +3,14 @@
 // человеку говорим «Скопируйте вручную».
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../icons";
+import { useT } from "../i18n";
 
 export type CopyBlockProps = {
   text: string;
   mono?: boolean;
   /** Подпись кнопки для скринридера, например «Скопировать команду». */
   ariaLabel?: string;
-  /** Видимый текст кнопки в покое; по умолчанию «Скопировать». */
+  /** Видимый текст кнопки в покое; по умолчанию из словаря. */
   buttonLabel?: string;
 };
 
@@ -46,8 +47,10 @@ export function CopyBlock({
   text,
   mono = false,
   ariaLabel,
-  buttonLabel = "Скопировать",
+  buttonLabel,
 }: CopyBlockProps) {
+  const t = useT();
+  const copyText = t.connect.copy;
   const [state, setState] = useState<"idle" | "copied" | "error">("idle");
   const textRef = useRef<HTMLParagraphElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -105,11 +108,11 @@ export function CopyBlock({
         onClick={() => void copy()}
       >
         <Icon name={state === "copied" ? "check" : "copy"} size={16} />
-        {state === "copied" ? "Скопировано" : buttonLabel}
+        {state === "copied" ? copyText.copied : (buttonLabel ?? copyText.copy)}
       </button>
       {state === "error" ? (
         <p className="note err cp-note" role="alert">
-          Скопируйте вручную
+          {copyText.copyManually}
         </p>
       ) : null}
     </div>

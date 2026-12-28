@@ -4,9 +4,14 @@ import https from "node:https";
 import net from "node:net";
 import type { LookupFunction } from "node:net";
 import type { TLSSocket } from "node:tls";
+import { dictionaries, type Locale } from "../i18n/index.js";
 
 /** Единый безопасный текст для человека: без IP, порта и пути. */
-export const BLOCKED_ADDRESS_MESSAGE = "Этот адрес внутренний, Пульт его не проверяет";
+export function blockedAddressMessage(locale: Locale = "ru"): string {
+  return dictionaries[locale].errors.blockedAddress;
+}
+
+export const BLOCKED_ADDRESS_MESSAGE = blockedAddressMessage("ru");
 
 export const MAX_REDIRECTS = 5;
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -29,12 +34,12 @@ export class SafeFetchError extends Error {
   }
 }
 
-function blockedAddressError(): SafeFetchError {
-  return new SafeFetchError("blocked_address", BLOCKED_ADDRESS_MESSAGE);
+function blockedAddressError(locale: Locale = "ru"): SafeFetchError {
+  return new SafeFetchError("blocked_address", blockedAddressMessage(locale));
 }
 
-function timeoutError(timeoutMs: number): SafeFetchError {
-  return new SafeFetchError("timeout", `таймаут ${timeoutMs} мс`);
+function timeoutError(timeoutMs: number, locale: Locale = "ru"): SafeFetchError {
+  return new SafeFetchError("timeout", dictionaries[locale].errors.timeout(timeoutMs));
 }
 
 function parseIpv4(input: string): number | null {
@@ -258,21 +263,22 @@ function isIpLiteral(hostname: string): boolean {
   return parseIpv4(address) !== null;
 }
 
-export function parseSafeUrl(value: string | URL, base?: string | URL): URL {
+export function parseSafeUrl(value: string | URL, base?: string | URL, locale: Locale = "ru"): URL {
+  const messages = dictionaries[locale].errors;
   let url: URL;
   try {
     url = value instanceof URL ? new URL(value.href) : new URL(value, base);
   } catch {
-    throw new SafeFetchError("invalid_url", "некорректный адрес");
+    throw new SafeFetchError("invalid_url", messages.invalidAddress);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new SafeFetchError("invalid_url", "разрешены только адреса http и https");
+    throw new SafeFetchError("invalid_url", messages.onlyHttp);
   }
   if (url.username !== "" || url.password !== "") {
-    throw new SafeFetchError("invalid_url", "логин и пароль в адресе запрещены");
+    throw new SafeFetchError("invalid_url", messages.credentialsNotAllowed);
   }
   if (url.hostname === "") {
-    throw new SafeFetchError("invalid_url", "некорректный адрес");
+    throw new SafeFetchError("invalid_url", messages.invalidAddress);
   }
   return url;
 }
@@ -286,7 +292,7 @@ const defaultResolver: AddressResolver = async (hostname) => {
   return results.map((result) => ({ address: result.address, family: result.family }));
 };
 
-function createPinnedLookup(addresses: readonly ResolvedAddress[]): LookupFunction {
+function createPinnedLookup(addresses: readonly ResolvedAddress[], locale: Locale = "ru"): LookupFunction {
   return ((hostname: string, options: dns.LookupOptions | ((...args: never[]) => void), callback?: (...args: unknown[]) => void) => {
     const cb = (typeof options === "function" ? options : callback) as (
       error: NodeJS.ErrnoException | null,
@@ -300,7 +306,9 @@ function createPinnedLookup(addresses: readonly ResolvedAddress[]): LookupFuncti
         ? addresses.filter((item) => item.family === family)
         : addresses;
     if (filtered.length === 0) {
-      const error = new Error(`не удалось разрешить ${hostname}`) as NodeJS.ErrnoException;
+      const error = new Error(
+        dictionaries[locale].errors.resolveFailed(hostname),
+      ) as NodeJS.ErrnoException;
       error.code = "ENOTFOUND";
       cb(error, "", 0);
       return;
@@ -319,15 +327,16 @@ async function resolveWithDeadline(
   hostname: string,
   deadline: number,
   totalTimeoutMs: number,
+  locale: Locale = "ru",
 ): Promise<ResolvedAddress[]> {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw timeoutError(totalTimeoutMs);
+  if (remaining <= 0) throw timeoutError(totalTimeoutMs, locale);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       resolver(hostname),
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(timeoutError(totalTimeoutMs)), remaining);
+        timer = setTimeout(() => reject(timeoutError(totalTimeoutMs, locale)), remaining);
         timer.unref?.();
       }),
     ]);
@@ -352,6 +361,8 @@ export type SafeRequestInit = {
   resolve?: AddressResolver;
   /** Подмена проверки адреса (тесты): true — адрес разрешён. */
   checkAddress?: AddressCheck;
+  /** Язык человекочитаемых сообщений об ошибках; по умолчанию русский. */
+  locale?: Locale;
 };
 
 export type SafeResponse = {
@@ -374,6 +385,7 @@ type OnceOptions = {
   signal?: AbortSignal;
   resolver: AddressResolver;
   checkAddress: AddressCheck;
+  locale: Locale;
 };
 
 function isRedirectStatus(status: number): boolean {
@@ -402,8 +414,9 @@ function requestOnce(options: OnceOptions): Promise<SafeResponse> {
         reject(error instanceof Error ? error : new Error(String(error)));
       });
     };
+    const messages = dictionaries[options.locale].errors;
     const onAbort = () => {
-      const error = new Error("операция отменена");
+      const error = new Error(messages.operationCancelled);
       error.name = "AbortError";
       request?.destroy(error);
       fail(error);
@@ -411,7 +424,7 @@ function requestOnce(options: OnceOptions): Promise<SafeResponse> {
 
     const remaining = options.deadline - Date.now();
     if (remaining <= 0) {
-      fail(timeoutError(options.totalTimeoutMs));
+      fail(timeoutError(options.totalTimeoutMs, options.locale));
       return;
     }
     if (options.signal !== undefined) {
@@ -422,7 +435,7 @@ function requestOnce(options: OnceOptions): Promise<SafeResponse> {
       options.signal.addEventListener("abort", onAbort, { once: true });
     }
     timer = setTimeout(() => {
-      const error = timeoutError(options.totalTimeoutMs);
+      const error = timeoutError(options.totalTimeoutMs, options.locale);
       request?.destroy(error);
       fail(error);
     }, remaining);
@@ -446,27 +459,30 @@ function requestOnce(options: OnceOptions): Promise<SafeResponse> {
         const hostname = unbracket(options.url.hostname);
         let pinnedLookup: LookupFunction | undefined;
         if (isIpLiteral(hostname)) {
-          if (!options.checkAddress(hostname)) throw blockedAddressError();
+          if (!options.checkAddress(hostname)) throw blockedAddressError(options.locale);
         } else {
           const addresses = await resolveWithDeadline(
             options.resolver,
             options.url.hostname,
             options.deadline,
             options.totalTimeoutMs,
+            options.locale,
           );
           if (settled) return;
           if (addresses.length === 0) {
-            const error = new Error(`не удалось разрешить ${options.url.hostname}`) as NodeJS.ErrnoException;
+            const error = new Error(
+              messages.resolveFailed(options.url.hostname),
+            ) as NodeJS.ErrnoException;
             error.code = "ENOTFOUND";
             throw error;
           }
           const pinned: ResolvedAddress[] = [];
           for (const entry of addresses) {
             const address = unbracket(entry.address);
-            if (!options.checkAddress(address)) throw blockedAddressError();
+            if (!options.checkAddress(address)) throw blockedAddressError(options.locale);
             pinned.push({ address, family: entry.family });
           }
-          pinnedLookup = createPinnedLookup(pinned);
+          pinnedLookup = createPinnedLookup(pinned, options.locale);
         }
         if (settled) return;
 
@@ -533,7 +549,7 @@ function requestOnce(options: OnceOptions): Promise<SafeResponse> {
           response.on("end", finishBody);
           response.on("error", (error) => fail(error));
           response.on("aborted", () => {
-            if (!settled) fail(new Error("соединение оборвано"));
+            if (!settled) fail(new Error(messages.connectionInterrupted));
           });
         };
 
@@ -547,7 +563,7 @@ function requestOnce(options: OnceOptions): Promise<SafeResponse> {
         });
         request.on("error", (error) => fail(error));
         request.on("close", () => {
-          if (!settled) fail(new Error("соединение закрыто без ответа"));
+          if (!settled) fail(new Error(messages.connectionClosed));
         });
         if (options.body !== undefined) request.end(options.body);
         else request.end();
@@ -573,14 +589,15 @@ export async function safeRequest(
   const maxBodyBytes = init.maxBodyBytes ?? MAX_BODY_BYTES;
   const resolver = init.resolve ?? defaultResolver;
   const checkAddress = init.checkAddress ?? isPublicAddress;
+  const locale = init.locale ?? "ru";
 
-  let url = parseSafeUrl(input);
+  let url = parseSafeUrl(input, undefined, locale);
   let method = (init.method ?? "GET").toUpperCase();
   const headers = { ...(init.headers ?? {}) };
   let body = init.body;
 
   for (let redirects = 0; ; redirects += 1) {
-    if (Date.now() >= deadline) throw timeoutError(timeoutMs);
+    if (Date.now() >= deadline) throw timeoutError(timeoutMs, locale);
     const response = await requestOnce({
       url,
       method,
@@ -594,15 +611,19 @@ export async function safeRequest(
       ...(init.signal !== undefined ? { signal: init.signal } : {}),
       resolver,
       checkAddress,
+      locale,
     });
     if (isRedirectStatus(response.status)) {
       const location = response.headers.location;
       const locationValue = Array.isArray(location) ? location[0] : location;
       if (typeof locationValue === "string" && locationValue !== "") {
         if (redirects >= maxRedirects) {
-          throw new SafeFetchError("too_many_redirects", "слишком много перенаправлений");
+          throw new SafeFetchError(
+            "too_many_redirects",
+            dictionaries[locale].errors.tooManyRedirects,
+          );
         }
-        url = parseSafeUrl(locationValue, url);
+        url = parseSafeUrl(locationValue, url, locale);
         if (
           response.status === 303 ||
           ((response.status === 301 || response.status === 302) && method !== "GET" && method !== "HEAD")
@@ -640,7 +661,14 @@ function normalizeHeaders(input: HeadersInit | undefined): Record<string, string
 
 export type SafeFetchExtraOptions = Pick<
   SafeRequestInit,
-  "checkAddress" | "resolve" | "timeoutMs" | "maxBodyBytes" | "maxRedirects" | "readBody" | "ca"
+  | "checkAddress"
+  | "resolve"
+  | "timeoutMs"
+  | "maxBodyBytes"
+  | "maxRedirects"
+  | "readBody"
+  | "ca"
+  | "locale"
 >;
 
 /** Fetch-совместимая обёртка над `safeRequest` для вебхуков. */
@@ -660,7 +688,12 @@ export async function safeFetch(
     if (typeof rawBody === "string") body = rawBody;
     else if (rawBody instanceof Uint8Array) body = rawBody;
     else if (rawBody instanceof URLSearchParams) body = rawBody.toString();
-    else throw new SafeFetchError("unsupported_body", "неподдерживаемое тело запроса");
+    else {
+      throw new SafeFetchError(
+        "unsupported_body",
+        dictionaries[safeOptions.locale ?? "ru"].errors.unsupportedBody,
+      );
+    }
   }
   const result = await safeRequest(rawUrl, {
     method,
@@ -675,6 +708,7 @@ export async function safeFetch(
     ...(safeOptions.resolve !== undefined ? { resolve: safeOptions.resolve } : {}),
     ...(safeOptions.checkAddress !== undefined ? { checkAddress: safeOptions.checkAddress } : {}),
     ...(safeOptions.ca !== undefined ? { ca: safeOptions.ca } : {}),
+    ...(safeOptions.locale !== undefined ? { locale: safeOptions.locale } : {}),
     ...(init.signal !== undefined && init.signal !== null ? { signal: init.signal } : {}),
   });
   const responseHeaders = new Headers();

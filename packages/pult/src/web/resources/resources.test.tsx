@@ -19,6 +19,7 @@ import { PultStateController, type PultStateResponse } from "../state";
 import { mockState } from "../dates/mockData";
 import { ResourcesView } from "./ResourcesView";
 import { buildResourcesModel } from "./model";
+import { I18nProvider } from "../i18n";
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -67,6 +68,7 @@ function baseState(overrides: Partial<PultStateResponse> = {}): PultStateRespons
         modelLimit: true,
       },
       showForeign: true,
+      locale: "ru",
     }),
     now: "2026-11-18T07:00:00.000Z",
     ...overrides,
@@ -94,6 +96,7 @@ function renderResources(
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>,
   strict = false,
   offlineSince: number | null = null,
+  locale: "ru" | "en" = "ru",
 ) {
   const controller = new PultStateController({
     fetchImpl: fetchImpl ?? (async () => jsonResponse(200, state)),
@@ -132,13 +135,15 @@ function renderResources(
     );
   }
   const tree = (
-    <PanelProvider phone={false}>
-      <div data-board className="board desktop">
-        <div className="host">
-          <Body />
+    <I18nProvider locale={locale}>
+      <PanelProvider phone={false}>
+        <div data-board className="board desktop">
+          <div className="host">
+            <Body />
+          </div>
         </div>
-      </div>
-    </PanelProvider>
+      </PanelProvider>
+    </I18nProvider>
   );
   const result = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
   return { ...result, controller, getPanels: () => panelsApi! };
@@ -1096,5 +1101,91 @@ describe("правки после потерянного создания", () =
     await waitFor(() => {
       expect(controller.getSnapshot().data?.resources[0]?.price).toBe(200);
     });
+  });
+});
+
+
+function cyrillicInResources(root: ParentNode): string[] {
+  const bad: string[] = [];
+  const text = root.textContent ?? "";
+  if (/[а-яё]/i.test(text)) bad.push(`text: ${text}`);
+  for (const element of root.querySelectorAll("[aria-label], [title], [placeholder]")) {
+    for (const attr of ["aria-label", "title", "placeholder"]) {
+      const value = element.getAttribute(attr);
+      if (value && /[а-яё]/i.test(value)) bad.push(`${attr}: ${value}`);
+    }
+  }
+  return bad;
+}
+
+describe("английский язык: список и модель ресурсов", () => {
+  it("английская модель: группы, подписи, сроки и даты", () => {
+    const base = baseState();
+    const state = baseState({
+      settings: { ...base.settings, locale: "en" },
+      resources: [
+        resource({
+          id: "srv",
+          name: "prod",
+          price: 100,
+          currency: "RUB",
+          period: "month",
+          paidUntil: "2026-11-21",
+        }),
+        resource({ id: "alien", name: "alien", ownership: "other" }),
+        resource({ id: "free", name: "free", period: "none" }),
+        resource({ id: "none", name: "none" }),
+      ],
+    });
+    const model = buildResourcesModel(state, "", new Date(state.now), "en");
+    expect(model.groups.map((group) => [group.title, group.items.length])).toEqual([
+      ["Servers", 4],
+    ]);
+    const items = model.groups[0]!.items;
+    const byName = (name: string) => items.find((item) => item.resource.name === name)!;
+    expect(byName("prod").dueText).toBe("in 3 days");
+    expect(byName("prod").dateText).toBe("November 21, Saturday");
+    expect(byName("alien").caption).toBe("someone else's");
+    expect(byName("free").caption).toBe("no payment");
+    expect(byName("none").caption).toBe("no due date");
+  });
+
+  it("список ресурсов на английском без русских букв", () => {
+    const base = baseState();
+    const state = baseState({
+      settings: { ...base.settings, locale: "en" },
+      projects: [{ id: "p", name: "Taskless", order: 0 }],
+      resources: [
+        resource({
+          id: "srv",
+          name: "prod-server",
+          hoster: "Hetzner",
+          projectIds: ["p"],
+        }),
+      ],
+    });
+    const { container } = renderResources(
+      state,
+      undefined,
+      false,
+      Date.parse("2026-11-18T09:40:00.000Z"),
+      "en",
+    );
+    expect(container.querySelector("header.top h1")?.textContent).toBe("Resources 1");
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Add/ })).toBeTruthy();
+    const search = screen.getByLabelText("Search resources") as HTMLInputElement;
+    expect(search.placeholder).toBe("Search");
+    expect(screen.getByRole("status").textContent).toBe("No connection since 12:40");
+    const sum = container.querySelector(".sum")?.textContent?.replace(/\u00a0/g, " ");
+    expect(sum).toContain("Monthly");
+    expect(sum).toContain("without price 1");
+    expect(container.querySelector(".groups h2")?.textContent).toBe("Servers 1");
+    expect(container.querySelector(".li")?.textContent).toContain("no due date");
+    expect(cyrillicInResources(container)).toEqual([]);
+
+    fireEvent.change(search, { target: { value: "nothing" } });
+    expect(container.querySelector(".none")?.textContent).toBe("Nothing found");
+    expect(cyrillicInResources(container)).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { rows, type Resource } from "../../contract/index";
 import { daysLabel, toDayNumber } from "../../contract/dates";
 import type { PultStateResponse } from "../state";
+import { useLocale, useT } from "../i18n";
 
 export function CheckPanelContent({
   checkId,
@@ -12,10 +13,13 @@ export function CheckPanelContent({
   checkId: string;
   state: PultStateResponse;
 }) {
+  const t = useT();
+  const locale = useLocale();
+  const m = t.calendar;
   const check = (state.checks ?? []).find((candidate) => candidate.id === checkId);
-  if (!check) return <p className="note">Проверка не найдена.</p>;
+  if (!check) return <p className="note">{m.checkNotFound}</p>;
   const now = new Date(state.now);
-  const row = rows(state, state.settings, now).find(
+  const row = rows(state, state.settings, now, locale).find(
     (candidate) => candidate.id === `backup:${check.id}`,
   );
   const failedFrom = check.lastSuccessAt ?? check.lastErrorAt;
@@ -25,14 +29,16 @@ export function CheckPanelContent({
   const title =
     tone === "red"
       ? days >= 1
-        ? `Не проходит ${daysLabel(days)}`
-        : "Не проходит"
+        ? m.checkFailingDays(daysLabel(days, locale))
+        : m.checkFailing
       : check.manual && check.lastSuccessAt
         ? (() => {
             const days = Math.max(0, toDayNumber(now) - toDayNumber(check.lastSuccessAt));
-            return days >= 1 ? `Вручную, ${daysLabel(days)} назад` : "Вручную, сегодня";
+            return days >= 1
+              ? m.checkManualDays(daysLabel(days, locale))
+              : m.checkManualToday;
           })()
-        : "Копии нет по расписанию";
+        : m.checkNotScheduled;
   return (
     <section className="when" style={{ "--tone": `var(--${tone})` } as CSSProperties}>
       <b>{title}</b>
@@ -47,7 +53,8 @@ export function ResourceListPanel({
   resources: Resource[];
   onOpen: (resource: Resource) => void;
 }) {
-  if (resources.length === 0) return <p className="note">Ничего нет.</p>;
+  const t = useT();
+  if (resources.length === 0) return <p className="note">{t.calendar.nothing}</p>;
   return (
     <>
       {resources.map((resource) => (

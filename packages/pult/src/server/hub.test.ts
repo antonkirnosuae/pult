@@ -174,6 +174,68 @@ describe("server/hub", () => {
     hub.close();
   });
 
+  it("база hub прежней схемы v4 открывается после обновления: люди, сессии и ключи на месте, язык пустой", () => {
+    const file = join(tempDir(), "hub.sqlite");
+    const legacy = new DatabaseSync(file);
+    legacy.exec("PRAGMA journal_mode = WAL");
+    for (const migration of HUB_MIGRATIONS.filter((item) => item.version <= 4)) {
+      legacy.exec(migration.sql);
+    }
+    legacy.exec("PRAGMA user_version = 4");
+    legacy
+      .prepare("INSERT INTO people (sub, name, space_id, created_at) VALUES (?, ?, ?, ?)")
+      .run("old-sub", "Old Person", "sp_old", NOW.toISOString());
+    legacy
+      .prepare(
+        "INSERT INTO sessions (id, sub, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(
+        "old-session",
+        "old-sub",
+        "Old Person",
+        new Date(NOW.getTime() - 60_000).toISOString(),
+        new Date(NOW.getTime() + 86_400_000).toISOString(),
+      );
+    legacy
+      .prepare(
+        `INSERT INTO mcp_keys (id, sub, token_hash, name, access, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run("old-key", "old-sub", "hash-old", "Old key", "write", NOW.toISOString());
+    legacy.close();
+
+    const hub = openHubDb(file);
+    expect(
+      (hub.raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
+    ).toBe(CURRENT_HUB_SCHEMA_VERSION);
+    expect(getPersonBySub(hub, "old-sub")).toMatchObject({
+      sub: "old-sub",
+      name: "Old Person",
+      spaceId: "sp_old",
+      locale: null,
+    });
+    expect(
+      hub.raw.prepare("SELECT locale FROM people WHERE sub = ?").get("old-sub"),
+    ).toEqual({ locale: null });
+    expect(getHubSession(hub, "old-session", NOW)).toMatchObject({
+      id: "old-session",
+      sub: "old-sub",
+      name: "Old Person",
+    });
+    expect(
+      hub.raw.prepare("SELECT id, sub, token_hash, name, access FROM mcp_keys").all(),
+    ).toEqual([
+      {
+        id: "old-key",
+        sub: "old-sub",
+        token_hash: "hash-old",
+        name: "Old key",
+        access: "write",
+      },
+    ]);
+    hub.close();
+  });
+
   it("база hub новее программы не открывается", () => {
     const dir = tempDir();
     const file = join(dir, "hub.sqlite");

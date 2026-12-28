@@ -16,7 +16,14 @@ import { useResourcePanels } from "../resource/useResourcePanels";
 import type { PultStateResponse } from "../state";
 import { LoadChart, LoadTicks, ProbeTime } from "./charts";
 import { useLoadAutoRefresh, useLoadOptional } from "./context";
-import { LoadController, LOAD_RANGE_LABELS } from "./controller";
+import {
+  LoadController,
+  loadRangeLabels,
+  localizedLoadError,
+} from "./controller";
+import { useLocale, useT } from "../i18n";
+import { formatDecimal } from "../dates/format";
+import type { Locale } from "../../contract/index";
 import {
   buildLoadRows,
   formatGb,
@@ -46,19 +53,19 @@ function useLoadValue() {
   return { controller, snapshot };
 }
 
-function percentText(value: number | null): string {
-  return value === null ? "" : formatLoadPercent(value);
+function percentText(value: number | null, locale: Locale): string {
+  return value === null ? "" : formatLoadPercent(value, locale);
 }
 
 function rowSize(row: LoadServerRow): "big2" | "mid2" {
   return row.hot || row.outage ? "big2" : "mid2";
 }
 
-function freeText(row: LoadServerRow): string | null {
+function freeText(row: LoadServerRow, locale: Locale, m: ReturnType<typeof useT>["load"]): string | null {
   if (row.outage || !row.measurement) return null;
-  if (row.freeGb !== null) return formatGb(row.freeGb);
-  if (row.leftPercent !== null) return formatLoadPercent(row.leftPercent);
-  return "нет данных";
+  if (row.freeGb !== null) return formatGb(row.freeGb, locale);
+  if (row.leftPercent !== null) return formatLoadPercent(row.leftPercent, locale);
+  return m.noData;
 }
 
 function DesktopRow({
@@ -70,13 +77,15 @@ function DesktopRow({
   compact: boolean;
   onOpen: (id: string) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
   const W = compact ? 2.5 : 4.1;
   const size = rowSize(row);
   const liveData = row.measurement !== null && !row.outage;
   const barPx = liveData && row.leftPercent !== null ? Math.max(3, row.leftPercent) * W : 0;
   const fs = size === "big2" ? 22 : 16;
   const inner = barPx >= row.name.length * fs * 0.55 + 30;
-  const free = freeText(row);
+  const free = freeText(row, locale, t.load);
   const mount =
     row.primary && row.primary.mount !== "/" && row.measurement ? row.primary.mount : null;
   const barTone =
@@ -125,9 +134,9 @@ function DesktopRow({
         {compact ? null : (
           <span className="nums">
             <span className={(row.memoryPercent ?? 0) >= 90 ? "y" : undefined}>
-              {liveData ? percentText(row.memoryPercent) : ""}
+              {liveData ? percentText(row.memoryPercent, locale) : ""}
             </span>
-            <span>{liveData ? percentText(row.cpuPercent) : ""}</span>
+            <span>{liveData ? percentText(row.cpuPercent, locale) : ""}</span>
           </span>
         )}
       </button>
@@ -142,6 +151,7 @@ function OffRow({
   row: LoadServerRow;
   onOpen: (id: string) => void;
 }) {
+  const t = useT();
   return (
     <div className="lr off">
       <button className="hit" type="button" onClick={() => onOpen(row.id)}>
@@ -153,7 +163,7 @@ function OffRow({
       {row.canConnect ? (
         <button className="pill act" type="button" onClick={() => onOpen(row.id)}>
           <Icon name="plus" size={16} />
-          Подключить
+          {t.load.connect}
         </button>
       ) : null}
     </div>
@@ -175,6 +185,8 @@ function PhoneRow({
   nowMs: number;
   onOpen: (id: string) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
   if (row.status === "nodata") {
     return (
       <div className="ph off">
@@ -187,7 +199,7 @@ function PhoneRow({
         {row.canConnect ? (
           <button className="pill act" type="button" onClick={() => onOpen(row.id)}>
             <Icon name="plus" size={16} />
-            Подключить
+            {t.load.connect}
           </button>
         ) : null}
       </div>
@@ -196,21 +208,21 @@ function PhoneRow({
   const liveData = row.measurement !== null && !row.outage;
   const value =
     metric === "disk"
-      ? freeText(row) ?? ""
+      ? freeText(row, locale, t.load) ?? ""
       : row.outage || row.measurement === null
         ? ""
         : metric === "mem"
-          ? percentText(row.memoryPercent)
-          : percentText(row.cpuPercent);
+          ? percentText(row.memoryPercent, locale)
+          : percentText(row.cpuPercent, locale);
   const memoryText =
     row.memoryUsedGb !== null && row.memoryTotalGb !== null
-      ? `${String(Math.round(row.memoryUsedGb * 10) / 10).replace(".", ",")} из ${formatGb(row.memoryTotalGb)}`
+      ? `${formatDecimal(row.memoryUsedGb, locale)} ${t.load.of(formatGb(row.memoryTotalGb, locale))}`
       : null;
   const metricDetail =
     metric === "mem"
       ? memoryText
       : metric === "disk" && row.primary?.totalGb != null
-        ? `из ${formatGb(row.primary.totalGb)}`
+        ? t.load.of(formatGb(row.primary.totalGb, locale))
         : "";
   const mountPrefix =
     metric === "disk" && row.primary && row.primary.mount !== "/"
@@ -284,6 +296,8 @@ function PhoneRow({
 }
 
 export function LoadView({ state, phone, compact }: LoadViewProps) {
+  const t = useT();
+  const locale = useLocale();
   const { controller, snapshot } = useLoadValue();
   const { openResource } = useResourcePanels();
   const openLoadResource = (id: string) =>
@@ -302,8 +316,8 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
   useLoadAutoRefresh(controller, true);
 
   const rows = useMemo(
-    () => buildLoadRows(state, history, now),
-    [state, history, now],
+    () => buildLoadRows(state, history, now, locale),
+    [state, history, now, locale],
   );
   const onRows = rows.filter((row) => row.status !== "nodata");
   const offRows = rows.filter((row) => row.status === "nodata");
@@ -317,8 +331,8 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
   };
 
   const periodButtons = (
-    <div className="seg rg" role="group" aria-label="Период">
-      {LOAD_RANGE_LABELS.map(([value, label]) => (
+    <div className="seg rg" role="group" aria-label={t.load.periodAria}>
+      {loadRangeLabels(t.load).map(([value, label]) => (
         <button
           key={value}
           type="button"
@@ -331,35 +345,36 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
     </div>
   );
 
-  const errorNote = snapshot.error ? (
+  const errorText = localizedLoadError(snapshot, t.load);
+  const errorNote = errorText ? (
     <p className="note err load-err" role="alert">
-      {snapshot.error}{" "}
+      {errorText}{" "}
       <button className="pill" type="button" onClick={() => void controller.retry()}>
-        Повторить
+        {t.load.retry}
       </button>
     </p>
   ) : null;
   const loadingNote =
     snapshot.loading && !history ? (
       <p className="note load-loading" role="status">
-        Загружаем историю нагрузки…
+        {t.load.loadingHistory}
       </p>
     ) : null;
 
   if (phone) {
     const metrics: ReadonlyArray<readonly [LoadMetric, string]> = [
-      ["disk", "Место"],
-      ["mem", "Память"],
-      ["cpu", "Процессор"],
+      ["disk", t.load.metricDisk],
+      ["mem", t.load.metricMem],
+      ["cpu", t.load.metricCpu],
     ];
     const periodWord =
-      range === "day" ? "сутки" : range === "week" ? "неделю" : "месяц";
+      range === "day" ? t.load.forDay : range === "week" ? t.load.forWeek : t.load.forMonth;
     return (
       <div className="load-view">
         {errorNote}
         {loadingNote}
         <div className="pm1">
-          <div className="seg mt" role="group" aria-label="Что показать">
+          <div className="seg mt" role="group" aria-label={t.load.showAria}>
             {metrics.map(([value, label]) => (
               <button
                 key={value}
@@ -376,12 +391,12 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
           {metric === "disk" ? (
             <>
               <span />
-              <span>свободно</span>
+              <span>{t.load.free}</span>
             </>
           ) : (
             <>
-              <span>за {periodWord}</span>
-              <span>сейчас</span>
+              <span>{periodWord}</span>
+              <span>{t.load.now}</span>
             </>
           )}
         </p>
@@ -397,15 +412,15 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
               onOpen={openLoadResource}
             />
           ))}
-          {rows.length === 0 ? <p className="none">Серверов нет</p> : null}
+          {rows.length === 0 ? <p className="none">{t.load.noServers}</p> : null}
         </div>
       </div>
     );
   }
 
   const metrics: ReadonlyArray<readonly [LoadMetric, string]> = [
-    ["cpu", "Процессор"],
-    ["mem", "Память"],
+    ["cpu", t.load.metricCpu],
+    ["mem", t.load.metricMem],
   ];
 
   return (
@@ -420,7 +435,7 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
           onPointerLeave={() => setProbe(null)}
         >
           <div className="ldh">
-            <div className="seg mt" role="group" aria-label="Что показать">
+            <div className="seg mt" role="group" aria-label={t.load.showAria}>
               {metrics.map(([value, label]) => (
                 <button
                   key={value}
@@ -453,23 +468,23 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
               </div>
             ))}
             {probe !== null ? (
-              <ProbeTime probe={probe} label={loadAtLabel(range, nowMs, probe, nowIso)} />
+              <ProbeTime probe={probe} label={loadAtLabel(range, nowMs, probe, nowIso, locale)} />
             ) : null}
             <LoadTicks range={range} nowMs={nowMs} />
           </div>
         </section>
         <div className="line" data-f="line">
-          <span>Сейчас</span>
+          <span>{t.load.current}</span>
         </div>
         <section className="next">
           <div className="ldr">
             <h2>
-              <span>Свободно</span>
+              <span>{t.load.freeHeading}</span>
             </h2>
             {compact ? null : (
               <span className="nums hd">
-                <span>Память</span>
-                <span>Процессор</span>
+                <span>{t.load.memory}</span>
+                <span>{t.load.cpu}</span>
               </span>
             )}
           </div>
@@ -483,7 +498,7 @@ export function LoadView({ state, phone, compact }: LoadViewProps) {
               ))}
             </div>
           ) : null}
-          {rows.length === 0 ? <p className="none">Серверов нет</p> : null}
+          {rows.length === 0 ? <p className="none">{t.load.noServers}</p> : null}
         </section>
       </div>
     </div>

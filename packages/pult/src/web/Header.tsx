@@ -5,15 +5,19 @@ import { Icon } from "./icons";
 import { offlineLabel, type PultStateResponse } from "./state";
 import { visibleResources } from "./resources/model";
 import { hasFreshMeasurement } from "./dates/format";
+import { useLocale, useT } from "./i18n";
+import type { Messages } from "../i18n";
 
 export type ViewName = "time" | "links" | "cal" | "load";
 
-export const VIEWS: ReadonlyArray<readonly [ViewName, string]> = [
-  ["time", "Сроки"],
-  ["links", "Связи"],
-  ["cal", "Календарь"],
-  ["load", "Нагрузка"],
-];
+const VIEW_ORDER: readonly ViewName[] = ["time", "links", "cal", "load"];
+
+function viewTitle(t: Messages, view: ViewName): string {
+  if (view === "time") return t.dates.title;
+  if (view === "links") return t.links.title;
+  if (view === "cal") return t.calendar.title;
+  return t.load.title;
+}
 
 export function ViewSwitch({
   view,
@@ -22,16 +26,17 @@ export function ViewSwitch({
   view: ViewName | "resources";
   onView: (view: ViewName) => void;
 }) {
+  const t = useT();
   return (
-    <div className="seg views" role="group" aria-label="Вид">
-      {VIEWS.map(([value, title]) => (
+    <div className="seg views" role="group" aria-label={t.common.viewGroup}>
+      {VIEW_ORDER.map((value) => (
         <button
           key={value}
           type="button"
           aria-pressed={view === value}
           onClick={() => onView(value)}
         >
-          {title}
+          {viewTitle(t, value)}
         </button>
       ))}
     </div>
@@ -62,6 +67,8 @@ export function Header({
   onResources: () => void;
   onSettings: () => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
   const now = new Date(state.now);
   const rowList = rows(
     {
@@ -75,21 +82,22 @@ export function Header({
     },
     state.settings,
     now,
+    locale,
   );
   const cnt = counts(rowList);
   const calmLabel = hasFreshMeasurement(rowList, state, now)
-    ? "Всё в порядке"
-    : "Проблем не видно, данных пока нет";
+    ? t.common.statusCalm
+    : t.common.statusNoData;
   const label =
     cnt.red || cnt.yellow
-      ? `Красных ${cnt.red}, жёлтых ${cnt.yellow}`
+      ? t.common.statusCounts(cnt.red, cnt.yellow)
       : calmLabel;
   const resourceCount = visibleResourceCount(state);
 
   return (
     <>
       <header className="top">
-        <h1>Пульт</h1>
+        <h1>{t.common.appName}</h1>
         {firstRun ? null : (
           <span className="sg" role="img" aria-label={label}>
             {cnt.red ? (
@@ -111,22 +119,32 @@ export function Header({
         <span className="gap" />
         {phone ? (
           firstRun ? null : (
-            <button className="x" type="button" aria-label="Все ресурсы" onClick={onResources}>
+            <button
+              className="x"
+              type="button"
+              aria-label={t.common.allResources}
+              onClick={onResources}
+            >
               <Icon name="search" size={20} />
             </button>
           )
         ) : (
           <button className="pill" type="button" onClick={onResources}>
-            Ресурсы <span className="num">{resourceCount}</span>
+            {t.common.resources} <span className="num">{resourceCount}</span>
           </button>
         )}
-        <button className="x" type="button" aria-label="Настройки" onClick={onSettings}>
+        <button
+          className="x"
+          type="button"
+          aria-label={t.common.settings}
+          onClick={onSettings}
+        >
           <Icon name="settings" size={20} />
         </button>
       </header>
       {offlineSince !== null ? (
         <p className="net" role="status">
-          {offlineLabel(offlineSince)}
+          {offlineLabel(offlineSince, locale)}
         </p>
       ) : null}
     </>

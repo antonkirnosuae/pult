@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { transaction } from "./db.js";
-import { getHubMeta, setHubMeta, type HubDb } from "./hub.js";
+import { dictionaries, type Locale } from "../i18n/index.js";
+import { getHubMeta, getPersonBySpaceId, setHubMeta, type HubDb } from "./hub.js";
 import { safeFetch, type SafeFetchExtraOptions } from "./safeFetch.js";
 
 /**
@@ -50,12 +51,10 @@ export function createTelegramFetch(options: TelegramFetchOptions = {}): typeof 
 
 export const telegramFetch: typeof fetch = createTelegramFetch();
 
-export const TELEGRAM_START_OK = "Готово. Сюда будут приходить тревоги Пульта.";
-export const TELEGRAM_START_EXPIRED =
-  "Ссылка устарела. Откройте настройки Пульта и нажмите „Подключить Telegram“ ещё раз.";
-export const TELEGRAM_START_NO_CODE =
-  "Откройте настройки Пульта и нажмите „Подключить Telegram“.";
-export const TELEGRAM_STOP_OK = "Отключил. Тревоги сюда больше не приходят.";
+export const TELEGRAM_START_OK = dictionaries.ru.alerts.telegramStartOk;
+export const TELEGRAM_START_EXPIRED = dictionaries.ru.alerts.telegramStartExpired;
+export const TELEGRAM_START_NO_CODE = dictionaries.ru.alerts.telegramStartNoCode;
+export const TELEGRAM_STOP_OK = dictionaries.ru.alerts.telegramStopOk;
 
 const CODE_BYTES = 24; // base64url = 32 символа, предел Telegram для start — 64
 const GET_ME_TIMEOUT_MS = 10_000;
@@ -107,6 +106,15 @@ export function createTelegramCode(
       .run(codeHash, input.spaceId, expiresAt);
   });
   return { code, expiresAt };
+}
+
+/** Пространство кода без погашения — чтобы ответить об истёкшей ссылке на его языке. */
+export function peekTelegramCodeSpace(hub: HubDb, code: string): string | null {
+  if (code.length === 0) return null;
+  const row = hub.raw
+    .prepare("SELECT space_id FROM telegram_codes WHERE code_hash = ?")
+    .get(hashTelegramCode(code)) as { space_id?: unknown } | undefined;
+  return typeof row?.space_id === "string" ? row.space_id : null;
 }
 
 /** Погасить код: вернуть space_id или null (неверный/просроченный/уже использован). */
@@ -188,6 +196,13 @@ export function deleteTelegramLinkForSpace(hub: HubDb, spaceId: string): boolean
 export function deleteTelegramLinksForChat(hub: HubDb, chatId: string): number {
   const result = hub.raw.prepare("DELETE FROM telegram_links WHERE chat_id = ?").run(chatId);
   return Number(result.changes);
+}
+
+function getTelegramSpaceIdByChat(hub: HubDb, chatId: string): string | null {
+  const row = hub.raw
+    .prepare("SELECT space_id FROM telegram_links WHERE chat_id = ? LIMIT 1")
+    .get(chatId) as { space_id?: unknown } | undefined;
+  return typeof row?.space_id === "string" ? row.space_id : null;
 }
 
 /** Канал доставки тревог в личный чат пространства. */
@@ -356,6 +371,8 @@ export type TelegramServiceOptions = {
   initialBackoffMs?: number;
   /** Для тестов: длительность длинного опроса, по умолчанию 25 секунд. */
   longPollTimeoutSec?: number;
+  /** Язык ответов бота для пространства (настройки → последний вход → ru). */
+  localeForSpace?: (spaceId: string) => Locale;
 };
 
 export function createTelegramService(options: TelegramServiceOptions): TelegramService {
@@ -364,6 +381,13 @@ export function createTelegramService(options: TelegramServiceOptions): Telegram
   const report = options.onError ?? (() => {});
   const initialBackoffMs = Math.max(1, options.initialBackoffMs ?? INITIAL_BACKOFF_MS);
   const longPollTimeoutSec = options.longPollTimeoutSec ?? TELEGRAM_LONG_POLL_TIMEOUT_SEC;
+  const localeForSpace =
+    options.localeForSpace ??
+    ((spaceId: string): Locale => getPersonBySpaceId(hub, spaceId)?.locale ?? "ru");
+  const localeForChat = (chatId: string): Locale => {
+    const spaceId = getTelegramSpaceIdByChat(hub, chatId);
+    return spaceId === null ? "ru" : localeForSpace(spaceId);
+  };
 
   let botUsername: string | null = null;
   let started = false;
@@ -480,12 +504,16 @@ export function createTelegramService(options: TelegramServiceOptions): Telegram
     if (startMatch) {
       const code = (startMatch[1] ?? "").trim().split(/\s+/)[0] ?? "";
       if (code.length === 0) {
-        await sendReply(chatId, TELEGRAM_START_NO_CODE);
+        const locale = localeForChat(chatId);
+        await sendReply(chatId, dictionaries[locale].alerts.telegramStartNoCode);
         return;
       }
+      const codeSpaceId = peekTelegramCodeSpace(hub, code);
       const spaceId = consumeTelegramCode(hub, code, now());
       if (!spaceId) {
-        await sendReply(chatId, TELEGRAM_START_EXPIRED);
+        const locale =
+          codeSpaceId !== null ? localeForSpace(codeSpaceId) : localeForChat(chatId);
+        await sendReply(chatId, dictionaries[locale].alerts.telegramStartExpired);
         return;
       }
       upsertTelegramLink(hub, {
@@ -494,13 +522,15 @@ export function createTelegramService(options: TelegramServiceOptions): Telegram
         username,
         linkedAt: now().toISOString(),
       });
-      await sendReply(chatId, TELEGRAM_START_OK);
+      const locale = localeForSpace(spaceId);
+      await sendReply(chatId, dictionaries[locale].alerts.telegramStartOk);
       return;
     }
 
     if (/^\/stop(?:@[A-Za-z0-9_]+)?$/.test(text)) {
+      const locale = localeForChat(chatId);
       deleteTelegramLinksForChat(hub, chatId);
-      await sendReply(chatId, TELEGRAM_STOP_OK);
+      await sendReply(chatId, dictionaries[locale].alerts.telegramStopOk);
       return;
     }
   };

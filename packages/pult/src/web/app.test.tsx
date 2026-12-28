@@ -29,6 +29,7 @@ function fixture(overrides: Partial<PultStateResponse> = {}): PultStateResponse 
         modelLimit: true,
       },
       showForeign: true,
+      locale: "ru",
     },
     now: "2026-11-18T10:00:00.000Z",
     ...overrides,
@@ -59,6 +60,7 @@ function response(status: number, body: unknown): Response {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("navigator", { languages: ["ru-RU", "ru"], language: "ru-RU" });
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });

@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { isLocale, type Locale } from "../i18n/index.js";
 import { SESSION_TTL_MS } from "./sessions.repo.js";
 import { openMigratedDb, transaction, type Migration, type PultDb } from "./db.js";
 import { assertValidSpaceId, createSpaceId } from "./spaces.js";
@@ -103,6 +104,14 @@ export const HUB_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX telegram_codes_space ON telegram_codes(space_id);
     `,
   },
+  {
+    // Язык браузера при последнем входе: тревоги пространства без явного
+    // выбора языка приходят на нём. NULL у старых людей и входов без заголовка.
+    version: 5,
+    sql: `
+      ALTER TABLE people ADD COLUMN locale TEXT;
+    `,
+  },
 ];
 
 export const CURRENT_HUB_SCHEMA_VERSION = HUB_MIGRATIONS[HUB_MIGRATIONS.length - 1]!.version;
@@ -137,6 +146,8 @@ export type Person = {
   name: string | null;
   spaceId: string;
   createdAt: string;
+  /** Язык браузера при последнем входе; null — не записан или старая база. */
+  locale: Locale | null;
 };
 
 type PersonRow = {
@@ -144,6 +155,7 @@ type PersonRow = {
   name: string | null;
   space_id: string;
   created_at: string;
+  locale?: string | null;
 };
 
 function rowToPerson(row: PersonRow): Person {
@@ -152,6 +164,7 @@ function rowToPerson(row: PersonRow): Person {
     name: row.name ?? null,
     spaceId: row.space_id,
     createdAt: row.created_at,
+    locale: isLocale(row.locale) ? row.locale : null,
   };
 }
 
@@ -195,11 +208,17 @@ export function createPerson(
     name: input.name ?? null,
     spaceId: createSpaceId(),
     createdAt: new Date(createdAtMs).toISOString(),
+    locale: null,
   };
   hub.raw
     .prepare("INSERT INTO people (sub, name, space_id, created_at) VALUES (?, ?, ?, ?)")
     .run(person.sub, person.name, person.spaceId, person.createdAt);
   return person;
+}
+
+/** Запомнить язык браузера при входе человека (последний вход главнее). */
+export function setPersonLocale(hub: HubDb, sub: string, locale: Locale): void {
+  hub.raw.prepare("UPDATE people SET locale = ? WHERE sub = ?").run(locale, sub);
 }
 
 export type HubSession = {

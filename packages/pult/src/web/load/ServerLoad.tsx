@@ -13,9 +13,13 @@ import {
   daysLabel,
   type LoadHistory,
   type LoadRange,
+  type Locale,
 } from "../../contract/index";
 import { useLoadOptional } from "./context";
-import { LOAD_RANGE_LABELS } from "./controller";
+import { loadRangeLabels, localizedLoadError } from "./controller";
+import { useLocale, useT } from "../i18n";
+import type { Messages } from "../../i18n";
+import { formatDecimal } from "../dates/format";
 import { LoadChart, LoadTicks, ProbeTime } from "./charts";
 import {
   buildLoadRows,
@@ -29,10 +33,6 @@ import {
 } from "./model";
 import type { PultStateResponse } from "../state";
 
-function decimal(value: number): string {
-  return String(Math.round(value * 10) / 10).replace(".", ",");
-}
-
 function peakNote(
   history: LoadHistory | null,
   row: LoadServerRow,
@@ -40,6 +40,8 @@ function peakNote(
   metric: LoadMetric,
   nowMs: number,
   nowIso: string,
+  locale: Locale,
+  m: Messages["load"],
 ): string | null {
   const points = history?.servers[row.id] ?? [];
   let best: { value: number; at: string } | null = null;
@@ -59,8 +61,9 @@ function peakNote(
   const time = Date.parse(best.at);
   const durationMs = LOAD_RANGES[range].durationMs;
   const fraction = Math.max(0, Math.min(1, 1 - Math.max(0, nowMs - time) / durationMs));
-  const label = loadAtLabel(range, nowMs, fraction, nowIso);
-  return `Пик ${formatLoadPercent(best.value)}${range === "day" ? " в" : ""} ${label}`;
+  const label = loadAtLabel(range, nowMs, fraction, nowIso, locale);
+  const percent = formatLoadPercent(best.value, locale);
+  return range === "day" ? m.peakInDay(percent, label) : m.peak(percent, label);
 }
 
 export function ServerLoadCharts({
@@ -72,6 +75,8 @@ export function ServerLoadCharts({
   resourceId: string;
   nowMs: number;
 }) {
+  const t = useT();
+  const locale = useLocale();
   const load = useLoadOptional();
   const controller = load?.controller ?? null;
   useEffect(() => {
@@ -82,21 +87,22 @@ export function ServerLoadCharts({
   const range = snapshot?.range ?? "day";
   const history = snapshot?.data ?? null;
   const rows = useMemo(
-    () => (history ? buildLoadRows(state, history, new Date(nowMs)) : []),
-    [state, history, nowMs],
+    () => (history ? buildLoadRows(state, history, new Date(nowMs), locale) : []),
+    [state, history, nowMs, locale],
   );
   const row = rows.find((item) => item.id === resourceId) ?? null;
   const nowIso = new Date(nowMs).toISOString();
   const [probe, setProbe] = useState<number | null>(null);
 
   if (!load) return null;
-  const errorBlock = snapshot?.error ? (
+  const errorText = snapshot ? localizedLoadError(snapshot, t.load) : null;
+  const errorBlock = errorText ? (
     <>
       <p className="note err" role="alert">
-        {snapshot.error}
+        {errorText}
       </p>
       <button className="pill" type="button" onClick={() => void load.controller.retry()}>
-        Повторить
+        {t.load.retry}
       </button>
     </>
   ) : null;
@@ -108,7 +114,7 @@ export function ServerLoadCharts({
         </div>
       );
     }
-    return snapshot?.loading ? <p className="note">Загружаем историю нагрузки…</p> : null;
+    return snapshot?.loading ? <p className="note">{t.load.loadingHistory}</p> : null;
   }
   if (row.outage || !row.measurement) return null;
 
@@ -123,9 +129,11 @@ export function ServerLoadCharts({
   const stale = row.status === "stale";
   const memoryText =
     row.memoryUsedGb !== null && row.memoryTotalGb !== null
-      ? `${decimal(row.memoryUsedGb)} из ${decimal(row.memoryTotalGb)}${LOAD_NBSP}ГБ`
+      ? `${formatDecimal(row.memoryUsedGb, locale)} ${t.load.of(
+          `${formatDecimal(row.memoryTotalGb, locale)}${LOAD_NBSP}${t.load.gb}`,
+        )}`
       : null;
-  const cpuText = row.cpuPercent !== null ? formatLoadPercent(row.cpuPercent) : null;
+  const cpuText = row.cpuPercent !== null ? formatLoadPercent(row.cpuPercent, locale) : null;
 
   return (
     <div
@@ -135,8 +143,8 @@ export function ServerLoadCharts({
       onPointerLeave={() => setProbe(null)}
     >
       {errorBlock}
-      <div className="seg" role="group" aria-label="Период">
-        {LOAD_RANGE_LABELS.map(([value, label]) => (
+      <div className="seg" role="group" aria-label={t.load.periodAria}>
+        {loadRangeLabels(t.load).map(([value, label]) => (
           <button
             key={value}
             type="button"
@@ -149,46 +157,46 @@ export function ServerLoadCharts({
       </div>
       <div className="tmw">
         {probe !== null ? (
-          <ProbeTime probe={probe} label={loadAtLabel(range, nowMs, probe, nowIso)} />
+          <ProbeTime probe={probe} label={loadAtLabel(range, nowMs, probe, nowIso, locale)} />
         ) : null}
       </div>
 
       {row.disks.length === 0 ? (
         <div className="lc w">
           <div className="lh">
-            <span>Диск</span>
-            <b>нет данных</b>
+            <span>{t.load.disk}</span>
+            <b>{t.load.noData}</b>
           </div>
-          <p>Сборщик не прочитал диск в последнем замере.</p>
+          <p>{t.load.diskUnknown}</p>
         </div>
       ) : (
         row.disks.map((disk) => {
           const label =
             disk.mount === "/"
               ? row.disks.length > 1
-                ? "Диск /"
-                : "Диск"
+                ? t.load.diskRoot
+                : t.load.disk
               : disk.mount;
           if (!disk.known || disk.percent === null) {
             return (
               <div className="lc dim" key={disk.mount}>
                 <div className="lh">
                   <span>{label}</span>
-                  <b>нет данных</b>
+                  <b>{t.load.noData}</b>
                 </div>
-                <p>Сборщик не прочитал диск в последнем замере.</p>
+                <p>{t.load.diskUnknown}</p>
               </div>
             );
           }
           const free = disk.freeGb;
           const freeText =
             free !== null
-              ? `${formatGb(free)} свободно`
-              : `Свободно ${formatLoadPercent(100 - disk.percent)}`;
+              ? t.load.freeGb(formatGb(free, locale))
+              : t.load.freePercent(formatLoadPercent(100 - disk.percent, locale));
           const forecast = history.forecast[row.id]?.find((item) => item.mount === disk.mount);
           const forecastText =
             forecast && forecast.days !== null
-              ? ` Хватит примерно на ${daysLabel(forecast.days).replace(" ", LOAD_NBSP)}`
+              ? t.load.forecastNote(daysLabel(forecast.days, locale).replace(" ", LOAD_NBSP))
               : "";
           const warn = disk.percent >= 85;
           return (
@@ -211,10 +219,12 @@ export function ServerLoadCharts({
                 probe={probe}
               />
               <p>
-                Занято {formatLoadPercent(disk.percent)}
-                {disk.totalGb !== null ? ` из ${formatGb(disk.totalGb)}` : ""}.
+                {t.load.usedDisk(
+                  formatLoadPercent(disk.percent, locale),
+                  disk.totalGb !== null ? formatGb(disk.totalGb, locale) : null,
+                )}
                 {forecastText}
-                {disk.current ? "" : " Последнее известное."}
+                {disk.current ? "" : t.load.lastKnown}
               </p>
             </div>
           );
@@ -223,8 +233,8 @@ export function ServerLoadCharts({
 
       <div className={`lc ${(row.memoryPercent ?? 0) >= 90 ? "w" : ""}`}>
         <div className="lh">
-          <span>Память</span>
-          <b>{memoryText ?? "нет данных"}</b>
+          <span>{t.load.memory}</span>
+          <b>{memoryText ?? t.load.noData}</b>
         </div>
         {memoryText ? (
           <LoadChart
@@ -238,13 +248,13 @@ export function ServerLoadCharts({
             probe={probe}
           />
         ) : null}
-        <p>{peakNote(history, row, range, "mem", nowMs, nowIso) ?? "Нет замеров за период"}</p>
+        <p>{peakNote(history, row, range, "mem", nowMs, nowIso, locale, t.load) ?? t.load.noMeasurementsPeriod}</p>
       </div>
 
       <div className={`lc ${(row.cpuPercent ?? 0) >= 90 ? "w" : ""}`}>
         <div className="lh">
-          <span>Процессор</span>
-          <b>{cpuText ?? "нет данных"}</b>
+          <span>{t.load.cpu}</span>
+          <b>{cpuText ?? t.load.noData}</b>
         </div>
         {cpuText ? (
           <LoadChart
@@ -258,7 +268,7 @@ export function ServerLoadCharts({
             probe={probe}
           />
         ) : null}
-        <p>{peakNote(history, row, range, "cpu", nowMs, nowIso) ?? "Нет замеров за период"}</p>
+        <p>{peakNote(history, row, range, "cpu", nowMs, nowIso, locale, t.load) ?? t.load.noMeasurementsPeriod}</p>
       </div>
 
       <LoadTicks range={range} nowMs={nowMs} />

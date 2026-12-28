@@ -296,8 +296,16 @@ describe("contract/schema", () => {
       cpu: false,
     });
     expect(parsed.showForeign).toBe(true);
+    expect(parsed.locale).toBeNull();
     expect("ownerSub" in parsed).toBe(false);
     expect("theme" in parsed).toBe(false);
+
+    expect(settingsSchema.parse({ locale: "ru" }).locale).toBe("ru");
+    expect(settingsSchema.parse({ locale: "en" }).locale).toBe("en");
+    expect(settingsSchema.parse({ locale: null }).locale).toBeNull();
+    for (const locale of ["de", "ru-RU", 1, true]) {
+      expect(settingsSchema.safeParse({ locale }).success, String(locale)).toBe(false);
+    }
 
     const off = settingsSchema.parse({
       thresholds: { serverDays: 10, domainDays: 14, otherDays: 2 },

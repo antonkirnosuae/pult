@@ -3,7 +3,9 @@
 // Поле «Кому» уходит в POST /api/invites как label; текст под ссылкой
 // подставляет имя оттуда же.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { dictionaries, type Messages } from "../../i18n";
 import { CopyBlock } from "../connect";
+import { useT } from "../i18n";
 import { usePanelToken, usePanels } from "../panels";
 import type { PultStateController } from "../state";
 import { payloadReason } from "./errorReason";
@@ -21,10 +23,13 @@ export type InvitationRow = {
 
 const LABEL_MAX_LENGTH = 60;
 
-export function inviteNoteText(rawName: string): string {
+export function inviteNoteText(
+  rawName: string,
+  messages: Messages = dictionaries.ru,
+): string {
   const name = rawName.trim();
-  if (!name) return "Человек получит свой пустой Пульт и не увидит ваш.";
-  return `Для одного человека, действует 7 дней. ${name} получит свой пустой Пульт и не увидит ваш.`;
+  if (!name) return messages.settings.invites.noteNoName;
+  return messages.settings.invites.noteWithName(name);
 }
 
 export function InvitePanel({
@@ -34,6 +39,8 @@ export function InvitePanel({
   controller: PultStateController;
   onCreated?: (invite: InvitationRow) => void;
 }) {
+  const t = useT();
+  const inv = t.settings.invites;
   const { updatePanel, closePanel } = usePanels();
   const panelToken = usePanelToken();
   const [label, setLabel] = useState("");
@@ -78,7 +85,7 @@ export function InvitePanel({
         setError(
           reason && reason !== "validation" && reason !== "forbidden"
             ? reason
-            : "Не удалось создать приглашение. Попробуйте ещё раз.",
+            : inv.createError,
         );
         return;
       }
@@ -89,7 +96,7 @@ export function InvitePanel({
       const url = typeof raw.url === "string" ? raw.url : "";
       if (!url) {
         if (mountedRef.current) {
-          setError("Не удалось создать приглашение. Попробуйте ещё раз.");
+          setError(inv.createError);
         }
         return;
       }
@@ -114,13 +121,13 @@ export function InvitePanel({
       setLabel(typeof raw.label === "string" ? raw.label : "");
     } catch {
       if (mountedRef.current) {
-        setError("Не удалось создать приглашение: нет связи.");
+        setError(inv.createNetworkError);
       }
     } finally {
       creatingRef.current = false;
       if (mountedRef.current) setCreating(false);
     }
-  }, [controller, label, onCreated]);
+  }, [controller, inv.createError, inv.createNetworkError, label, onCreated]);
 
   useLayoutEffect(() => {
     if (panelToken === null) return;
@@ -129,7 +136,7 @@ export function InvitePanel({
         sub: "",
         footer: (
           <button className="pill main wide" type="button" onClick={() => closePanel()}>
-            Готово
+            {inv.done}
           </button>
         ),
       });
@@ -145,16 +152,25 @@ export function InvitePanel({
           aria-busy={creating}
           onClick={() => void showLink()}
         >
-          Показать ссылку
+          {inv.showLink}
         </button>
       ),
     });
-  }, [panelToken, created, creating, showLink, updatePanel, closePanel]);
+  }, [
+    panelToken,
+    created,
+    creating,
+    showLink,
+    updatePanel,
+    closePanel,
+    inv.done,
+    inv.showLink,
+  ]);
 
   const field = (
     <section className="form">
       <label>
-        Кому
+        {inv.label}
         <input
           type="text"
           autoComplete="off"
@@ -180,9 +196,9 @@ export function InvitePanel({
     <>
       {field}
       <section>
-        <h3>Ссылка</h3>
-        <CopyBlock text={created.url} ariaLabel="Скопировать ссылку" />
-        <p className="note settings-invite-note">{inviteNoteText(label)}</p>
+        <h3>{inv.linkHeading}</h3>
+        <CopyBlock text={created.url} ariaLabel={inv.copyLinkAria} />
+        <p className="note settings-invite-note">{inviteNoteText(label, t)}</p>
       </section>
     </>
   );

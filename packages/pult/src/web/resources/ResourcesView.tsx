@@ -3,8 +3,9 @@
 // Клик по ресурсу открывает общую панель поверх; список остаётся на месте.
 import { useMemo, useState } from "react";
 import { Icon } from "../icons";
+import { useLocale, useT } from "../i18n";
 import { formatMoney, useResourcePanels } from "../resource";
-import { offlineLabel, type PultStateResponse } from "../state";
+import { formatMoscowTime, type PultStateResponse } from "../state";
 import { buildResourcesModel } from "./model";
 
 export type ResourcesViewProps = {
@@ -17,26 +18,32 @@ export type ResourcesViewProps = {
 export function ResourcesView({ state, offlineSince = null, onBack }: ResourcesViewProps) {
   const [query, setQuery] = useState("");
   const { openResource, openCreate } = useResourcePanels();
+  const locale = useLocale();
+  const t = useT();
+  const messages = t.resources;
   const now = useMemo(() => new Date(state.now), [state.now]);
-  const model = useMemo(() => buildResourcesModel(state, query, now), [state, query, now]);
+  const model = useMemo(
+    () => buildResourcesModel(state, query, now, locale),
+    [state, query, now, locale],
+  );
 
   return (
     <>
       <header className="top">
-        <button className="back" type="button" aria-label="Назад" onClick={onBack}>
+        <button className="back" type="button" aria-label={messages.back} onClick={onBack}>
           <Icon name="arrow-left" size={20} />
         </button>
         <h1>
-          Ресурсы <span className="num">{model.visible.length}</span>
+          {messages.title} <span className="num">{model.visible.length}</span>
         </h1>
         <button className="pill" type="button" onClick={() => openCreate({ replace: true })}>
           <Icon name="plus" size={16} />
-          Добавить
+          {messages.add}
         </button>
       </header>
       {offlineSince !== null ? (
         <p className="net" role="status">
-          {offlineLabel(offlineSince)}
+          {messages.offline(formatMoscowTime(offlineSince))}
         </p>
       ) : null}
       <div className="tools">
@@ -45,18 +52,18 @@ export function ResourcesView({ state, offlineSince = null, onBack }: ResourcesV
           <input
             name="q"
             type="search"
-            placeholder="Найти"
-            aria-label="Найти ресурс"
+            placeholder={messages.searchPlaceholder}
+            aria-label={messages.searchLabel}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
         <p className="sum">
-          <span className="num">В месяц</span>
+          <span className="num">{messages.monthly}</span>
           {model.amounts.map(({ currency, value }) => (
-            <b key={currency}>{formatMoney(value, currency)}</b>
+            <b key={currency}>{formatMoney(value, currency, locale)}</b>
           ))}
-          <span className="num">без цены {model.totals.withoutPrice}</span>
+          <span className="num">{messages.withoutPrice(model.totals.withoutPrice)}</span>
         </p>
       </div>
       <div className="groups">
@@ -89,7 +96,7 @@ export function ResourcesView({ state, offlineSince = null, onBack }: ResourcesV
             </section>
           ))
         ) : (
-          <p className="none">Ничего не нашлось</p>
+          <p className="none">{messages.nothingFound}</p>
         )}
       </div>
     </>

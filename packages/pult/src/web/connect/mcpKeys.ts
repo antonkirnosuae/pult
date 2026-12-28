@@ -1,6 +1,9 @@
 // TAS-1389: клиентские вызовы /api/mcp-keys. Полный ключ приходит только в
 // ответе POST; список и отзыв работают без токена. Ошибка 409 limit_reached
-// несёт готовый русский message с сервера — показываем его как есть.
+// несёт готовый message с сервера; в русской локали показываем его как
+// есть, в английской — переводим по коду и статусу.
+import type { Locale } from "../../contract/index";
+import { dictionaries, type ConnectMessages } from "../../i18n";
 
 export type McpKeyAccess = "read" | "write";
 
@@ -20,22 +23,25 @@ export type PultRequest = (input: string, init?: RequestInit) => Promise<Respons
 export class McpKeyError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly max?: number;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, max?: number) {
     super(message);
     this.name = "McpKeyError";
     this.status = status;
     this.code = code;
+    if (max !== undefined) this.max = max;
   }
 }
 
-function readMessage(payload: unknown): { code: string; message: string } {
+function readMessage(payload: unknown): { code: string; message: string; max?: number } {
   if (!payload || typeof payload !== "object") return { code: "", message: "" };
   const record = payload as Record<string, unknown>;
   const code = typeof record.error === "string" ? record.error : "";
   const message =
     typeof record.message === "string" && record.message.trim() ? record.message.trim() : "";
-  return { code, message };
+  const max = typeof record.max === "number" ? record.max : undefined;
+  return { code, message, ...(max === undefined ? {} : { max }) };
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -46,12 +52,16 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-function fallbackError(status: number, action: "list" | "create" | "revoke"): string {
-  if (status === 401) return "Сессия истекла — войдите заново";
-  if (status === 403) return "Недостаточно прав для этого действия";
-  if (action === "create") return "Не удалось создать ключ. Попробуйте ещё раз.";
-  if (action === "revoke") return "Не удалось отозвать ключ. Попробуйте ещё раз.";
-  return "Не удалось загрузить ключи. Попробуйте ещё раз.";
+function fallbackError(
+  status: number,
+  action: "list" | "create" | "revoke",
+  messages: ConnectMessages,
+): string {
+  if (status === 401) return messages.errors.sessionExpired;
+  if (status === 403) return messages.errors.forbidden;
+  if (action === "create") return messages.errors.createKeyFailed;
+  if (action === "revoke") return messages.errors.revokeKeyFailed;
+  return messages.errors.listKeysFailed;
 }
 
 function isMcpKey(value: unknown): value is McpKey {
@@ -66,7 +76,10 @@ function isMcpKey(value: unknown): value is McpKey {
 }
 
 /** Список действующих ключей. 404 старого сервера без ручки = пустой список. */
-export async function listMcpKeys(request: PultRequest): Promise<McpKey[]> {
+export async function listMcpKeys(
+  request: PultRequest,
+  messages: ConnectMessages = dictionaries.ru.connect,
+): Promise<McpKey[]> {
   const response = await request("/api/mcp-keys", {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
@@ -75,11 +88,12 @@ export async function listMcpKeys(request: PultRequest): Promise<McpKey[]> {
   if (response.status === 404) return [];
   const payload = await readJson(response);
   if (!response.ok) {
-    const { code, message } = readMessage(payload);
+    const { code, message, max } = readMessage(payload);
     throw new McpKeyError(
       response.status,
       code,
-      message || fallbackError(response.status, "list"),
+      message || fallbackError(response.status, "list", messages),
+      max,
     );
   }
   if (!Array.isArray(payload)) return [];
@@ -95,6 +109,7 @@ export async function listMcpKeys(request: PultRequest): Promise<McpKey[]> {
 export async function createMcpKey(
   request: PultRequest,
   input: { name: string; access: McpKeyAccess },
+  messages: ConnectMessages = dictionaries.ru.connect,
 ): Promise<CreatedMcpKey> {
   const response = await request("/api/mcp-keys", {
     method: "POST",
@@ -104,24 +119,29 @@ export async function createMcpKey(
   });
   const payload = await readJson(response);
   if (!response.ok) {
-    const { code, message } = readMessage(payload);
+    const { code, message, max } = readMessage(payload);
     throw new McpKeyError(
       response.status,
       code,
-      message || fallbackError(response.status, "create"),
+      message || fallbackError(response.status, "create", messages),
+      max,
     );
   }
   if (!isMcpKey(payload) || typeof (payload as { token?: unknown }).token !== "string") {
-    throw new McpKeyError(500, "bad_response", "Сервер не вернул ключ. Попробуйте ещё раз.");
+    throw new McpKeyError(500, "bad_response", messages.errors.noKeyFromServer);
   }
   const created = payload as CreatedMcpKey;
   if (!created.token) {
-    throw new McpKeyError(500, "bad_response", "Сервер не вернул ключ. Попробуйте ещё раз.");
+    throw new McpKeyError(500, "bad_response", messages.errors.noKeyFromServer);
   }
   return created;
 }
 
-export async function revokeMcpKey(request: PultRequest, id: string): Promise<void> {
+export async function revokeMcpKey(
+  request: PultRequest,
+  id: string,
+  messages: ConnectMessages = dictionaries.ru.connect,
+): Promise<void> {
   const response = await request(`/api/mcp-keys/${encodeURIComponent(id)}`, {
     method: "DELETE",
     credentials: "same-origin",
@@ -129,19 +149,31 @@ export async function revokeMcpKey(request: PultRequest, id: string): Promise<vo
   });
   if (response.ok) return;
   const payload = await readJson(response);
-  const { code, message } = readMessage(payload);
+  const { code, message, max } = readMessage(payload);
   if (response.status === 404) {
-    throw new McpKeyError(404, code || "not_found", message || "Ключ не найден — возможно, его уже отозвали.");
+    throw new McpKeyError(404, code || "not_found", message || messages.errors.keyNotFound);
   }
   throw new McpKeyError(
     response.status,
     code,
-    message || fallbackError(response.status, "revoke"),
+    message || fallbackError(response.status, "revoke", messages),
+    max,
   );
 }
 
-export function mcpKeyErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof McpKeyError) return error.message;
+export function mcpKeyErrorMessage(
+  error: unknown,
+  fallback: string,
+  locale: Locale = "ru",
+): string {
+  if (!(error instanceof McpKeyError)) return fallback;
+  if (locale === "ru") return error.message;
+  const m = dictionaries[locale].connect.errors;
+  if (error.status === 401) return m.sessionExpired;
+  if (error.status === 403) return m.forbidden;
+  if (error.code === "limit_reached") return m.limitReached(error.max ?? 5);
+  if (error.status === 404 || error.code === "not_found") return m.keyNotFound;
+  if (error.code === "bad_response") return m.noKeyFromServer;
   return fallback;
 }
 

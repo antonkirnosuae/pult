@@ -439,7 +439,7 @@ export function mockState(kind: MockKind = "day"): PultStateResponse {
       incidents: [],
       payments: [],
       paymentLog: [],
-      settings: settingsSchema.parse({}),
+      settings: settingsSchema.parse({ locale: "ru" }),
       now: nowIso,
     };
   }
@@ -518,7 +518,7 @@ export function mockState(kind: MockKind = "day"): PultStateResponse {
     );
   }
 
-  const settings: Settings = settingsSchema.parse({});
+  const settings: Settings = settingsSchema.parse({ locale: "ru" });
   return {
     resources,
     projects: PROJECTS,

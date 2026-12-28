@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   alertSettingsSchema,
+  localeSchema,
   resourceKindSchema,
   resourceSchema,
   settingsSchema,
@@ -97,6 +98,7 @@ export const settingsPatchSchema = z.object({
   thresholds: thresholdsSchema.partial().optional(),
   alerts: alertSettingsSchema.partial().optional(),
   showForeign: z.boolean().optional(),
+  locale: localeSchema.nullable().optional(),
   /** Адрес вебхука пространства; null или пустая строка — снять адрес. */
   webhookUrl: z.union([z.null(), webhookUrlInput]).optional(),
 });
@@ -108,6 +110,7 @@ export function mergeSettings(current: Settings, patch: SettingsPatch): Settings
     thresholds: { ...current.thresholds, ...(patch.thresholds ?? {}) },
     alerts: { ...current.alerts, ...(patch.alerts ?? {}) },
     showForeign: patch.showForeign ?? current.showForeign,
+    locale: patch.locale !== undefined ? patch.locale : current.locale,
   };
   return settingsSchema.parse(merged);
 }

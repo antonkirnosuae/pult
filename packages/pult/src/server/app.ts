@@ -12,7 +12,7 @@ import { authPlugin } from "./auth.routes.js";
 import { defaultSessionLookup, requireSameOrigin, type SessionLookup } from "./auth.js";
 import { assertAuthConfig, defaultConfig, normalizeInviteContactUrl, type PultConfig } from "./config.js";
 import { isPultDb, wrapDb, type PultDb } from "./db.js";
-import { createPerson, getPersonBySub, openHubDb, type HubDb } from "./hub.js";
+import { createPerson, getPersonBySpaceId, getPersonBySub, openHubDb, type HubDb } from "./hub.js";
 import { createLimitsPoller, type LimitsPollerExtraOptions } from "./limits/index.js";
 import { applyAutoPayments } from "./payments.repo.js";
 import {
@@ -28,7 +28,9 @@ import {
 import { compactMeasurements } from "./telemetry.repo.js";
 import { recordPultStart } from "./outages.js";
 import { resolvePultLogger, type PultLoggerOption } from "./logger.js";
+import { alertLocale } from "./localize.js";
 import { mcpPlugin } from "./mcp/routes.js";
+import { getSettings } from "./settings.repo.js";
 import { Spaces } from "./spaces.js";
 import { runForAllSpaces } from "./space-jobs.js";
 import { createTelegramService, TELEGRAM_API_BASE } from "./telegram.js";
@@ -267,6 +269,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     token: alertConfig.telegramBotToken ?? null,
     fetchImpl: alertRuntime.telegramFetchImpl,
     now,
+    localeForSpace: (spaceId) => {
+      try {
+        const person = getPersonBySpaceId(hub, spaceId);
+        return alertLocale(getSettings(spaces.open(spaceId)).locale, person?.locale ?? null);
+      } catch {
+        return "ru";
+      }
+    },
     onError: (message) => app.log.error(message),
   });
   app.decorate("pultTelegram", telegram);

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CURRENT_SCHEMA_VERSION, MIGRATIONS, openDb, type PultDb } from "./db.js";
 import { listProjects } from "./projects.repo.js";
 import { getResource } from "./resources.repo.js";
+import { getSettings } from "./settings.repo.js";
 import { getCheck, latestMeasurements, upsertCheck } from "./telemetry.repo.js";
 
 const dirs: string[] = [];
@@ -343,6 +344,43 @@ describe("server/db миграции", () => {
         diskFreeGb: 16,
       },
     ]);
+    db.close();
+  });
+
+  it("база прежней схемы v10 с сохранёнными настройками открывается: пороги и тревоги прежние, locale null", () => {
+    const file = tempDbFile();
+    const legacy = new DatabaseSync(file);
+    legacy.exec("PRAGMA journal_mode = WAL");
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 10)) {
+      legacy.exec(migration.sql);
+    }
+    legacy.exec("PRAGMA user_version = 10");
+    const savedSettings = {
+      thresholds: { serverDays: 9, domainDays: 14, otherDays: 2 },
+      alerts: {
+        payment: false,
+        server: true,
+        site: false,
+        backup: true,
+        disk: false,
+        modelLimit: true,
+        memory: false,
+        cpu: true,
+      },
+      showForeign: false,
+    };
+    legacy
+      .prepare("INSERT INTO settings (id, data) VALUES (1, ?)")
+      .run(JSON.stringify(savedSettings));
+    legacy.close();
+
+    const db = openDb(file);
+    expect(pragmaNumber(db, "user_version")).toBe(CURRENT_SCHEMA_VERSION);
+    const parsed = getSettings(db);
+    expect(parsed.thresholds).toEqual(savedSettings.thresholds);
+    expect(parsed.alerts).toEqual(savedSettings.alerts);
+    expect(parsed.showForeign).toBe(false);
+    expect(parsed.locale).toBeNull();
     db.close();
   });
 

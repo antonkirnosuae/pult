@@ -377,6 +377,32 @@ describe("модель вида «Связи»", () => {
     expect(css).toMatch(/\.links\.compact\s+\.grl\s+\.cap\{[^}]*display\s*:\s*none/);
   });
 
+  it("длительность простоя по-английски с предлогом for: not responding for …", () => {
+    const data = state({
+      settings: settingsSchema.parse({
+        thresholds: { serverDays: 7, domainDays: 30, otherDays: 3 },
+        showForeign: true,
+        locale: "en",
+      }),
+      projects: [project("p1", "First", 0)],
+      resources: [resource({ id: "day1", name: "day1", projectIds: ["p1"], paidUntil: null })],
+      incidents: [
+        {
+          id: "i1",
+          kind: "server",
+          title: "day1 is not responding",
+          resourceId: "day1",
+          startedAt: "2026-11-18T04:28:00.000Z",
+          endedAt: null,
+        },
+      ],
+    });
+    const model = buildLinksModel(data, parseStateNow(data.now), "en");
+    expect(model.rows.find((row) => row.id === "day1")?.say.replace(/\u00a0/g, " ")).toBe(
+      "not responding for 2 h 32 min",
+    );
+  });
+
   it("длительность простоя в общем формате «Сроков»: 25 ч → 1 д 1 ч, 50 ч → 2 д 2 ч", () => {
     const data = state({
       projects: [project("p1", "Первый", 0)],

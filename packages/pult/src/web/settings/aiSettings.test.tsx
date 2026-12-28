@@ -31,6 +31,7 @@ async function openSettings(): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("navigator", { languages: ["ru-RU", "ru"], language: "ru-RU" });
   localStorage.clear();
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -102,7 +103,7 @@ describe("настройки: раздел «ИИ»", () => {
     expect(ai.textContent).toContain("Claude Code, только читает");
     expect(ai.textContent).toContain(`${window.location.origin}/mcp`);
     expect(ai.textContent).toContain("Выполните в терминале");
-    expect(ai.textContent).toContain("Напишите своему ИИ");
+    expect(ai.textContent).toContain("Откройте новую сессию и напишите своему ИИ");
     expect(ai.textContent).toContain("В команде ваш ключ. Пульт покажет его только сейчас.");
 
     fireEvent.click(within(ai).getByRole("button", { name: "Готово" }));

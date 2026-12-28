@@ -7,6 +7,7 @@ import {
   type Project,
   type Resource,
 } from "../contract/index.js";
+import { dictionaries, type Locale } from "../i18n/index.js";
 import { transaction, type PultDb } from "./db.js";
 import { bindBuilderKeySpace, unbindBuilderKeySpace, type HubDb } from "./hub.js";
 import { slugify } from "./ids.js";
@@ -53,11 +54,10 @@ export type ProjectWriteOutcome =
   | { kind: "not_found" }
   | { kind: "invalid"; error: z.ZodError };
 
-export function limitMessage(limit: WriteLimit, max: number): string {
-  if (limit === "servers") {
-    return `Достигнут предел: не больше ${max} серверов на пространство. Измените существующий сервер или удалите ненужный.`;
-  }
-  return `Достигнут предел: не больше ${max} ресурсов на пространство. Измените существующий ресурс или удалите ненужный.`;
+export function limitMessage(limit: WriteLimit, max: number, locale: Locale = "ru"): string {
+  const messages = dictionaries[locale].errors;
+  if (limit === "servers") return messages.limitServers(max);
+  return messages.limitResources(max);
 }
 
 /** Пределы действуют только на приглашённых, не на пространство владельца. */

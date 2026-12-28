@@ -105,6 +105,7 @@ export function resourceFixtureState(kind: ResourceFixtureKind): PultStateRespon
         modelLimit: true,
       },
       showForeign: true,
+      locale: "ru",
     },
     now,
   };

@@ -1,6 +1,13 @@
 // TAS-1367: публичный вход вида «Нагрузка» и блока нагрузки в панели сервера.
 export { LoadView, type LoadViewProps } from "./Load";
-export { LoadController, LOAD_RANGE_LABELS, type LoadSnapshot } from "./controller";
+export {
+  LoadController,
+  loadErrorMessage,
+  loadRangeLabels,
+  localizedLoadError,
+  type LoadErrorCode,
+  type LoadSnapshot,
+} from "./controller";
 export {
   LOAD_REFRESH_MS,
   LoadProvider,

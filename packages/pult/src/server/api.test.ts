@@ -287,6 +287,7 @@ describe("server/api состояние", () => {
         ...settingsSchema.parse({ showForeign: false }),
         webhookConfigured: false,
         webhookSource: null,
+        webhookKind: null,
       },
       outages: [],
       now: NOW.toISOString(),
@@ -815,10 +816,16 @@ describe("server/api настройки и проекты", () => {
         cpu: false,
       },
       showForeign: false,
+      locale: null,
     };
     const put = await app.inject({ method: "PUT", url: "/api/settings", payload: full });
     expect(put.statusCode).toBe(200);
-    expect(put.json()).toEqual({ ...full, webhookConfigured: false, webhookSource: null });
+    expect(put.json()).toEqual({
+      ...full,
+      webhookConfigured: false,
+      webhookSource: null,
+      webhookKind: null,
+    });
     expect(getSettings(db)).toEqual(full);
 
     const partial = await app.inject({ method: "PUT", url: "/api/settings", payload: { showForeign: true } });
@@ -828,6 +835,7 @@ describe("server/api настройки и проекты", () => {
       showForeign: true,
       webhookConfigured: false,
       webhookSource: null,
+      webhookKind: null,
     });
     expect(getSettings(db)).toEqual({ ...full, showForeign: true });
 
@@ -837,6 +845,9 @@ describe("server/api настройки и проекты", () => {
       { thresholds: { serverDays: "7" } },
       { thresholds: { domainDays: 1.5 } },
       { alerts: { payment: "да" } },
+      { locale: "de" },
+      { locale: "ru-RU" },
+      { locale: 1 },
     ]) {
       const invalid = await app.inject({
         method: "PUT",
@@ -849,6 +860,48 @@ describe("server/api настройки и проекты", () => {
 
     const count = db.raw.prepare("SELECT COUNT(*) AS c FROM settings").get() as { c: number };
     expect(count.c).toBe(1);
+  });
+
+  it("PUT /api/settings: locale en/ru/null сохраняется, частичный PUT без locale не затирает выбор", async () => {
+    const { app, db } = await makeApp({ session: SESSION });
+    const defaults = getSettings(db);
+    expect(defaults.locale).toBeNull();
+
+    const toEn = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { locale: "en" },
+    });
+    expect(toEn.statusCode).toBe(200);
+    expect(toEn.json()).toMatchObject({ locale: "en" });
+    expect(getSettings(db).locale).toBe("en");
+
+    const threshold = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { thresholds: { serverDays: 5 } },
+    });
+    expect(threshold.statusCode).toBe(200);
+    expect(getSettings(db)).toMatchObject({
+      thresholds: { serverDays: 5 },
+      locale: "en",
+    });
+
+    const toRu = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { locale: "ru" },
+    });
+    expect(toRu.statusCode).toBe(200);
+    expect(getSettings(db).locale).toBe("ru");
+
+    const toAuto = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { locale: null },
+    });
+    expect(toAuto.statusCode).toBe(200);
+    expect(getSettings(db).locale).toBeNull();
   });
 
   it("ручки проектов: создание, список по порядку, изменение и удаление с чисткой ссылок ресурсов", async () => {

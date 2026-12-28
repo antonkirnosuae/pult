@@ -2,8 +2,10 @@
 // и открывают ресурс общей панелью resource/. Содержимое читает живое
 // состояние оболочки, поэтому после «Оплачено» и опроса список обновляется.
 import { useMemo } from "react";
-import type { Resource } from "../../contract/index";
+import type { Locale, Resource } from "../../contract/index";
+import { dictionaries } from "../../i18n";
 import { usePult } from "../pultContext";
+import { useLocale, useT } from "../i18n";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import {
   buildLinksModel,
@@ -46,11 +48,12 @@ export function ProjectPanelContent({
   project: LinkProject;
   onOpenResource: (resource: Resource) => void;
 }) {
+  const m = useT().links;
   const rows = [...project.rows].sort(
     (a, b) => a.dueSort - b.dueSort || a.id.localeCompare(b.id),
   );
   if (rows.length === 0) {
-    return <p className="note">Нет ресурсов</p>;
+    return <p className="note">{m.emptyProject}</p>;
   }
   return (
     <>
@@ -68,8 +71,9 @@ export function FreeListPanelContent({
   rows: LinkResourceRow[];
   onOpenResource: (resource: Resource) => void;
 }) {
+  const m = useT().links;
   if (rows.length === 0) {
-    return <p className="note">Ресурсов без проекта нет</p>;
+    return <p className="note">{m.noFreeResources}</p>;
   }
   return (
     <>
@@ -88,8 +92,9 @@ function LiveProjectPanel({
   onOpenResource: (resource: Resource) => void;
 }) {
   const { state } = usePult();
+  const locale = useLocale();
   const now = useMemo(() => parseStateNow(state.now), [state.now]);
-  const model = useMemo(() => buildLinksModel(state, now), [state, now]);
+  const model = useMemo(() => buildLinksModel(state, now, locale), [state, now, locale]);
   const current = model.projects.find((item) => item.id === project.id) ?? project;
   return <ProjectPanelContent project={current} onOpenResource={onOpenResource} />;
 }
@@ -100,8 +105,9 @@ function LiveFreePanel({
   onOpenResource: (resource: Resource) => void;
 }) {
   const { state } = usePult();
+  const locale = useLocale();
   const now = useMemo(() => parseStateNow(state.now), [state.now]);
-  const model = useMemo(() => buildLinksModel(state, now), [state, now]);
+  const model = useMemo(() => buildLinksModel(state, now, locale), [state, now, locale]);
   return <FreeListPanelContent rows={model.free} onOpenResource={onOpenResource} />;
 }
 
@@ -125,11 +131,13 @@ export function openFreePanel(
   openPanel: (spec: PanelSpec, options?: PanelOpenOptions) => void,
   onOpenResource: (resource: Resource) => void,
   options: PanelOpenOptions = {},
+  locale: Locale = "ru",
 ): void {
+  const m = dictionaries[locale].links;
   openPanel(
     {
-      title: "Без проекта",
-      ariaLabel: "Без проекта",
+      title: m.noProject,
+      ariaLabel: m.noProject,
       content: <LiveFreePanel onOpenResource={onOpenResource} />,
     },
     options,

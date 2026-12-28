@@ -6,6 +6,7 @@ import {
   resourceStatus,
   rows,
   type Currency,
+  type Locale,
   type Resource,
   type Settings,
   type Status,
@@ -15,14 +16,13 @@ import {
   daysLabel,
   dueLabel,
   fromDayNumber,
-  pluralRu,
   toDayNumber,
 } from "../../contract/dates";
-import { totals } from "../../contract/money";
+import { formatMoney, totals } from "../../contract/money";
+import { dictionaries } from "../../i18n";
 import type { PultStateResponse } from "../state";
+import { formatShortDuration } from "../dates/format";
 import {
-  formatMoney,
-  formatShortDuration,
   isActiveIncident,
   latestMeasurementFor,
 } from "../resource";
@@ -31,38 +31,6 @@ export { formatMoney };
 
 const DAY_MS = 86_400_000;
 const NB = "\u00a0";
-
-const MONTHS_GENITIVE = [
-  "января",
-  "февраля",
-  "марта",
-  "апреля",
-  "мая",
-  "июня",
-  "июля",
-  "августа",
-  "сентября",
-  "октября",
-  "ноября",
-  "декабря",
-] as const;
-
-const MONTHS_NOMINATIVE = [
-  "Январь",
-  "Февраль",
-  "Март",
-  "Апрель",
-  "Май",
-  "Июнь",
-  "Июль",
-  "Август",
-  "Сентябрь",
-  "Октябрь",
-  "Ноябрь",
-  "Декабрь",
-] as const;
-
-const WEEKDAYS_SHORT = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"] as const;
 
 const CURRENCY_ORDER: readonly Currency[] = ["RUB", "USD", "EUR"];
 
@@ -77,6 +45,7 @@ const DEFAULT_SETTINGS: Settings = {
     modelLimit: true,
   },
   showForeign: true,
+  locale: "ru",
 };
 
 export type CalendarMonthParam = { year: number; month: number };
@@ -122,6 +91,7 @@ export type CalendarData = {
   past: CalendarItem[];
   now: CalendarItem[];
   pay: (fromDay: number, toDay: number) => CalendarItem[];
+  locale: Locale;
 };
 
 export type SummaryParts = {
@@ -147,35 +117,76 @@ export function shiftMonth(month: CalendarMonthParam, delta: number): CalendarMo
   return { year, month: next };
 }
 
-export function resourceCaption(resource: Resource): string {
-  if (resource.ownership === "other") return "чужой";
-  if (resource.kind === "balance") return "баланс";
+function intlTag(locale: Locale): string {
+  return locale === "en" ? "en-US" : "ru-RU";
+}
+
+function monthName(year: number, month: number, locale: Locale): string {
+  return new Intl.DateTimeFormat(intlTag(locale), {
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
+
+export function resourceCaption(resource: Resource, locale: Locale = "ru"): string {
+  const m = dictionaries[locale].calendar;
+  if (resource.ownership === "other") return m.foreign;
+  if (resource.kind === "balance") return m.balance;
   if (resource.price && resource.currency !== null) {
-    return formatMoney(resource.price, resource.currency);
+    return formatMoney(resource.price, resource.currency, locale);
   }
-  return `без${NB}цены`;
+  return m.noPrice;
 }
 
-export function monthTitle(year: number, month: number): string {
-  return `${MONTHS_NOMINATIVE[month - 1] ?? ""} ${year}`;
+export function monthTitle(year: number, month: number, locale: Locale = "ru"): string {
+  const name = monthName(year, month, locale);
+  const title = name ? `${name[0]!.toUpperCase()}${name.slice(1)}` : "";
+  return `${title} ${year}`;
 }
 
-export function dayMonthLabel(day: number): string {
+export function dayMonthLabel(day: number, locale: Locale = "ru"): string {
   const date = new Date(day * DAY_MS);
-  return `${date.getUTCDate()}${NB}${MONTHS_GENITIVE[date.getUTCMonth()]!}`;
+  return new Intl.DateTimeFormat(intlTag(locale), {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  })
+    .format(date)
+    .replace(/ /g, NB);
 }
 
-export function monthShortLabel(day: number): string {
+export function monthShortLabel(day: number, locale: Locale = "ru"): string {
   const date = new Date(day * DAY_MS);
-  return MONTHS_GENITIVE[date.getUTCMonth()]!.slice(0, 3);
+  const formatted = new Intl.DateTimeFormat(intlTag(locale), {
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
+  // Старые русские подписи — три буквы без точки («ноя», не «нояб.»).
+  return locale === "ru" ? formatted.replace(".", "").slice(0, 3) : formatted;
 }
 
-export function weekdayShort(day: number): string {
-  return WEEKDAYS_SHORT[new Date(day * DAY_MS).getUTCDay()]!;
+export function weekdayShort(day: number, locale: Locale = "ru"): string {
+  const date = new Date(day * DAY_MS);
+  return new Intl.DateTimeFormat(intlTag(locale), {
+    weekday: "short",
+    timeZone: "UTC",
+  }).format(date);
 }
 
-function daysText(n: number): string {
-  return daysLabel(n).replace(" ", NB);
+/** Заголовки колонок с понедельника; названия дней — через Intl. */
+export function weekdayHeaders(locale: Locale = "ru"): string[] {
+  const monday = Date.UTC(2024, 0, 1);
+  const formatter = new Intl.DateTimeFormat(intlTag(locale), {
+    weekday: "short",
+    timeZone: "UTC",
+  });
+  return Array.from({ length: 7 }, (_, index) =>
+    formatter.format(new Date(monday + index * DAY_MS)),
+  );
+}
+
+function daysText(n: number, locale: Locale): string {
+  return daysLabel(n, locale).replace(" ", NB);
 }
 
 function parseNow(state: PultStateResponse, override?: Date): Date {
@@ -198,14 +209,15 @@ function timeOf(value: string | null | undefined): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-export function pastDurationLabel(ms: number): string {
+export function pastDurationLabel(ms: number, locale: Locale = "ru"): string {
+  const m = dictionaries[locale].calendar;
   const totalMinutes = Math.max(0, Math.round(ms / 60_000));
   if (totalMinutes < 60) {
     const minutes = Math.max(1, totalMinutes);
-    return `${minutes}${NB}${pluralRu(minutes, "минута", "минуты", "минут")}`;
+    return m.durationMinutes(minutes);
   }
   const hours = Math.round(totalMinutes / 60);
-  return `${hours}${NB}${pluralRu(hours, "час", "часа", "часов")}`;
+  return m.durationHours(hours);
 }
 
 function paymentTone(resource: Resource, settings: Settings, now: Date, date: string): Status {
@@ -222,7 +234,9 @@ export function buildCalendarData(
   state: PultStateResponse,
   monthParam: CalendarMonthParam | null,
   nowOverride?: Date,
+  locale: Locale = "ru",
 ): CalendarData {
+  const m = dictionaries[locale].calendar;
   const now = parseNow(state, nowOverride);
   const nowTime = now.getTime();
   const T = toDayNumber(now);
@@ -230,7 +244,7 @@ export function buildCalendarData(
   const year = monthParam?.year ?? currentDate.getUTCFullYear();
   const month = monthParam?.month ?? currentDate.getUTCMonth() + 1;
   const mo = month - 1;
-  const m = year * 12 + mo;
+  const mIndex = year * 12 + mo;
   const A = Date.UTC(year, mo, 1) / DAY_MS;
   const B = Date.UTC(year, mo + 1, 0) / DAY_MS;
   const from = toIsoDay(A);
@@ -257,6 +271,7 @@ export function buildCalendarData(
     },
     settings,
     now,
+    locale,
   );
   const rowStatus = new Map<string, Status>();
   const rowById = new Map(rowList.map((row) => [row.id, row]));
@@ -301,7 +316,7 @@ export function buildCalendarData(
             : paymentTone(resource, settings, now, date);
         const forecast = resource.kind === "balance";
         const alien = resource.ownership === "other";
-        const cap = forecast ? "прогноз" : resourceCaption(resource);
+        const cap = forecast ? m.forecast : resourceCaption(resource, locale);
         result.push({
           key: first ? resource.id : `${resource.id}:${date}`,
           id: resource.id,
@@ -311,7 +326,7 @@ export function buildCalendarData(
           d,
           tone,
           cap,
-          hover: dueLabel(date, now),
+          hover: dueLabel(date, now, locale),
           priceCap: cap,
           forecast,
           alien,
@@ -348,7 +363,7 @@ export function buildCalendarData(
       date: toIsoDay(dueDay),
       d: dueDay,
       tone: "red",
-      cap: `просрочено ${daysText(n)}`,
+      cap: m.overdueDays(daysText(n, locale)),
       hover: null,
       priceCap: null,
       forecast: false,
@@ -373,7 +388,7 @@ export function buildCalendarData(
       const startDay = rawDate ? safeDay(rawDate) : null;
       const d = startDay ?? T;
       const n = T - d;
-      const cap = n >= 1 ? `не проходит ${daysText(n)}` : "не проходит";
+      const cap = n >= 1 ? m.failingDays(daysText(n, locale)) : m.failing;
       if (n >= 1) {
         long.push({
           key: `long:check:${check.id}`,
@@ -421,7 +436,7 @@ export function buildCalendarData(
       const startDay = rawDate ? safeDay(rawDate) : null;
       const d = startDay ?? T;
       const n = T - d;
-      const cap = n >= 1 ? `вручную, ${daysText(n)} назад` : "вручную, сегодня";
+      const cap = n >= 1 ? m.manualAgo(daysText(n, locale)) : m.manualToday;
       if (n >= 1) {
         long.push({
           key: `long:check:${check.id}`,
@@ -468,7 +483,7 @@ export function buildCalendarData(
   for (const resource of visible) {
     if (resource.kind !== "server") continue;
     const row = rowById.get(`resource:${resource.id}`);
-    if (!row || !row.label.startsWith("молчит")) continue;
+    if (!row || !row.label.startsWith(m.silentPrefix)) continue;
     const latest = latestMeasurementFor(resource.id, state.measurements ?? [], nowTime);
     if (!latest) continue;
     const startDay = safeDay(latest.measuredAt);
@@ -483,7 +498,7 @@ export function buildCalendarData(
       date: toIsoDay(startDay),
       d: startDay,
       tone: row.status,
-      cap: `молчит ${daysText(n)}`,
+      cap: m.silentDays(daysText(n, locale)),
       hover: null,
       priceCap: null,
       forecast: false,
@@ -510,9 +525,9 @@ export function buildCalendarData(
       seenNow.add(dedupeKey);
       let cap: string;
       if (incident.kind === "server" || incident.kind === "site") {
-        cap = `не отвечает ${formatShortDuration(nowTime - startTime)}`;
+        cap = m.notResponding(formatShortDuration(nowTime - startTime, locale));
       } else if (incident.kind === "connection") {
-        cap = "нет соединения";
+        cap = m.noConnection;
       } else {
         cap = incident.title;
       }
@@ -538,12 +553,12 @@ export function buildCalendarData(
       if (incident.kind === "backup") continue;
       const startDay = safeDay(incident.startedAt);
       if (startDay === null) continue;
-      const duration = pastDurationLabel(endTime! - startTime);
+      const duration = pastDurationLabel(endTime! - startTime, locale);
       let cap: string;
       if (incident.kind === "server" || incident.kind === "site") {
-        cap = `${duration} не отвечал`;
+        cap = m.wasDown(duration);
       } else if (incident.kind === "connection") {
-        cap = "нет соединения";
+        cap = m.noConnection;
       } else {
         cap = incident.title;
       }
@@ -581,9 +596,9 @@ export function buildCalendarData(
       date: toIsoDay(day),
       d: day,
       tone: "green",
-      cap: "оплачено",
+      cap: m.paid,
       hover: null,
-      priceCap: resourceCaption(resource),
+      priceCap: resourceCaption(resource, locale),
       forecast: false,
       alien: resource.ownership === "other",
       first: false,
@@ -605,7 +620,7 @@ export function buildCalendarData(
   return {
     year,
     month,
-    m,
+    m: mIndex,
     A,
     B,
     T,
@@ -618,17 +633,19 @@ export function buildCalendarData(
     past,
     now: nowItems,
     pay,
+    locale,
   };
 }
 
-export function summaryParts(data: CalendarData): SummaryParts {
+export function summaryParts(data: CalendarData, localeOverride?: Locale): SummaryParts {
+  const locale = localeOverride ?? data.locale ?? "ru";
+  const m = dictionaries[locale].calendar;
   const amounts = CURRENCY_ORDER.filter((currency) => data.totals.byCurrency[currency]).map(
-    (currency) => formatMoney(data.totals.byCurrency[currency], currency),
+    (currency) => formatMoney(data.totals.byCurrency[currency], currency, locale),
   );
   return {
-    label: data.cur ? "Осталось" : "За месяц",
+    label: data.cur ? m.summaryLeft : m.summaryMonth,
     amounts,
-    withoutPrice: data.totals.withoutPrice > 0 ? `без цены ${data.totals.withoutPrice}` : null,
+    withoutPrice: data.totals.withoutPrice > 0 ? m.withoutPrice(data.totals.withoutPrice) : null,
   };
 }
-

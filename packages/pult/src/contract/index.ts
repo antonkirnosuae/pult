@@ -8,6 +8,7 @@ export {
   fitsPaymentDay,
   moscowDateParts,
   moscowTimeLabel,
+  monthsLabel,
   occurrences,
   pluralRu,
   toDayNumber,
@@ -34,7 +35,7 @@ export {
 export type { PultState, Row, RowKind, RowSection, Status } from "./status.js";
 export { SILENT_AFTER_MS, silenceReachedAt } from "./silence.js";
 export type { Outage } from "./silence.js";
-export { monthlyTotals, totals } from "./money.js";
+export { formatMoney, monthlyTotals, totals } from "./money.js";
 export type { Totals } from "./money.js";
 export {
   LOAD_RANGES,

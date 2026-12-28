@@ -4,7 +4,9 @@
 // спрашиваем до запроса), --docker добавляется только по включённому
 // переключателю, а после выдачи команды ждём первый замер.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Resource } from "../../contract/index";
+import type { Locale, Resource } from "../../contract/index";
+import { dictionaries } from "../../i18n/index";
+import { useLocale, useT } from "../i18n";
 import { Icon } from "../icons";
 import { fetchWithTimeout } from "../http";
 import { findCreatedResource, type PendingResourceCreate } from "./pendingCreate";
@@ -23,8 +25,14 @@ export class ApiError extends Error {
   }
 }
 
-export async function postJson<T>(url: string, body?: unknown): Promise<T> {
-  if (typeof fetch !== "function") throw new Error("Сеть недоступна");
+export async function postJson<T>(
+  url: string,
+  body?: unknown,
+  locale: Locale = "ru",
+): Promise<T> {
+  if (typeof fetch !== "function") {
+    throw new Error(dictionaries[locale].resources.connect.networkUnavailable);
+  }
   const init: RequestInit = {
     method: "POST",
     credentials: "same-origin",
@@ -48,12 +56,17 @@ export async function postJson<T>(url: string, body?: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function apiErrorMessage(error: unknown, fallback: string): string {
+export function apiErrorMessage(
+  error: unknown,
+  fallback: string,
+  locale: Locale = "ru",
+): string {
+  const messages = dictionaries[locale].resources.connect;
   if (error instanceof ApiError) {
-    if (error.status === 401) return "Сессия истекла — войдите заново";
-    if (error.status === 409) return "Такой ресурс уже есть";
-    if (error.status === 400) return "Проверьте поля формы";
-    if (error.code === "forbidden_origin") return "Запрос отклонён сервером";
+    if (error.status === 401) return messages.sessionExpired;
+    if (error.status === 409) return messages.conflict;
+    if (error.status === 400) return messages.checkFields;
+    if (error.code === "forbidden_origin") return messages.forbiddenOrigin;
   }
   return fallback;
 }
@@ -81,14 +94,15 @@ export type ServerConnectState = {
   copy: () => Promise<void>;
 };
 
-export const NEW_KEY_WARNING =
-  "Новый ключ отменяет старый: подключённый сервер перестанет присылать замеры.";
+export const NEW_KEY_WARNING = dictionaries.ru.resources.connect.newKeyWarning;
 
 export function useServerConnect(
   initialResourceId: string | null,
   onRefresh?: () => unknown,
   options?: ServerConnectOptions,
 ): ServerConnectState {
+  const locale = useLocale();
+  const messages = dictionaries[locale].resources.connect;
   const [resourceId, setResourceId] = useState(initialResourceId);
   const [command, setCommand] = useState<string | null>(null);
   const [provisioning, setProvisioning] = useState(false);
@@ -97,7 +111,7 @@ export function useServerConnect(
   const [docker, setDockerState] = useState(false);
   const resourceIdRef = useRef(initialResourceId);
   // Ответ на создание ресурса потерян: перед повтором перечитываем состояние и
-  // не шлём второй POST, если сервер уже создал «Сервер».
+  // не шлём второй POST, если сервер уже создал ресурс-заглушку.
   const pendingCreateRef = useRef<PendingResourceCreate | null>(null);
   const runningRef = useRef(false);
   const mountedRef = useRef(true);
@@ -149,7 +163,7 @@ export function useServerConnect(
     // предупреждаем и просим подтверждение ДО запроса.
     if (resourceIdRef.current) {
       if (typeof window === "undefined" || typeof window.confirm !== "function") return;
-      if (!window.confirm(NEW_KEY_WARNING)) return;
+      if (!window.confirm(messages.newKeyWarning)) return;
     }
     runningRef.current = true;
     setProvisioning(true);
@@ -165,7 +179,7 @@ export function useServerConnect(
           if (!resources) {
             if (mountedRef.current) {
               setCommand(null);
-              setError("Не удалось проверить, создан ли сервер: нет связи. Попробуйте ещё раз.");
+              setError(messages.createCheckFailed);
             }
             return;
           }
@@ -181,16 +195,20 @@ export function useServerConnect(
         if (!id) {
           const pendingCreate: PendingResourceCreate = {
             kind: "server",
-            name: "Сервер",
+            name: messages.serverName,
             hoster: null,
             baselineIds: new Set((getResourcesRef.current?.() ?? []).map((item) => item.id)),
           };
           let resource: CreatedResource;
           try {
-            resource = await postJson<CreatedResource>("/api/resources", {
-              kind: "server",
-              name: "Сервер",
-            });
+            resource = await postJson<CreatedResource>(
+              "/api/resources",
+              {
+                kind: "server",
+                name: messages.serverName,
+              },
+              locale,
+            );
           } catch (cause: unknown) {
             // 5xx — такой же неопределённый исход, как обрыв связи: сервер мог
             // создать ресурс, а прокси вернуть ошибку. Явные 4xx — отказ.
@@ -212,6 +230,8 @@ export function useServerConnect(
       }
       const key = await postJson<BuilderKeyResponse>(
         `/api/resources/${encodeURIComponent(id)}/builder-key`,
+        undefined,
+        locale,
       );
       if (typeof key?.installCommand !== "string" || key.installCommand.length === 0) {
         throw new Error("missing install command");
@@ -222,12 +242,12 @@ export function useServerConnect(
     } catch (cause: unknown) {
       if (!mountedRef.current) return;
       setCommand(null);
-      setError(apiErrorMessage(cause, "Не удалось получить команду подключения"));
+      setError(apiErrorMessage(cause, messages.getCommandFailed, locale));
     } finally {
       runningRef.current = false;
       if (mountedRef.current) setProvisioning(false);
     }
-  }, []);
+  }, [locale]);
 
   const copy = async () => {
     if (!displayCommand) return;
@@ -257,6 +277,7 @@ export function useServerConnect(
 }
 
 function ConnectOptions({ connect }: { connect: ServerConnectState }) {
+  const messages = useT().resources.connect;
   const { docker, setDocker } = connect;
   return (
     <div className="connect-docker">
@@ -267,15 +288,17 @@ function ConnectOptions({ connect }: { connect: ServerConnectState }) {
         aria-checked={docker}
         onClick={() => setDocker(!docker)}
       >
-        <span>Считать контейнеры</span>
+        <span>{messages.countContainers}</span>
         <i />
       </button>
-      <p className="note">Даёт сборщику права уровня root на этом сервере</p>
+      <p className="note">{messages.rootRightsNote}</p>
     </div>
   );
 }
 
 export function ServerConnect({ connect }: { connect: ServerConnectState }) {
+  const messages = useT().resources.connect;
+  const actions = useT().resources.actions;
   const {
     hasResource,
     command,
@@ -299,7 +322,7 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
           onClick={() => void provision()}
         >
           <Icon name="refresh" size={16} />
-          Повторить
+          {actions.retry}
         </button>
         <ConnectOptions connect={connect} />
       </>
@@ -310,12 +333,12 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
       <>
         <p className="note">
           {hasResource
-            ? `Сервер ещё не прислал замеры. ${NEW_KEY_WARNING} Если команда уже запущена, подождите: новая отключит прежнюю.`
-            : "Создадим ресурс «Сервер» и выпустим команду подключения."}
+            ? messages.hasResourceNote(messages.newKeyWarning)
+            : messages.createNote}
         </p>
         <button className="pill main" type="button" onClick={() => void provision()}>
           <Icon name="server" size={16} />
-          {hasResource ? "Получить новую команду" : "Получить команду"}
+          {hasResource ? messages.getNewCommand : messages.getCommand}
         </button>
         <ConnectOptions connect={connect} />
       </>
@@ -324,7 +347,7 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
   return (
     <>
       <div className="cmd">
-        <code>{displayCommand ?? "Получаем команду…"}</code>
+        <code>{displayCommand ?? messages.gettingCommand}</code>
       </div>
       <button
         className="pill main"
@@ -333,24 +356,24 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
         disabled={!displayCommand || provisioning}
       >
         <Icon name="copy" size={16} />
-        {copyState === "copied" ? "Скопировано" : "Скопировать"}
+        {copyState === "copied" ? messages.copied : messages.copy}
       </button>
       {copyState === "error" ? (
         <p className="note" role="alert">
-          Не удалось скопировать — выделите команду вручную.
+          {messages.copyFailed}
         </p>
       ) : null}
       {copyState === "copied" ? (
         <p className="note" role="status">
-          Команда скопирована
+          {messages.copiedNote}
         </p>
       ) : null}
       <p className="wait">
         <i className="pulse" />
-        Ждём сервер
+        {messages.waitingServer}
       </p>
       <p className="note" role="note">
-        Ключ виден один раз: сохраните команду — при повторном открытии она не появится.
+        {messages.keyOnceNote}
       </p>
       <ConnectOptions connect={connect} />
     </>
@@ -367,12 +390,13 @@ export function ConnectSection({
   onRefresh?: () => unknown;
   pollIntervalMs?: number;
 }) {
+  const messages = useT().resources.connect;
   const connect = useServerConnect(resourceId, onRefresh, {
     ...(pollIntervalMs === undefined ? {} : { pollIntervalMs }),
   });
   return (
     <section className="connect">
-      <h3>Подключить сервер</h3>
+      <h3>{messages.sectionTitle}</h3>
       <ServerConnect connect={connect} />
     </section>
   );

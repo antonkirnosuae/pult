@@ -14,7 +14,8 @@ import {
   SESSION_TTL_MS,
 } from "./auth.js";
 import { transaction } from "./db.js";
-import { createPerson, getPersonBySub } from "./hub.js";
+import { createPerson, getPersonBySub, setPersonLocale } from "./hub.js";
+import { localeFromAcceptLanguage } from "./localize.js";
 import {
   consumeInvitation,
   getInvitationByHash,
@@ -320,6 +321,12 @@ export const authPlugin: FastifyPluginAsync = async (auth) => {
     const hub = auth.pultHub;
     const nowIso = now.toISOString();
     const displayName = claims.name ?? claims.email ?? claims.sub;
+    const acceptLanguage = request.headers["accept-language"];
+    const hasAcceptLanguage =
+      typeof acceptLanguage === "string" && acceptLanguage.trim().length > 0;
+    const browserLocale = hasAcceptLanguage
+      ? localeFromAcceptLanguage(acceptLanguage)
+      : null;
     let outcome:
       | { kind: "ok"; key: string }
       | { kind: "need_invite" }
@@ -351,6 +358,7 @@ export const authPlugin: FastifyPluginAsync = async (auth) => {
           }
           auth.pultSpaces.open(person.spaceId);
         }
+        if (browserLocale !== null) setPersonLocale(hub, person.sub, browserLocale);
         const key = createSessionKey();
         deleteExpiredSessions(hub, now);
         createSession(hub, {

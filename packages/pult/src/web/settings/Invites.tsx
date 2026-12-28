@@ -10,10 +10,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { daysLabel } from "../../contract/index";
+import type { Locale } from "../../contract/index";
+import { dictionaries, type Messages } from "../../i18n";
+import { useLocale, useT } from "../i18n";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
-import { shortDateLabel } from "../resource/derive";
 import type { PultStateController } from "../state";
+import { settingsShortDate } from "./format";
 import { InvitePanel, type InvitationRow } from "./InvitePanel";
 
 const DAY_MS = 86_400_000;
@@ -34,23 +36,17 @@ function parseInvitation(value: unknown): InvitationRow | null {
   };
 }
 
-export function invitationName(invite: InvitationRow): string {
+export function invitationName(
+  invite: InvitationRow,
+  messages: Messages = dictionaries.ru,
+): string {
   const usedName = invite.usedByName?.trim();
   if (invite.usedAt && usedName) return usedName;
   const label = invite.label?.trim();
   if (label) return label;
-  return invite.usedAt ? "Пользователь" : "Приглашение";
-}
-
-/** Винительный/родительный для подписи кнопки: «для Лены», «для Ильи». */
-function guestGenitive(name: string): string {
-  const trimmed = name.trim();
-  if (trimmed.endsWith("а")) {
-    const prev = trimmed.at(-2)?.toLowerCase() ?? "";
-    return trimmed.slice(0, -1) + ("гкхжшщчц".includes(prev) ? "и" : "ы");
-  }
-  if (trimmed.endsWith("я")) return trimmed.slice(0, -1) + "и";
-  return trimmed;
+  return invite.usedAt
+    ? messages.settings.invites.defaultUsed
+    : messages.settings.invites.defaultWaiting;
 }
 
 /** Принявшие — сверху, затем ждущие; просроченные/отозванные/битые скрыты. */
@@ -76,16 +72,22 @@ export function visibleInvitations(
   return [...accepted, ...waiting];
 }
 
-export function inviteSubtitle(invite: InvitationRow, nowIso: string): string | null {
+export function inviteSubtitle(
+  invite: InvitationRow,
+  nowIso: string,
+  messages: Messages = dictionaries.ru,
+  locale: Locale = "ru",
+): string | null {
+  const inv = messages.settings.invites;
   if (invite.usedAt) {
-    const date = shortDateLabel(invite.usedAt, nowIso);
-    return date ? `Пользуется с ${date}` : null;
+    const date = settingsShortDate(invite.usedAt, nowIso, messages, locale);
+    return date ? inv.usedSince(date) : null;
   }
   const expiresMs = Date.parse(invite.expiresAt);
   const nowMs = Date.parse(nowIso);
   if (!Number.isFinite(expiresMs) || !Number.isFinite(nowMs)) return null;
   const days = Math.max(1, Math.ceil((expiresMs - nowMs) / DAY_MS));
-  return `Ссылка действует ещё ${daysLabel(days)}`;
+  return inv.expiresIn(messages.dates.days(days));
 }
 
 function mergeCreated(current: InvitationRow[], created: InvitationRow): InvitationRow[] {
@@ -107,6 +109,9 @@ export function InvitesSection({
   nowIso: string;
   openPanel?: (spec: PanelSpec, options?: PanelOpenOptions) => void;
 }): ReactNode {
+  const t = useT();
+  const locale = useLocale();
+  const inv = t.settings.invites;
   const [invites, setInvites] = useState<InvitationRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -133,7 +138,7 @@ export function InvitesSection({
       });
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       if (!response.ok) {
-        setLoadError("Не удалось загрузить приглашения. Попробуйте ещё раз.");
+        setLoadError(inv.loadError);
         setInvites((current) => current ?? []);
         return;
       }
@@ -156,10 +161,10 @@ export function InvitesSection({
       setInvites(mergeServer(rows, createdRef.current));
     } catch {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setLoadError("Не удалось загрузить приглашения: нет связи.");
+      setLoadError(inv.loadError);
       setInvites((current) => current ?? []);
     }
-  }, [controller]);
+  }, [controller, inv.loadError]);
 
   useEffect(() => {
     void loadInvites();
@@ -174,20 +179,20 @@ export function InvitesSection({
     if (!openPanel) return;
     openPanel({
       variant: "set",
-      title: "Пригласить",
+      title: inv.panelTitle,
       cover: true,
       content: <InvitePanel controller={controller} onCreated={rememberCreated} />,
     });
-  }, [controller, openPanel, rememberCreated]);
+  }, [controller, inv.panelTitle, openPanel, rememberCreated]);
 
   const revoke = useCallback(
     async (invite: InvitationRow) => {
       if (revokingRef.current) return;
-      const name = invitationName(invite);
+      const name = invitationName(invite, t);
       if (typeof window === "undefined" || typeof window.confirm !== "function") {
         return;
       }
-      const message = `Отозвать приглашение для «${name}»? Ссылка перестанет работать.`;
+      const message = inv.revokeConfirm(name);
       if (!window.confirm(message)) return;
       revokingRef.current = true;
       setRevokingId(invite.id);
@@ -207,21 +212,21 @@ export function InvitesSection({
             (current ?? []).filter((item) => item.id !== invite.id),
           );
           if (response.status === 404) {
-            setRevokeError("Приглашение не найдено — возможно, его уже отозвали.");
+            setRevokeError(inv.notFound);
           }
           return;
         }
-        setRevokeError("Не удалось отозвать приглашение. Попробуйте ещё раз.");
+        setRevokeError(inv.revokeError);
       } catch {
         if (mountedRef.current) {
-          setRevokeError("Не удалось отозвать приглашение: нет связи.");
+          setRevokeError(inv.revokeError);
         }
       } finally {
         revokingRef.current = false;
         if (mountedRef.current) setRevokingId(null);
       }
     },
-    [controller],
+    [controller, inv.notFound, inv.revokeConfirm, inv.revokeError, t],
   );
 
   const rows = useMemo(
@@ -231,19 +236,19 @@ export function InvitesSection({
 
   return (
     <section className="settings-invites">
-      <h3>Приглашения</h3>
+      <h3>{inv.heading}</h3>
       {loadError ? (
         <div className="note err" role="status">
           {loadError}{" "}
           <button className="pill" type="button" onClick={() => void loadInvites()}>
-            Повторить
+            {inv.retry}
           </button>
         </div>
       ) : null}
-      {invites === null ? <p className="note">Загрузка…</p> : null}
+      {invites === null ? <p className="note">{inv.loading}</p> : null}
       {rows.map((invite) => {
-        const name = invitationName(invite);
-        const subtitle = inviteSubtitle(invite, nowIso);
+        const name = invitationName(invite, t);
+        const subtitle = inviteSubtitle(invite, nowIso, t, locale);
         const waiting = !invite.usedAt;
         return (
           <div className="ch rw2" key={invite.id}>
@@ -255,12 +260,12 @@ export function InvitesSection({
               <button
                 className="pill"
                 type="button"
-                aria-label={`Отозвать приглашение для ${guestGenitive(name)}`}
+                aria-label={inv.revokeAria(name)}
                 disabled={revokingId !== null}
                 aria-busy={revokingId === invite.id}
                 onClick={() => void revoke(invite)}
               >
-                Отозвать
+                {inv.revoke}
               </button>
             ) : null}
           </div>
@@ -272,7 +277,7 @@ export function InvitesSection({
         </p>
       ) : null}
       <button className="pill" type="button" onClick={openInvite}>
-        Пригласить
+        {inv.inviteButton}
       </button>
     </section>
   );

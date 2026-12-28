@@ -12,6 +12,8 @@ import {
   type Settings,
 } from "../contract/index";
 import { fetchWithTimeout } from "./http";
+import { dictionaries } from "../i18n";
+import type { Locale } from "../contract/index";
 
 export type StatePayment = {
   resourceId: string;
@@ -28,9 +30,13 @@ export type PaymentLogEntry = {
   source: "manual" | "auto";
 };
 
+export type WebhookKind = "taskless" | "custom";
+
 export type PultSettings = Settings & {
   webhookConfigured?: boolean;
   webhookSource?: "env" | "space" | null;
+  /** Признак адреса Taskless; сам адрес сервер наружу не отдаёт. */
+  webhookKind?: WebhookKind | null;
 };
 
 export type PultStateResponse = {
@@ -107,8 +113,8 @@ export function formatMoscowTime(ms: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-export function offlineLabel(offlineSince: number): string {
-  return `Нет связи с ${formatMoscowTime(offlineSince)}`;
+export function offlineLabel(offlineSince: number, locale: Locale = "ru"): string {
+  return dictionaries[locale].common.offlineSince(formatMoscowTime(offlineSince));
 }
 
 export class PultStateController {
@@ -146,7 +152,7 @@ export class PultStateController {
       options.fetchImpl ??
       ((input, init) => {
         if (typeof fetch !== "function") {
-          return Promise.reject(new Error("fetch недоступен"));
+          return Promise.reject(new Error(dictionaries.ru.errors.fetchUnavailable));
         }
         return fetch(input, init);
       });

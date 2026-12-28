@@ -1,4 +1,5 @@
 // TAS-1389: выбор программы ИИ — сегментированный переключатель из макета.
+import { useT } from "../i18n";
 import { CONNECT_PROGRAMS, type ConnectProgram } from "./commands";
 
 export function ProgramPicker({
@@ -8,8 +9,9 @@ export function ProgramPicker({
   value: ConnectProgram;
   onChange: (program: ConnectProgram) => void;
 }) {
+  const t = useT();
   return (
-    <div className="seg" role="group" aria-label="Программа">
+    <div className="seg" role="group" aria-label={t.connect.programPickerLabel}>
       {CONNECT_PROGRAMS.map((program) => (
         <button
           key={program.id}

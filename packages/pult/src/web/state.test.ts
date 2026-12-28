@@ -27,6 +27,7 @@ function stateFixture(overrides: Partial<PultStateResponse> = {}): PultStateResp
         modelLimit: true,
       },
       showForeign: true,
+      locale: null,
     },
     now: "2026-11-18T10:00:00.000Z",
     ...overrides,

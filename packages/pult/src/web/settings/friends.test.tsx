@@ -42,6 +42,7 @@ function settings(
         modelLimit: true,
       },
       showForeign: true,
+      locale: "ru",
     }),
     ...overrides,
   };
@@ -466,7 +467,7 @@ describe("настройки: «Куда писать о проблемах»", 
       fetchImpl,
     );
     const section = channelSection();
-    expect(within(section).getByText("Канал «Пульт» в Taskless")).toBeTruthy();
+    expect(within(section).getByText("Канал в Taskless")).toBeTruthy();
     expect(await within(section).findByText("Дошло сегодня в 09:00")).toBeTruthy();
     expect(within(section).queryByRole("button", { name: "Отключить" })).toBeNull();
     const testButton = within(section).getByRole("button", { name: "Проверить" });
@@ -523,7 +524,7 @@ describe("настройки: «Куда писать о проблемах»", 
 
   it("после сохранения своего адреса повторное открытие настроек показывает «Свой адрес»", async () => {
     const dialog = await openAppSettings(webhookFetchMock(null));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Другой адрес" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Подключить Taskless" }));
     fireEvent.change(within(dialog).getByLabelText("Адрес вебхука"), {
       target: { value: "https://hooks.example/hook" },
     });
@@ -579,7 +580,7 @@ describe("настройки: «Куда писать о проблемах»", 
       return jsonResponse(404, { error: "not_found" });
     });
     const dialog = await openAppSettings(fetchMock);
-    expect(await within(dialog).findByText("Канал «Пульт» в Taskless")).toBeTruthy();
+    expect(await within(dialog).findByText("Канал в Taskless")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Серверы: больше" }));
     await waitFor(() =>
       expect(
@@ -593,13 +594,13 @@ describe("настройки: «Куда писать о проблемах»", 
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(within(dialog).getByText("Канал «Пульт» в Taskless")).toBeTruthy();
+    expect(within(dialog).getByText("Канал в Taskless")).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Закрыть" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Настройки" })).toBeNull());
     fireEvent.click(await screen.findByRole("button", { name: "Настройки" }));
     const reopened = await screen.findByRole("dialog", { name: "Настройки" });
-    expect(await within(reopened).findByText("Канал «Пульт» в Taskless")).toBeTruthy();
+    expect(await within(reopened).findByText("Канал в Taskless")).toBeTruthy();
   });
 
   it("кнопка «Проверить» одна у владельца с env-каналом, у гостя без канала её нет; старый раздел «О чём писать»", async () => {
@@ -654,7 +655,7 @@ describe("настройки: «Куда писать о проблемах»", 
     const section = within(dialog).getByRole("heading", { name: "Куда писать о проблемах" })
       .closest("section") as HTMLElement;
     await within(section).findByText(EMPTY_CHANNEL_TEXT);
-    fireEvent.click(within(section).getByRole("button", { name: "Другой адрес" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Подключить Taskless" }));
     fireEvent.change(within(section).getByLabelText("Адрес вебхука"), {
       target: { value: "https://hooks.example/hook" },
     });
@@ -669,7 +670,7 @@ describe("настройки: «Куда писать о проблемах»", 
     );
   });
 
-  it("Telegram недоступен — только «Другой адрес»; адрес не возвращается на экран, «Отключить» шлёт null", async () => {
+  it("Telegram недоступен — только «Подключить Taskless»; адрес не возвращается на экран, «Отключить» шлёт null", async () => {
     const puts: Array<Record<string, unknown>> = [];
     const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
@@ -700,7 +701,7 @@ describe("настройки: «Куда писать о проблемах»", 
     const section = channelSection();
     expect(await within(section).findByText(EMPTY_CHANNEL_TEXT)).toBeTruthy();
     expect(within(section).queryByRole("button", { name: "Подключить Telegram" })).toBeNull();
-    fireEvent.click(within(section).getByRole("button", { name: "Другой адрес" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Подключить Taskless" }));
     const input = within(section).getByLabelText("Адрес вебхука");
     fireEvent.change(input, { target: { value: "ftp://bad.example/hook" } });
     fireEvent.click(within(section).getByRole("button", { name: "Сохранить" }));

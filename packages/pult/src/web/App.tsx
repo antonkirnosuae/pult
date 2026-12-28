@@ -40,6 +40,8 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from "./settings";
+import { type Locale } from "../i18n";
+import { I18nProvider, initialLocale, resolveAppLocale, saveLocale } from "./i18n";
 
 export { usePult } from "./pultContext";
 
@@ -492,6 +494,10 @@ function AppContent({
   const { controller, snapshot } = usePultController(inviteCode === null);
   const [motion, setMotionState] = useState(readMotion);
   const [theme, setThemeState] = useState<ThemePreference>(() => readThemePreference());
+  const initialLocaleRef = useRef<Locale>(initialLocale());
+  const locale: Locale = snapshot.data
+    ? resolveAppLocale(snapshot.data.settings.locale ?? null)
+    : initialLocaleRef.current;
   const [loginOverride, setLoginOverride] = useState<LoginPhase | null>(null);
   const loginTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -504,6 +510,11 @@ function AppContent({
     setThemeState(value);
     saveThemePreference(value);
   }, []);
+
+  useEffect(() => {
+    initialLocaleRef.current = locale;
+    saveLocale(locale);
+  }, [locale]);
 
   // Тема применяется до первой отрисовки React (инлайн-скрипт index.html уже
   // поставил data-theme до загрузки бандла), а «как в системе» слушает смену
@@ -599,9 +610,10 @@ function AppContent({
       snapshot.phase === "offline");
 
   return (
-    <StrandMotionContext.Provider value={motion}>
-      <div data-board className={`board ${phone ? "phone" : "desktop"}`}>
-        <div className="host">
+    <I18nProvider locale={locale}>
+      <StrandMotionContext.Provider value={motion}>
+        <div data-board className={`board ${phone ? "phone" : "desktop"}`}>
+          <div className="host">
           {inviteCode !== null ? (
             <InviteLinkScreen
               key={inviteCode}
@@ -639,9 +651,10 @@ function AppContent({
               ) : null}
             </>
           )}
+          </div>
         </div>
-      </div>
-    </StrandMotionContext.Provider>
+      </StrandMotionContext.Provider>
+    </I18nProvider>
   );
 }
 

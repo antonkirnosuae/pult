@@ -1,6 +1,5 @@
 import {
   dueLabel,
-  formatPercent,
   isBalanceFresh,
   isReadingFresh,
   measurementMemoryPercent,
@@ -8,7 +7,8 @@ import {
   silenceReachedAt,
   SILENT_AFTER_MS,
 } from "../contract/index.js";
-import { daysLabel, pluralRu, toDayNumber } from "../contract/dates.js";
+import { daysLabel, toDayNumber } from "../contract/dates.js";
+import { dictionaries, type Locale } from "../i18n/index.js";
 import type {
   AlertSettings,
   DiskUsage,
@@ -43,7 +43,15 @@ import {
 import type { AlertConfig } from "./alerts.config.js";
 import { withTransaction, type PultDb } from "./db.js";
 import { serverDiskForecasts } from "./forecast.js";
-import type { HubDb } from "./hub.js";
+import { getPersonBySpaceId, type HubDb } from "./hub.js";
+import {
+  alertLocale,
+  formatAlertPercent,
+  localizeCheckError,
+  localizeConditionName,
+  localizeIncidentTitle,
+  localizeLimitLabel,
+} from "./localize.js";
 import { createSmtpMailer } from "./mailer.js";
 import { getWebhookUrl } from "./settings.repo.js";
 import { openSpaceTargets } from "./space-jobs.js";
@@ -113,6 +121,8 @@ export type AlertRuntime = {
   outages: readonly Outage[];
   /** Telegram-канал пространства; null — не выбран или не привязан. */
   telegram: TelegramChannel | null;
+  /** Язык последнего входа человека из hub — запасной, если в настройках null. */
+  lastLoginLocale?: Locale | null;
 };
 
 export type AlertRuntimeOverrides = {
@@ -125,6 +135,7 @@ export type AlertRuntimeOverrides = {
   webhookTimeoutMs?: number;
   outages?: readonly Outage[];
   telegram?: TelegramChannel | null;
+  lastLoginLocale?: Locale | null;
 };
 
 export type AlertDeliveryResult = { ok: true } | { ok: false; error: string };
@@ -181,6 +192,7 @@ export function buildAlertRuntime(
     webhookTimeoutMs: overrides.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS,
     outages: overrides.outages ?? [],
     telegram: overrides.telegram ?? null,
+    lastLoginLocale: overrides.lastLoginLocale ?? null,
   };
 }
 
@@ -194,9 +206,14 @@ export function buildSpaceAlertRuntime(options: {
   isOwner: boolean;
   spaceWebhookUrl: string | null;
   telegram?: TelegramChannel | null;
+  lastLoginLocale?: Locale | null;
   overrides?: AlertRuntimeOverrides | undefined;
 }): AlertRuntime {
   const overrides = options.overrides ?? {};
+  const lastLoginLocale =
+    options.lastLoginLocale !== undefined
+      ? options.lastLoginLocale
+      : (overrides.lastLoginLocale ?? null);
   const telegram =
     options.telegram !== undefined ? options.telegram : (overrides.telegram ?? null);
   if (options.isOwner) {
@@ -215,6 +232,7 @@ export function buildSpaceAlertRuntime(options: {
     return buildAlertRuntime(config, {
       ...overrides,
       telegram: envWebhook === null ? chosenTelegram : null,
+      lastLoginLocale,
     });
   }
   if (telegram) {
@@ -228,6 +246,7 @@ export function buildSpaceAlertRuntime(options: {
       webhookTimeoutMs: overrides.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS,
       outages: overrides.outages ?? [],
       telegram,
+      lastLoginLocale,
     };
   }
   return {
@@ -240,6 +259,7 @@ export function buildSpaceAlertRuntime(options: {
     webhookTimeoutMs: overrides.webhookTimeoutMs ?? DEFAULT_WEBHOOK_TIMEOUT_MS,
     outages: overrides.outages ?? [],
     telegram: null,
+    lastLoginLocale,
   };
 }
 
@@ -262,27 +282,28 @@ type ConditionSpec = {
   name: string;
 };
 
-function makePayload(message: MessageSpec | ConditionSpec, publicUrl: string): AlertPayload {
+function makePayload(
+  message: MessageSpec | ConditionSpec,
+  publicUrl: string,
+  locale: Locale,
+): AlertPayload {
   const eventKey = "eventKey" in message ? message.eventKey : message.conditionKey;
   return {
     title: message.title,
     text: message.text,
     level: message.level,
-    link: { url: publicUrl, label: "Открыть Пульт" },
+    link: { url: publicUrl, label: dictionaries[locale].alerts.openPult },
     dedupKey: eventKey,
   };
 }
 
-function capitalize(text: string): string {
-  if (text.length === 0) return text;
-  return text[0]!.toUpperCase() + text.slice(1);
-}
-
 const CURRENCY_SYMBOL: Record<string, string> = { RUB: "₽", USD: "$", EUR: "€" };
 
-function formatPrice(resource: Resource): string {
+function formatPrice(resource: Resource, locale: Locale): string {
   if (resource.price === null || resource.price === undefined) return "";
-  const amount = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 })
+  const amount = new Intl.NumberFormat(locale === "en" ? "en-US" : "ru-RU", {
+    maximumFractionDigits: 2,
+  })
     .format(resource.price)
     .replace(/[\u00a0\u202f]/g, " ");
   const symbol = resource.currency ? CURRENCY_SYMBOL[resource.currency] : undefined;
@@ -305,10 +326,6 @@ function moscowHour(now: Date): number {
   const parts = moscowHourFormatter.formatToParts(now);
   const hour = parts.find((part) => part.type === "hour")?.value;
   return hour === undefined ? 0 : Number(hour);
-}
-
-function minutesWord(n: number): string {
-  return pluralRu(n, "минуту", "минуты", "минут");
 }
 
 function activeIncidents(state: ReturnType<typeof getState>, nowTime: number): Incident[] {
@@ -475,8 +492,10 @@ function computeConditions(
   settings: Settings,
   now: Date,
   activeByKey: Map<string, ActiveCondition>,
+  locale: Locale,
   outages: readonly Outage[] = [],
 ): Map<string, ConditionSpec> {
+  const t = dictionaries[locale].alerts;
   const result = new Map<string, ConditionSpec>();
   const nowTime = now.getTime();
   const measurements = latestMeasurementMap(state.measurements, nowTime);
@@ -504,12 +523,12 @@ function computeConditions(
     if (since === null) continue;
     const minutes = Math.max(5, Math.floor((nowTime - since) / 60_000));
     const affected = affectedProjects(resource, state);
-    const text = `${resource.name} не отвечает ${minutes} ${minutesWord(minutes)}.${affected ? ` Встали: ${affected}` : ""}`;
+    const text = t.serverDownText(resource.name, minutes, affected || null);
     result.set(`server:${resource.id}`, {
       conditionKey: `server:${resource.id}`,
       kind: "server",
       resourceId: resource.id,
-      title: "Сервер не отвечает",
+      title: t.serverDownTitle,
       text,
       level: resource.required ? "error" : "warn",
       name: resource.name,
@@ -528,8 +547,9 @@ function computeConditions(
       conditionKey: key,
       kind: "server",
       resourceId: check.resourceId ?? null,
-      title: check.kind === "unit" ? "Служба не работает" : "Нет соединения",
-      text: check.lastError ? `${name} — ${check.lastError}` : name,
+      title:
+        check.kind === "unit" ? t.serverCheckUnitTitle : t.serverCheckConnectionTitle,
+      text: t.serverCheckText(name, localizeCheckError(check.lastError, locale)),
       level: "error",
       name,
     });
@@ -562,8 +582,8 @@ function computeConditions(
         conditionKey: key,
         kind: "memory",
         resourceId: resource.id,
-        title: "Память на исходе",
-        text: `Память ${resource.name}: занято ${formatPercent(latestPercent)} %`,
+        title: t.memoryTitle,
+        text: t.memoryText(resource.name, formatAlertPercent(latestPercent, locale)),
         level: "warn",
         name: resource.name,
       });
@@ -578,8 +598,8 @@ function computeConditions(
       conditionKey: key,
       kind: "memory",
       resourceId: resource.id,
-      title: "Память на исходе",
-      text: `Память ${resource.name}: занято ${formatPercent(latestPercent)} %`,
+      title: t.memoryTitle,
+      text: t.memoryText(resource.name, formatAlertPercent(latestPercent, locale)),
       level: "warn",
       name: resource.name,
     });
@@ -615,8 +635,8 @@ function computeConditions(
       conditionKey: key,
       kind: "cpu",
       resourceId: resource.id,
-      title: "Процессор загружен",
-      text: `Процессор ${resource.name}: средняя загрузка ${formatPercent(average)} %`,
+      title: t.cpuTitle,
+      text: t.cpuText(resource.name, formatAlertPercent(average, locale)),
       level: "warn",
       name: resource.name,
     });
@@ -671,8 +691,8 @@ function computeConditions(
           conditionKey: key,
           kind: "disk",
           resourceId: resource.id,
-          title: "Место на диске",
-          text: `Диск ${name} занят на ${formatPercent(disk.percent)} %`,
+          title: t.diskTitle,
+          text: t.diskText(name, formatAlertPercent(disk.percent, locale)),
           level: "warn",
           name,
         });
@@ -710,8 +730,8 @@ function computeConditions(
         conditionKey: forecastKey,
         kind: "disk",
         resourceId: resource.id,
-        title: "Места хватит меньше чем на неделю",
-        text: `Диск ${name}: по прогнозу места хватит на ${daysLabel(days)}`,
+        title: t.diskForecastTitle,
+        text: t.diskForecastText(name, daysLabel(days, locale)),
         level: "warn",
         name,
       });
@@ -727,7 +747,9 @@ function computeConditions(
       const key = `backup:${row.id}`;
       const red = row.status === "red";
       const check = state.checks.find((item) => `backup:${item.id}` === row.id);
-      const reason = check?.lastError;
+      const reason = check?.lastError
+        ? localizeCheckError(check.lastError, locale)
+        : null;
       const sameResourceChecks =
         check?.resourceId !== null && check?.resourceId !== undefined
           ? state.checks.filter(
@@ -736,28 +758,35 @@ function computeConditions(
           : [];
       // Несколько копий одного ресурса различаем целью проверки, иначе тексты
       // тревог одинаковы и не понять, какая копия упала.
-      const name =
-        check && sameResourceChecks.length > 1 ? `${row.name}: ${check.target}` : row.name;
+      const name = localizeConditionName(
+        check && sameResourceChecks.length > 1 ? `${row.name}: ${check.target}` : row.name,
+        "backup",
+        locale,
+      );
       result.set(key, {
         conditionKey: key,
         kind: "backup",
         resourceId: row.resourceId,
-        title: red ? "Копия не проходит" : "Копии нет по расписанию",
-        text: red
-          ? `Копия не проходит: ${name}${reason ? ` — ${reason}` : ""}`
-          : `Копии нет по расписанию: ${name}`,
+        title: red ? t.backupFailedTitle : t.backupMissingTitle,
+        text: red ? t.backupFailedText(name, reason) : t.backupMissingText(name),
         level: red ? "error" : "warn",
         name,
       });
     } else if (row.kind === "site") {
       const key = `site:${row.id}`;
       const red = row.status === "red";
+      const siteName = localizeConditionName(row.name, "site", locale);
+      const incidentSentence =
+        locale === "en" ? localizeIncidentTitle(row.name, "en") : row.name;
       result.set(key, {
         conditionKey: key,
         kind: "site",
         resourceId: row.resourceId,
-        title: "Сайт не отвечает",
-        text: `${row.name} не отвечает`,
+        title: t.siteDownTitle,
+        text:
+          locale === "en" && incidentSentence !== row.name
+            ? incidentSentence
+            : t.siteDownText(siteName),
         level: red ? "error" : "warn",
         name: row.name,
       });
@@ -769,8 +798,8 @@ function computeConditions(
         conditionKey: key,
         kind: "site",
         resourceId: row.resourceId,
-        title: red ? "Сертификат истёк" : "Сертификат истекает",
-        text: `${row.name}: ${row.label}`,
+        title: red ? t.certificateExpiredTitle : t.certificateExpiringTitle,
+        text: t.certificateText(row.name, red),
         level: red ? "error" : "warn",
         name: row.name,
       });
@@ -780,8 +809,8 @@ function computeConditions(
         conditionKey: key,
         kind: "modelLimit",
         resourceId: row.resourceId,
-        title: "Лимит модели",
-        text: `${row.name}: ${row.label}`,
+        title: t.limitTitle,
+        text: t.limitText(row.name, localizeLimitLabel(row.label, locale)),
         level: "warn",
         name: row.name,
       });
@@ -827,10 +856,10 @@ function computeConditions(
       conditionKey: key,
       kind: "payment",
       resourceId: resource.id,
-      title: over ? "Баланс на исходе" : "Пора пополнить баланс",
+      title: over ? t.balanceLowTitle : t.balanceTopUpTitle,
       text: over
-        ? `${resource.name}: денег хватит меньше чем на день`
-        : `${resource.name}: денег хватит на ${daysLabel(days)}`,
+        ? t.balanceLowText(resource.name)
+        : t.balanceTopUpText(resource.name, daysLabel(days, locale)),
       level: over ? "error" : "warn",
       name: resource.name,
     });
@@ -850,30 +879,36 @@ type PaymentCandidate = {
   sendableNow: boolean;
 };
 
-function paymentCandidates(state: ReturnType<typeof getState>, now: Date): PaymentCandidate[] {
+function paymentCandidates(
+  state: ReturnType<typeof getState>,
+  now: Date,
+  locale: Locale,
+): PaymentCandidate[] {
   const today = toDayNumber(now);
   const hour = moscowHour(now);
+  const t = dictionaries[locale].alerts;
   const result: PaymentCandidate[] = [];
   for (const resource of state.resources) {
     if (resource.paidUntil === null || resource.paidUntil === undefined) continue;
     const stage = paymentStage(resource, state.settings, today);
     if (stage === null) continue;
 
-    const price = formatPrice(resource);
+    const price = formatPrice(resource, locale);
+    const due = dueLabel(resource.paidUntil, now, locale);
     let title: string;
     let text: string;
     let level: AlertLevel;
     if (stage === "overdue") {
-      title = "Оплата просрочена";
-      text = `Просрочена оплата ${resource.name}${price}: ${dueLabel(resource.paidUntil, now)}`;
+      title = t.paymentOverdueTitle;
+      text = t.paymentOverdueText(resource.name, price, due);
       level = "error";
     } else if (stage === "due") {
-      title = "Оплата сегодня";
-      text = `Сегодня оплата ${resource.name}${price}`;
+      title = t.paymentTodayTitle;
+      text = t.paymentTodayText(resource.name, price);
       level = "warn";
     } else {
-      title = "Скоро оплата";
-      text = `${capitalize(dueLabel(resource.paidUntil, now))} оплата ${resource.name}${price}`;
+      title = t.paymentUpcomingTitle;
+      text = t.paymentUpcomingText(resource.name, price, due);
       level = "warn";
     }
     result.push({
@@ -905,22 +940,30 @@ function endMessageFor(
   active: ActiveCondition,
   state: ReturnType<typeof getState>,
   now: Date,
+  locale: Locale,
 ): MessageSpec {
-  const name = activeConditionName(active, active.resourceId ?? "Ресурс");
+  const t = dictionaries[locale].alerts;
+  const rawName = activeConditionName(active, active.resourceId ?? t.resourceFallback);
   const kind = active.kind as AlertKind;
-  let title = "Тревога снята";
-  let text = `${name}: снова в порядке`;
+  const name =
+    locale === "en" && kind === "site"
+      ? localizeConditionName(rawName, "site", locale)
+      : locale === "en" && kind === "backup"
+        ? localizeConditionName(rawName, "backup", locale)
+        : rawName;
+  let title = t.endDefaultTitle;
+  let text = t.endDefaultText(name);
   if (active.conditionKey.startsWith(SERVER_CHECK_PREFIX)) {
-    title = "Снова работает";
-    text = `${name}: снова работает`;
+    title = t.endCheckTitle;
+    text = t.endCheckText(name);
   } else if (kind === "server") {
-    title = "Сервер снова на связи";
-    text = `${name} снова отвечает`;
+    title = t.endServerTitle;
+    text = t.endServerText(name);
   } else if (active.conditionKey.startsWith(FORECAST_KEY_PREFIX)) {
-    title = "Места на диске достаточно";
-    text = `Диск ${name}: места снова хватает`;
+    title = t.endForecastTitle;
+    text = t.endForecastText(name);
   } else if (kind === "disk") {
-    title = "Диск в норме";
+    title = t.endDiskTitle;
     const nowTime = now.getTime();
     const latest = latestMeasurementMap(state.measurements, nowTime).get(active.resourceId ?? "");
     const rootKey = `disk:${active.resourceId ?? ""}`;
@@ -934,31 +977,33 @@ function endMessageFor(
       latest === undefined
         ? undefined
         : alertDisks(latest).find((item) => item.mount === mount);
-    text =
+    text = t.endDiskText(
+      name,
       disk === undefined || disk.percent === null
-        ? `Диск ${name} снова в норме`
-        : `Диск ${name} снова в норме: занято ${formatPercent(disk.percent)} %`;
+        ? null
+        : formatAlertPercent(disk.percent, locale),
+    );
   } else if (kind === "backup") {
-    title = "Копия снова в порядке";
-    text = `Копия снова в порядке: ${name}`;
+    title = t.endBackupTitle;
+    text = t.endBackupText(name);
   } else if (active.conditionKey.startsWith("site:certificate:")) {
-    title = "Сертификат в порядке";
-    text = `${name}: с сертификатом снова всё в порядке`;
+    title = t.endCertificateTitle;
+    text = t.endCertificateText(name);
   } else if (kind === "site") {
-    title = "Сайт снова отвечает";
-    text = `${name} снова отвечает`;
+    title = t.endSiteTitle;
+    text = t.endSiteText(name);
   } else if (kind === "payment") {
-    title = "Баланс пополнен";
-    text = `${name}: денег снова достаточно`;
+    title = t.endPaymentTitle;
+    text = t.endPaymentText(name);
   } else if (kind === "modelLimit") {
-    title = "Лимит модели в норме";
-    text = `${name}: лимит модели снова в норме`;
+    title = t.endLimitTitle;
+    text = t.endLimitText(name);
   } else if (kind === "memory") {
-    title = "Память в норме";
-    text = `Память ${name}: снова в норме`;
+    title = t.endMemoryTitle;
+    text = t.endMemoryText(name);
   } else if (kind === "cpu") {
-    title = "Процессор в норме";
-    text = `Процессор ${name}: снова в норме`;
+    title = t.endCpuTitle;
+    text = t.endCpuText(name);
   }
   return {
     eventKey: `end:${active.conditionKey}:${active.startedAt}`,
@@ -970,14 +1015,20 @@ function endMessageFor(
   };
 }
 
-function enqueueMessage(db: PultDb, message: MessageSpec, createdAt: string, publicUrl: string): boolean {
+function enqueueMessage(
+  db: PultDb,
+  message: MessageSpec,
+  createdAt: string,
+  publicUrl: string,
+  locale: Locale,
+): boolean {
   return claimAlert(db, {
     eventKey: message.eventKey,
     kind: message.kind,
     resourceId: message.resourceId,
     createdAt,
     level: message.level,
-    payload: JSON.stringify(makePayload(message, publicUrl)),
+    payload: JSON.stringify(makePayload(message, publicUrl, locale)),
   });
 }
 
@@ -1005,8 +1056,10 @@ function skipSuperseded(db: PultDb, kind: string, conditionKey: string): void {
 async function postWebhook(
   runtime: AlertRuntime,
   payload: AlertPayload,
+  locale: Locale = "ru",
 ): Promise<AlertDeliveryResult> {
-  if (!runtime.webhookUrl) return { ok: false, error: "вебхук не настроен" };
+  const messages = dictionaries[locale].errors;
+  if (!runtime.webhookUrl) return { ok: false, error: messages.webhookNotConfigured };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.webhookTimeoutMs);
   timer.unref?.();
@@ -1025,20 +1078,23 @@ async function postWebhook(
       }
     }
     if (response.status >= 200 && response.status < 300) return { ok: true };
-    return { ok: false, error: `вебхук ответил ${response.status}` };
+    return { ok: false, error: messages.webhookStatus(response.status) };
   } catch (error) {
     // Сырую ошибку не отдаём: в ней может оказаться адрес вебхука с секретом.
     // Безопасные сообщения safeFetch (внутренний адрес и т.п.) не содержат
     // ни IP, ни URL — их можно показать человеку.
     if (error instanceof SafeFetchError) {
-      if (error.code === "blocked_address") return { ok: false, error: error.message };
-      if (error.code === "timeout") return { ok: false, error: "вебхук не ответил вовремя" };
+      if (error.code === "timeout") return { ok: false, error: messages.webhookTimeout };
       if (
+        error.code === "blocked_address" ||
         error.code === "too_many_redirects" ||
         error.code === "invalid_url" ||
         error.code === "unsupported_body"
       ) {
-        return { ok: false, error: error.message };
+        return {
+          ok: false,
+          error: localizeCheckError(error.message, locale) ?? error.message,
+        };
       }
     }
     const aborted =
@@ -1046,7 +1102,7 @@ async function postWebhook(
       (error.name === "AbortError" || error.name === "TimeoutError");
     return {
       ok: false,
-      error: aborted ? "вебхук не ответил вовремя" : "вебхук недоступен",
+      error: aborted ? messages.webhookTimeout : messages.webhookUnavailable,
     };
   } finally {
     clearTimeout(timer);
@@ -1056,9 +1112,11 @@ async function postWebhook(
 async function postTelegram(
   runtime: AlertRuntime,
   payload: AlertPayload,
+  locale: Locale = "ru",
 ): Promise<AlertDeliveryResult> {
+  const messages = dictionaries[locale].errors;
   const channel = runtime.telegram;
-  if (!channel) return { ok: false, error: "вебхук не настроен" };
+  if (!channel) return { ok: false, error: messages.webhookNotConfigured };
   const { text, replyMarkup } = buildTelegramAlertBody(payload);
   const result = await sendTelegramMessage(runtime.telegramFetchImpl, {
     token: channel.token,
@@ -1071,12 +1129,12 @@ async function postTelegram(
   if (result.kind === "forbidden") {
     // Бота заблокировали: привязка больше не действует.
     channel.onForbidden();
-    return { ok: false, error: "Telegram отключён: бот заблокирован" };
+    return { ok: false, error: messages.telegramForbidden };
   }
   if (result.kind === "status") {
-    return { ok: false, error: `Telegram ответил ${result.status}` };
+    return { ok: false, error: messages.telegramStatus(result.status) };
   }
-  return { ok: false, error: "Telegram недоступен" };
+  return { ok: false, error: messages.telegramUnavailable };
 }
 
 /** Нарастающая пауза между повторами: 1, 2, 3… минут (не больше 10). */
@@ -1144,6 +1202,7 @@ async function sendFallbackEmails(
   db: PultDb,
   now: Date,
   runtime: AlertRuntime,
+  locale: Locale,
 ): Promise<{ sent: number; failed: number }> {
   if (!runtime.mailer || !runtime.mailTo) return { sent: 0, failed: 0 };
   const alerts = listRedAlertsForEmail(
@@ -1166,7 +1225,7 @@ async function sendFallbackEmails(
     try {
       await runtime.mailer({
         to: runtime.mailTo,
-        subject: `Пульт: ${payload.title}`,
+        subject: dictionaries[locale].alerts.emailSubject(payload.title),
         text: `${payload.text}\n${payload.link.url}`,
       });
       setAlertEmailError(db, alert.eventKey, null);
@@ -1192,6 +1251,7 @@ function reconcile(
   now: Date,
   publicUrl: string,
   outages: readonly Outage[],
+  locale: Locale,
 ): { conditions: number; created: number } {
   const nowIso = now.toISOString();
   const settings = state.settings;
@@ -1207,6 +1267,7 @@ function reconcile(
       settings,
       now,
       activeByKey,
+      locale,
       outages,
     );
     conditions = current.size;
@@ -1237,7 +1298,7 @@ function reconcile(
             level: condition.level,
           };
           skipSuperseded(db, condition.kind, condition.conditionKey);
-          if (enqueueMessage(db, message, nowIso, publicUrl)) created += 1;
+          if (enqueueMessage(db, message, nowIso, publicUrl, locale)) created += 1;
         }
       } else {
         const levelChanged = existing.level !== condition.level;
@@ -1271,7 +1332,7 @@ function reconcile(
             level: condition.level,
           };
           skipSuperseded(db, condition.kind, condition.conditionKey);
-          if (enqueueMessage(db, message, nowIso, publicUrl)) created += 1;
+          if (enqueueMessage(db, message, nowIso, publicUrl, locale)) created += 1;
           setConditionAnnounced(db, condition.conditionKey, true);
         } else if (!existing.announced && (condition.kind === "cpu" || condition.kind === "memory")) {
           // Новые виды (память/процессор): их включили, пока условие уже идёт
@@ -1287,7 +1348,7 @@ function reconcile(
             level: condition.level,
           };
           skipSuperseded(db, condition.kind, condition.conditionKey);
-          if (enqueueMessage(db, message, nowIso, publicUrl)) created += 1;
+          if (enqueueMessage(db, message, nowIso, publicUrl, locale)) created += 1;
           setConditionAnnounced(db, condition.conditionKey, true);
         }
       }
@@ -1311,11 +1372,11 @@ function reconcile(
           active.conditionKey,
           active.startedAt,
         );
-        const message = endMessageFor(active, state, now);
+        const message = endMessageFor(active, state, now, locale);
         skipSuperseded(db, active.kind, active.conditionKey);
         // «Снова в порядке» имеет смысл, только если человек получил начало
         // эпизода в канал или письмом.
-        if (beginningDelivered && enqueueMessage(db, message, nowIso, publicUrl)) created += 1;
+        if (beginningDelivered && enqueueMessage(db, message, nowIso, publicUrl, locale)) created += 1;
       }
       deleteActiveCondition(db, active.conditionKey);
     }
@@ -1325,7 +1386,7 @@ function reconcile(
     }
 
     // Оплата: точечные события с детерминированными ключами, рестарт не двоит.
-    const payments = paymentCandidates(state, now);
+    const payments = paymentCandidates(state, now, locale);
     const paymentKeys = new Set(payments.map((payment) => payment.eventKey));
     for (const payment of payments) {
       if (!isAlertEnabled(settings, "payment")) {
@@ -1353,6 +1414,7 @@ function reconcile(
           },
           nowIso,
           publicUrl,
+          locale,
         )
       ) {
         created += 1;
@@ -1382,15 +1444,17 @@ export function runAlertTick(
     .catch(() => undefined)
     .then(async () => {
       const state = getState(db, now, runtime.outages);
+      const locale = alertLocale(state.settings.locale, runtime.lastLoginLocale);
       const { conditions, created } = reconcile(
         db,
         state,
         now,
         runtime.publicUrl,
         runtime.outages,
+        locale,
       );
       const delivery = await deliverDueAlerts(db, now, runtime);
-      const mail = await sendFallbackEmails(db, now, runtime);
+      const mail = await sendFallbackEmails(db, now, runtime, locale);
       return {
         conditions,
         created,
@@ -1410,17 +1474,20 @@ export function runAlertTick(
 export async function sendTestAlert(
   runtime: AlertRuntime,
   now: Date,
+  locale: Locale = "ru",
+  errorLocale: Locale = locale,
 ): Promise<AlertDeliveryResult> {
+  const t = dictionaries[locale].alerts;
   const payload: AlertPayload = {
-    title: "Проверка Пульта",
-    text: "Проверочное сообщение: связь с каналом работает.",
+    title: t.testTitle,
+    text: t.testText,
     level: "info",
-    link: { url: runtime.publicUrl, label: "Открыть Пульт" },
+    link: { url: runtime.publicUrl, label: t.openPult },
     dedupKey: `alerts:test:${now.toISOString()}`,
   };
   return runtime.webhookUrl === null && runtime.telegram !== null
-    ? postTelegram(runtime, payload)
-    : postWebhook(runtime, payload);
+    ? postTelegram(runtime, payload, errorLocale)
+    : postWebhook(runtime, payload, errorLocale);
 }
 
 /**
@@ -1441,12 +1508,14 @@ export function applyAlertSettingsChange(
   withTransaction(db.raw, () => {
     const activeRows = listActiveConditions(db);
     const activeByKey = new Map(activeRows.map((row) => [row.conditionKey, row]));
+    const locale = alertLocale(settings.locale, null);
     const current = computeConditions(
       db,
       state,
       settings,
       now,
       activeByKey,
+      locale,
       outages,
     );
     for (const kind of changedKinds) {
@@ -1471,7 +1540,7 @@ export function applyAlertSettingsChange(
       if (!enabled) {
         skipPendingAlertsForKind(db, kind);
         if (kind === "payment") {
-          for (const payment of paymentCandidates(state, now)) {
+          for (const payment of paymentCandidates(state, now, locale)) {
             claimAlert(db, {
               eventKey: payment.eventKey,
               kind: "payment",
@@ -1592,11 +1661,13 @@ export function startAlertScheduler(options: AlertSchedulerOptions): () => void 
             target.spaceId,
             config.telegramBotToken ?? null,
           );
+          const person = getPersonBySpaceId(options.hub!, target.spaceId);
           runtime = buildSpaceAlertRuntime({
             config,
             isOwner: target.isOwner,
             spaceWebhookUrl: getWebhookUrl(target.db),
             telegram,
+            lastLoginLocale: person?.locale ?? null,
             overrides: options.overrides,
           });
         } catch (error) {

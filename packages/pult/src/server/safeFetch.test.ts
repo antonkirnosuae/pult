@@ -451,4 +451,39 @@ describe("safeFetch: подключение в проверках сайтов �
     expect(result).toEqual({ ok: false, error: BLOCKED_ADDRESS_MESSAGE });
     if (!result.ok) expect(result.error).not.toContain("169.254");
   });
+
+  it("английский язык сообщений safeFetch/probeSite: коды те же, кириллицы нет", async () => {
+    const hasCyrillic = (text: string) => /[а-яё]/i.test(text);
+    const blocked = await safeRequest("http://127.0.0.1/", { locale: "en" }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(blocked).toBeInstanceOf(SafeFetchError);
+    expect((blocked as SafeFetchError).code).toBe("blocked_address");
+    expect((blocked as Error).message).toBe("This address is internal; Pult does not check it");
+    expect(hasCyrillic((blocked as Error).message)).toBe(false);
+
+    const invalid = await safeRequest("ftp://example.com/", { locale: "en" }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(invalid).toBeInstanceOf(SafeFetchError);
+    expect((invalid as SafeFetchError).code).toBe("invalid_url");
+    expect(hasCyrillic((invalid as Error).message)).toBe(false);
+
+    const probed = await probeSite("http://127.0.0.1:1/", { locale: "en" });
+    expect(probed.ok).toBe(false);
+    expect(probed.error).toBe("This address is internal; Pult does not check it");
+    expect(probed.error).not.toContain("127.0.0.1");
+
+    const runtime = buildAlertRuntime({
+      webhookUrl: "http://169.254.169.254/hook",
+      publicUrl: "https://pult.example",
+      smtp: null,
+      mailTo: null,
+    });
+    const result = await sendTestAlert(runtime, new Date("2026-12-27T00:00:00.000Z"), "en", "en");
+    expect(result).toEqual({
+      ok: false,
+      error: "This address is internal; Pult does not check it",
+    });
+  });
 });

@@ -8,18 +8,22 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   moscowDateParts,
   moscowTimeLabel,
+  type Locale,
   type Settings,
 } from "../../contract/index";
+import { dictionaries, type Messages } from "../../i18n";
 import { Icon } from "../icons";
-import { shortDateLabel } from "../resource/derive";
-import type { PultStateController } from "../state";
+import { useLocale, useT } from "../i18n";
+import type { PultStateController, WebhookKind } from "../state";
 import { payloadReason } from "./errorReason";
+import { isTasklessWebhookUrl, settingsShortDate } from "./format";
 
 export type WebhookSource = "env" | "space" | null;
 
 type ChannelSettings = Settings & {
   webhookConfigured?: boolean;
   webhookSource?: WebhookSource;
+  webhookKind?: WebhookKind | null;
 };
 
 export type TelegramLinkView = {
@@ -39,8 +43,8 @@ type PendingLink = {
 };
 
 export const TELEGRAM_POLL_INTERVAL_MS = 3000;
-export const EMPTY_CHANNEL_TEXT =
-  "Пока никуда. О проблемах и сроках узнаете только на сайте.";
+/** Русский текст по умолчанию — для старых вызовов и тестов; экран берёт из словаря. */
+export const EMPTY_CHANNEL_TEXT = dictionaries.ru.settings.channel.empty;
 
 function parseTelegramLink(value: unknown): TelegramLinkView | null {
   if (!value || typeof value !== "object") return null;
@@ -70,6 +74,26 @@ export function webhookSourceFromSettings(settings: ChannelSettings): WebhookSou
   return settings.webhookConfigured === true ? "space" : null;
 }
 
+export function webhookKindFromSettings(settings: ChannelSettings): WebhookKind | null {
+  if (settings.webhookKind === "taskless" || settings.webhookKind === "custom") {
+    return settings.webhookKind;
+  }
+  const source = webhookSourceFromSettings(settings);
+  if (source === "env") return "taskless";
+  if (source === "space") return "custom";
+  return null;
+}
+
+function webhookKindFromPayload(payload: unknown): WebhookKind | null | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const raw = payload as Record<string, unknown>;
+  if (raw.webhookKind === "taskless" || raw.webhookKind === "custom") {
+    return raw.webhookKind;
+  }
+  if (raw.webhookKind === null) return null;
+  return undefined;
+}
+
 function webhookSourceFromPayload(payload: unknown): WebhookSource | undefined {
   if (!payload || typeof payload !== "object") return undefined;
   const raw = payload as Record<string, unknown>;
@@ -96,21 +120,27 @@ function isHttpUrl(value: string): boolean {
 }
 
 /** «Дошло сегодня в 09:00» по Москве; в другой день — с датой. */
-export function deliveredAlertLabel(sentAt: string, nowIso: string): string | null {
+export function deliveredAlertLabel(
+  sentAt: string,
+  nowIso: string,
+  messages: Messages = dictionaries.ru,
+  locale: Locale = "ru",
+): string | null {
   const time = moscowTimeLabel(sentAt);
   const sent = moscowDateParts(sentAt);
   if (!time || !sent) return null;
   const now = moscowDateParts(nowIso);
+  const channel = messages.settings.channel;
   if (
     now &&
     sent.year === now.year &&
     sent.month === now.month &&
     sent.day === now.day
   ) {
-    return `Дошло сегодня в ${time}`;
+    return channel.deliveredToday(time);
   }
-  const date = shortDateLabel(sentAt, nowIso);
-  return date ? `Дошло ${date} в ${time}` : `Дошло в ${time}`;
+  const date = settingsShortDate(sentAt, nowIso, messages, locale);
+  return date ? channel.deliveredOn(date, time) : channel.deliveredAt(time);
 }
 
 /** Время последней доставленной тревоги (`status: "sent"` и `sentAt`). */
@@ -138,9 +168,15 @@ function telegramTitle(link: TelegramLinkView): string {
   return `Telegram, @${username.replace(/^@/, "")}`;
 }
 
-function telegramLinkedLabel(link: TelegramLinkView, nowIso: string): string {
-  const date = shortDateLabel(link.linkedAt, nowIso);
-  return date ? `Подключён ${date}` : "Подключён";
+function telegramLinkedLabel(
+  link: TelegramLinkView,
+  nowIso: string,
+  messages: Messages = dictionaries.ru,
+  locale: Locale = "ru",
+): string {
+  const date = settingsShortDate(link.linkedAt, nowIso, messages, locale);
+  const channel = messages.settings.channel;
+  return date ? channel.telegramConnectedOn(date) : channel.telegramConnected;
 }
 
 export function AlertChannelSection({
@@ -152,8 +188,14 @@ export function AlertChannelSection({
   nowIso: string;
   settings: ChannelSettings;
 }): ReactNode {
+  const t = useT();
+  const locale = useLocale();
+  const ch = t.settings.channel;
   const [webhookSource, setWebhookSource] = useState<WebhookSource>(() =>
     webhookSourceFromSettings(settings),
+  );
+  const [webhookKind, setWebhookKind] = useState<WebhookKind | null>(() =>
+    webhookKindFromSettings(settings),
   );
   const [telegramLoaded, setTelegramLoaded] = useState(false);
   const [available, setAvailable] = useState(false);
@@ -190,17 +232,20 @@ export function AlertChannelSection({
   // обновляем и снимок, чтобы закрытие/открытие настроек не показывало старое.
   useEffect(() => {
     setWebhookSource(webhookSourceFromSettings(settings));
+    setWebhookKind(webhookKindFromSettings(settings));
   }, [settings]);
 
-  const applyWebhookSource = useCallback(
-    (next: WebhookSource) => {
+  const applyWebhook = useCallback(
+    (next: WebhookSource, kind: WebhookKind | null) => {
       setWebhookSource(next);
+      setWebhookKind(kind);
       controller.edit((current) => ({
         ...current,
         settings: {
           ...current.settings,
           webhookSource: next,
           webhookConfigured: next !== null,
+          webhookKind: kind,
         },
       }));
     },
@@ -385,8 +430,8 @@ export function AlertChannelSection({
           const code = payloadReason(payload);
           setActionError(
             response.status === 503 || code === "telegram_unavailable"
-              ? "Telegram недоступен. Попробуйте позже."
-              : "Не удалось подключить Telegram. Попробуйте ещё раз.",
+              ? ch.telegramUnavailable
+              : ch.telegramConnectError,
           );
           return;
         }
@@ -399,7 +444,7 @@ export function AlertChannelSection({
         if (!url || !expiresAt) {
           closePopup();
           if (mountedRef.current) {
-            setActionError("Не удалось подключить Telegram. Попробуйте ещё раз.");
+            setActionError(ch.telegramConnectError);
           }
           return;
         }
@@ -427,7 +472,7 @@ export function AlertChannelSection({
       } catch {
         closePopup();
         if (mountedRef.current) {
-          setActionError("Не удалось подключить Telegram: нет связи.");
+          setActionError(ch.telegramConnectNetwork);
         }
       } finally {
         linkBusyRef.current = false;
@@ -451,7 +496,7 @@ export function AlertChannelSection({
       });
       if (!mountedRef.current) return;
       if (!response.ok && response.status !== 404) {
-        setActionError("Не удалось отключить Telegram. Попробуйте ещё раз.");
+        setActionError(ch.telegramDisconnectError);
         return;
       }
       stopPolling();
@@ -459,7 +504,7 @@ export function AlertChannelSection({
       setLink(null);
     } catch {
       if (mountedRef.current) {
-        setActionError("Не удалось отключить Telegram: нет связи.");
+        setActionError(ch.telegramDisconnectNetwork);
       }
     } finally {
       disconnectBusyRef.current = false;
@@ -471,7 +516,7 @@ export function AlertChannelSection({
     if (webhookBusyRef.current) return;
     const value = webhookInput.trim();
     if (!isHttpUrl(value)) {
-      setWebhookError("Адрес должен начинаться с http:// или https://");
+      setWebhookError(ch.webhookInvalidUrl);
       return;
     }
     webhookBusyRef.current = true;
@@ -498,20 +543,21 @@ export function AlertChannelSection({
       if (!response.ok) {
         const reason = payloadReason(payload);
         setWebhookError(
-          reason && reason !== "validation"
-            ? reason
-            : "Не удалось сохранить адрес. Проверьте, что это ссылка http:// или https://.",
+          reason && reason !== "validation" ? reason : ch.webhookSaveError,
         );
         return;
       }
-      const next = webhookSourceFromPayload(payload);
-      applyWebhookSource(next ?? "space");
+      const next = webhookSourceFromPayload(payload) ?? "space";
+      const parsedKind = webhookKindFromPayload(payload);
+      const nextKind =
+        parsedKind ?? (isTasklessWebhookUrl(value) ? "taskless" : "custom");
+      applyWebhook(next, nextKind);
       setWebhookInput("");
       setEditingWebhook(false);
       setTestSent(false);
       setTestError(null);
     } catch {
-      if (mountedRef.current) setWebhookError("Не удалось сохранить адрес: нет связи.");
+      if (mountedRef.current) setWebhookError(ch.webhookSaveNetwork);
     } finally {
       webhookBusyRef.current = false;
       if (mountedRef.current) setWebhookBusy(false);
@@ -543,14 +589,14 @@ export function AlertChannelSection({
       }
       if (!mountedRef.current) return;
       if (!response.ok) {
-        setActionError("Не удалось отключить адрес. Попробуйте ещё раз.");
+        setActionError(ch.webhookDisconnectError);
         return;
       }
       const next = webhookSourceFromPayload(payload);
-      applyWebhookSource(next ?? null);
+      applyWebhook(next ?? null, null);
     } catch {
       if (mountedRef.current) {
-        setActionError("Не удалось отключить адрес: нет связи.");
+        setActionError(ch.webhookDisconnectNetwork);
       }
     } finally {
       webhookBusyRef.current = false;
@@ -578,7 +624,7 @@ export function AlertChannelSection({
       }
       if (!mountedRef.current) return;
       if (!response.ok) {
-        setTestError(payloadReason(payload) ?? `сервер ответил ${response.status}`);
+        setTestError(payloadReason(payload) ?? ch.testServerError(response.status));
         return;
       }
       const result =
@@ -592,10 +638,10 @@ export function AlertChannelSection({
       const reason =
         typeof result.error === "string" && result.error.trim()
           ? result.error.trim()
-          : "сообщение не дошло";
+          : ch.testNotDelivered;
       setTestError(reason);
     } catch {
-      if (mountedRef.current) setTestError("Нет связи");
+      if (mountedRef.current) setTestError(ch.testNoConnection);
     } finally {
       testBusyRef.current = false;
       if (mountedRef.current) setTesting(false);
@@ -613,16 +659,16 @@ export function AlertChannelSection({
       {testSent ? (
         <>
           <Icon name="check" size={16} />
-          Дошло
+          {ch.delivered}
         </>
       ) : (
-        "Проверить"
+        ch.test
       )}
     </button>
   );
 
   const deliveredLabel = lastDeliveredAt
-    ? deliveredAlertLabel(lastDeliveredAt, nowIso)
+    ? deliveredAlertLabel(lastDeliveredAt, nowIso, t, locale)
     : null;
 
   let body: ReactNode;
@@ -631,7 +677,7 @@ export function AlertChannelSection({
       <>
         <div className="form settings-channel-form">
           <label>
-            Адрес вебхука
+            {ch.webhookLabel}
             <input
               type="text"
               inputMode="url"
@@ -644,6 +690,7 @@ export function AlertChannelSection({
               }}
             />
           </label>
+          <p className="note settings-channel-hint">{ch.webhookHint}</p>
         </div>
         {webhookError ? (
           <p className="note err" role="alert">
@@ -658,7 +705,7 @@ export function AlertChannelSection({
             aria-busy={webhookBusy}
             onClick={() => void saveWebhook()}
           >
-            Сохранить
+            {ch.save}
           </button>
           <button
             className="pill"
@@ -670,7 +717,7 @@ export function AlertChannelSection({
               setWebhookError(null);
             }}
           >
-            Отмена
+            {ch.cancel}
           </button>
         </div>
       </>
@@ -678,19 +725,19 @@ export function AlertChannelSection({
   } else if (webhookSource === "env") {
     body = (
       <ChannelRow
-        title="Канал «Пульт» в Taskless"
+        title={webhookKind === "custom" ? ch.customAddress : ch.tasklessChannel}
         subtitle={deliveredLabel}
         actions={testButton}
         testError={testError}
       />
     );
   } else if (!telegramLoaded) {
-    body = <p className="note">Загрузка…</p>;
+    body = <p className="note">{ch.loading}</p>;
   } else if (link) {
     body = (
       <ChannelRow
         title={telegramTitle(link)}
-        subtitle={telegramLinkedLabel(link, nowIso)}
+        subtitle={telegramLinkedLabel(link, nowIso, t, locale)}
         actions={
           <>
             {testButton}
@@ -701,7 +748,7 @@ export function AlertChannelSection({
               aria-busy={disconnectBusy}
               onClick={() => void disconnectTelegram()}
             >
-              Отключить
+              {ch.disconnect}
             </button>
           </>
         }
@@ -711,7 +758,7 @@ export function AlertChannelSection({
   } else if (webhookSource === "space") {
     body = (
       <ChannelRow
-        title="Свой адрес"
+        title={webhookKind === "taskless" ? ch.tasklessChannel : ch.customAddress}
         subtitle={deliveredLabel}
         actions={
           <>
@@ -723,7 +770,7 @@ export function AlertChannelSection({
               aria-busy={webhookBusy}
               onClick={() => void disconnectWebhook()}
             >
-              Отключить
+              {ch.disconnect}
             </button>
           </>
         }
@@ -733,7 +780,7 @@ export function AlertChannelSection({
   } else if (pending) {
     body = (
       <>
-        <p className="settings-channel-text">Нажмите „Старт“ в боте</p>
+        <p className="settings-channel-text">{ch.telegramPending}</p>
         {pending.openFailed ? (
           <p className="settings-channel-fallback">
             <a
@@ -742,7 +789,7 @@ export function AlertChannelSection({
               target="_blank"
               rel="noopener noreferrer"
             >
-              Открыть бота
+              {ch.openBot}
             </a>
           </p>
         ) : null}
@@ -751,7 +798,7 @@ export function AlertChannelSection({
   } else {
     body = (
       <>
-        <p className="settings-channel-text">{EMPTY_CHANNEL_TEXT}</p>
+        <p className="settings-channel-text">{ch.empty}</p>
         <div className="btns">
           {available ? (
             <button
@@ -761,7 +808,7 @@ export function AlertChannelSection({
               aria-busy={linking}
               onClick={connectTelegram}
             >
-              Подключить Telegram
+              {ch.connectTelegram}
             </button>
           ) : null}
           <button
@@ -774,7 +821,7 @@ export function AlertChannelSection({
               setActionError(null);
             }}
           >
-            Другой адрес
+            {ch.connectTaskless}
           </button>
         </div>
       </>
@@ -783,7 +830,7 @@ export function AlertChannelSection({
 
   return (
     <section className="settings-channel">
-      <h3>Куда писать о проблемах</h3>
+      <h3>{ch.heading}</h3>
       {body}
       {actionError ? (
         <p className="note err" role="alert">

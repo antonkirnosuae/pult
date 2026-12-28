@@ -19,6 +19,6 @@ export const PultContext = createContext<PultContextValue | null>(null);
 
 export function usePult(): PultContextValue {
   const value = useContext(PultContext);
-  if (!value) throw new Error("usePult вне оболочки Пульта");
+  if (!value) throw new Error("usePult must be used inside the Pult provider");
   return value;
 }

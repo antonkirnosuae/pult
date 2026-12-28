@@ -28,6 +28,8 @@ import {
 } from "./model";
 import { openFreePanel, openProjectPanel } from "./panels";
 import { useResourcePanels } from "../resource";
+import { useLocale, useT } from "../i18n";
+import type { Locale } from "../../contract/index";
 
 export type LinksViewProps = {
   state: PultStateResponse;
@@ -55,15 +57,16 @@ function toneColor(tone: "red" | "yellow" | null): string | undefined {
   return tone ? `var(--${tone}-ink)` : undefined;
 }
 
-function phoneFoot(row: LinkResourceRow, now: Date): string {
-  if (row.down) return "лежит";
-  if (row.tone === "red") return "долг";
+function phoneFoot(row: LinkResourceRow, now: Date, locale: Locale, m: ReturnType<typeof useT>["links"]): string {
+  if (row.down) return m.phoneDown;
+  if (row.tone === "red") return m.phoneDebt;
   if (row.due) {
-    return dueLabel(row.due, now)
-      .replace(/^через\s+/, "")
-      .replace(/месяц.*/, "мес");
+    const text = dueLabel(row.due, now, locale);
+    return locale === "en"
+      ? text.replace(/^in\s+/, "").replace(/months?.*/, m.phoneMonthShort)
+      : text.replace(/^через\s+/, "").replace(/месяц.*/, m.phoneMonthShort);
   }
-  return "без срока";
+  return m.phoneNoDate;
 }
 
 function rowDataL(row: LinkResourceRow): string {
@@ -107,8 +110,11 @@ function highlightExists(
 }
 
 export function LinksView({ state, phone, compact = false, openPanel }: LinksViewProps) {
+  const t = useT();
+  const locale = useLocale();
+  const m = t.links;
   const now = useMemo(() => parseStateNow(state.now), [state.now]);
-  const model = useMemo(() => buildLinksModel(state, now), [state, now]);
+  const model = useMemo(() => buildLinksModel(state, now, locale), [state, now, locale]);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const { openResource: openResourcePanel } = useResourcePanels();
 
@@ -381,7 +387,7 @@ export function LinksView({ state, phone, compact = false, openPanel }: LinksVie
                     color: toneColor(row.tone),
                   }}
                 >
-                  {phoneFoot(row, now)}
+                  {phoneFoot(row, now, locale, m)}
                 </span>
               ))}
             </div>
@@ -391,9 +397,9 @@ export function LinksView({ state, phone, compact = false, openPanel }: LinksVie
               <button
                 type="button"
                 className="more"
-                onClick={() => openFreePanel(openPanel, openNestedResource, { replace: true })}
+                onClick={() => openFreePanel(openPanel, openNestedResource, { replace: true }, locale)}
               >
-                Без проекта <span className="num">{model.free.length}</span>
+                {m.noProject} <span className="num">{model.free.length}</span>
                 <Icon name="chevron-right" size={16} />
               </button>
             ) : (
@@ -417,7 +423,7 @@ export function LinksView({ state, phone, compact = false, openPanel }: LinksVie
       <div className="rest">
         <h3>
           <span>
-            Без проекта <span className="num">{model.free.length}</span>
+            {m.noProject} <span className="num">{model.free.length}</span>
           </span>
         </h3>
         <div>

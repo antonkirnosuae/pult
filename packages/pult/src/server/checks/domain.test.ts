@@ -6,6 +6,7 @@ import { resourceSchema, type Resource } from "../../contract/index.js";
 import { openDb } from "../db.js";
 import { getResource, upsertResource } from "../resources.repo.js";
 import { listChecks } from "../telemetry.repo.js";
+import { localizeCheckError } from "../localize.js";
 import { fetchRdap, fetchWhois, RU_WHOIS_HOST } from "./network.js";
 import { ChecksRunner, domainTargetFor, normalizeDomain } from "./runner.js";
 
@@ -275,6 +276,36 @@ describe("checks/domain: сроки доменов", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("ошибка RDAP со строчным префиксом rdap: и таймаут whois сохраняются без дубля и переводятся на английский", async () => {
+    const db = openDb(":memory:");
+    const ru = domainResource("taskless", "taskless.ru", "2026-11-01");
+    const com = domainResource("smurov", "smurov.com", "2026-12-01");
+    upsertResource(db, ru);
+    upsertResource(db, com);
+    const runner = new ChecksRunner({
+      db,
+      now: () => NOW,
+      fetchWhois: async () => {
+        throw new Error("whois: таймаут 10000 мс");
+      },
+      fetchRdap: async () => {
+        throw new Error("RDAP ответил HTTP 403");
+      },
+    });
+    await runner.checkDomain(ru);
+    await runner.checkDomain(com);
+    const checks = listChecks(db);
+    const whoisError = checks.find((check) => check.kind === "domain" && check.target === "taskless.ru")?.lastError;
+    const rdapError = checks.find((check) => check.kind === "domain" && check.target === "smurov.com")?.lastError;
+    expect(whoisError).toBe("whois: таймаут 10000 мс");
+    expect(rdapError).toBe("rdap: RDAP ответил HTTP 403");
+    expect(localizeCheckError(whoisError, "en")).toBe("whois: timed out after 10000 ms");
+    expect(localizeCheckError(rdapError, "en")).toBe("rdap: RDAP responded HTTP 403");
+    expect(localizeCheckError(whoisError, "en")).not.toMatch(/[а-яё]/i);
+    expect(localizeCheckError(rdapError, "en")).not.toMatch(/[а-яё]/i);
+    db.close();
   });
 
   it("тот же домен не проверяется повторно, пока идёт прежний запрос", async () => {

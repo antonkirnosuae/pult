@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthlyTotals, resourceSchema, totals, type Resource } from "./index.js";
+import { formatMoney, monthlyTotals, resourceSchema, totals, type Resource } from "./index.js";
 
 function makeResource(overrides: Partial<Record<string, unknown>> = {}): Resource {
   return resourceSchema.parse({
@@ -48,6 +48,40 @@ function mockDecemberResources(): Resource[] {
     }),
   );
 }
+
+describe("contract/money: formatMoney на двух языках", () => {
+  it("русский вывод прежний до символа для 0, 1, 2, 5, 11, 21, 690 и $20", () => {
+    expect(formatMoney(0, "RUB")).toBe("0\u00a0₽");
+    expect(formatMoney(1, "RUB")).toBe("1\u00a0₽");
+    expect(formatMoney(2, "RUB")).toBe("2\u00a0₽");
+    expect(formatMoney(5, "RUB")).toBe("5\u00a0₽");
+    expect(formatMoney(11, "RUB")).toBe("11\u00a0₽");
+    expect(formatMoney(21, "RUB")).toBe("21\u00a0₽");
+    expect(formatMoney(690, "RUB")).toBe("690\u00a0₽");
+    expect(formatMoney(2989, "RUB")).toBe("2\u00a0989\u00a0₽");
+    expect(formatMoney(20, "USD")).toBe("$20");
+    expect(formatMoney(5, "EUR")).toBe("5\u00a0€");
+    expect(formatMoney(19.99 + 9.99, "USD")).toBe("$29,98");
+    expect(formatMoney(5.5, "EUR")).toBe("5,50\u00a0€");
+    expect(formatMoney(-5, "RUB")).toBe("-5\u00a0₽");
+  });
+
+  it("английский: $20, 690 ₽ и локальные разделители", () => {
+    expect(formatMoney(0, "RUB", "en")).toBe("0\u00a0₽");
+    expect(formatMoney(1, "RUB", "en")).toBe("1\u00a0₽");
+    expect(formatMoney(2, "RUB", "en")).toBe("2\u00a0₽");
+    expect(formatMoney(5, "RUB", "en")).toBe("5\u00a0₽");
+    expect(formatMoney(11, "RUB", "en")).toBe("11\u00a0₽");
+    expect(formatMoney(21, "RUB", "en")).toBe("21\u00a0₽");
+    expect(formatMoney(690, "RUB", "en")).toBe("690\u00a0₽");
+    expect(formatMoney(2989, "RUB", "en")).toBe("2,989\u00a0₽");
+    expect(formatMoney(20, "USD", "en")).toBe("$20");
+    expect(formatMoney(5, "EUR", "en")).toBe("5\u00a0€");
+    expect(formatMoney(19.99 + 9.99, "USD", "en")).toBe("$29.98");
+    expect(formatMoney(5.5, "EUR", "en")).toBe("5.50\u00a0€");
+    expect(formatMoney(-5, "RUB", "en")).toBe("-5\u00a0₽");
+  });
+});
 
 describe("contract/money: monthlyTotals", () => {
   it("1 200 ₽ в год, 500 ₽ в месяц, разовые 900 ₽: в месяц 600 ₽", () => {

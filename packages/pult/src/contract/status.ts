@@ -1,10 +1,13 @@
 import { daysLabel, dueLabel, dateLabel, toDayNumber } from "./dates.js";
+import { en } from "../i18n/en/index.js";
+import { ru } from "../i18n/ru/index.js";
 import { isReadingFresh, resourceDueDate } from "./limits.js";
 import { measurementDisks } from "./schema.js";
 import type { DiskUsage } from "./schema.js";
 import type {
   Check,
   Currency,
+  Locale,
   Incident,
   Measurement,
   ModelLimit,
@@ -439,8 +442,12 @@ export function projectStatus(
   );
 }
 
-export function formatPercent(value: number): string {
-  return String(Math.round(value * 10) / 10).replace(".", ",");
+function messagesFor(locale: Locale) {
+  return (locale === "en" ? en : ru).dates;
+}
+
+export function formatPercent(value: number, locale: Locale = "ru"): string {
+  return String(Math.round(value * 10) / 10).replace(".", locale === "en" ? "." : ",");
 }
 
 function sectionForResource(
@@ -473,7 +480,9 @@ function resourceRow(
   state: PultState,
   settings: Settings,
   ctx: StatusContext,
+  locale: Locale,
 ): Row {
+  const m = messagesFor(locale);
   const due = resourceDueDate(resource, ctx.now);
   const payment = paymentStatusFor(resource, settings, ctx.today, due);
   const server = serverStateStatus(resource, ctx);
@@ -511,12 +520,15 @@ function resourceRow(
 
   let label: string;
   if (due !== null && toDayNumber(due) < ctx.today) {
-    label = dueLabel(due, ctx.now);
+    label = dueLabel(due, ctx.now, locale);
   } else if (hasServerIncident) {
-    label = "не отвечает";
+    label = m.notResponding;
   } else if (silent && latest !== undefined) {
     const staleDays = Math.floor((ctx.nowTime - latest.time) / DAY_MS);
-    label = staleDays >= 1 ? `молчит ${daysLabel(staleDays)}` : "не отвечает";
+    label =
+      staleDays >= 1
+        ? m.silentDays(daysLabel(staleDays, locale))
+        : m.notResponding;
   } else if (connectionFailed) {
     const unitOnly = !(state.checks ?? []).some(
       (check) =>
@@ -528,11 +540,11 @@ function resourceRow(
       (check) =>
         check.kind === "unit" && check.resourceId === resource.id && checkStatus(check, ctx) === "red",
     );
-    label = unitOnly && hasUnit ? "служба не работает" : "нет соединения";
+    label = unitOnly && hasUnit ? m.serviceDown : m.connectionFailed;
   } else if (due !== null) {
-    label = dueLabel(due, ctx.now);
+    label = dueLabel(due, ctx.now, locale);
   } else {
-    label = "без срока";
+    label = m.noDate;
   }
 
   return {
@@ -545,8 +557,8 @@ function resourceRow(
     resourceKind: resource.kind,
     ownership: resource.ownership,
     due,
-    dueLabel: due === null ? null : dueLabel(due, ctx.now),
-    dateLabel: due === null ? null : dateLabel(due, ctx.now),
+    dueLabel: due === null ? null : dueLabel(due, ctx.now, locale),
+    dateLabel: due === null ? null : dateLabel(due, ctx.now, locale),
     label,
     projectIds: [...resource.projectIds],
     price: resource.price,
@@ -606,7 +618,13 @@ function siteResourceForCheck(
  * (`pay`), «Без срока» (`none`) и «Дальше» (`far`). Диск, копия, сайт и лимит
  * модели — отдельные строки в `bad`, когда требуют внимания.
  */
-export function rows(state: PultState, settings: Settings, now: Date): Row[] {
+export function rows(
+  state: PultState,
+  settings: Settings,
+  now: Date,
+  locale: Locale = "ru",
+): Row[] {
+  const m = messagesFor(locale);
   const ctx = buildContext(state, now);
   const allResources = state.resources ?? [];
   const resourceById = new Map(allResources.map((resource) => [resource.id, resource]));
@@ -618,7 +636,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
   const result: Row[] = [];
 
   for (const resource of visibleResources) {
-    result.push(resourceRow(resource, state, settings, ctx));
+    result.push(resourceRow(resource, state, settings, ctx, locale));
   }
 
   // Диск — отдельная строка на каждый заполненный диск; оплата сервера от него не желтеет.
@@ -638,8 +656,8 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
           status,
           name: root ? resource.name : `${resource.name} (${disk.mount})`,
           label: root
-            ? `занято ${formatPercent(disk.percent)} %`
-            : `${disk.mount}: занято ${formatPercent(disk.percent)} %`,
+            ? m.diskUsed(formatPercent(disk.percent, locale))
+            : m.diskUsedMount(disk.mount, formatPercent(disk.percent, locale)),
         }),
       );
     }
@@ -664,7 +682,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "backup",
         status,
         name: linked?.name ?? check.target,
-        label: status === "red" ? "копия не проходит" : "копии нет по расписанию",
+        label: status === "red" ? m.backupFailing : m.backupNotScheduled,
         resourceId: check.resourceId ?? null,
       }),
     );
@@ -681,7 +699,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "backup",
         status: "red",
         name: linked?.name ?? incident.title,
-        label: "копия не проходит",
+        label: m.backupFailing,
         resourceId,
       }),
     );
@@ -711,7 +729,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "site",
         status,
         name: linked?.name ?? check.target,
-        label: "сайт не отвечает",
+        label: m.siteDown,
         resourceId: linked?.id ?? check.resourceId ?? null,
       }),
     );
@@ -727,7 +745,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "certificate",
         status,
         name: linked?.name ?? check.target,
-        label: status === "red" ? "сертификат истёк" : "сертификат истекает",
+        label: status === "red" ? m.certificateExpired : m.certificateExpiring,
         resourceId: linked?.id ?? check.resourceId ?? null,
       }),
     );
@@ -744,7 +762,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "site",
         status: "red",
         name: linked?.name ?? incident.title,
-        label: "сайт не отвечает",
+        label: m.siteDown,
         resourceId,
       }),
     );
@@ -767,7 +785,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "domain",
         status,
         name: linked?.name ?? check.target,
-        label: "домен не проверен",
+        label: m.domainUnchecked,
         resourceId: linked?.id ?? check.resourceId ?? null,
       }),
     );
@@ -793,7 +811,7 @@ export function rows(state: PultState, settings: Settings, now: Date): Row[] {
         kind: "limit",
         status: "yellow",
         name: resource.name,
-        label: `лимит ${worst.window}: ${formatPercent(worst.fraction * 100)} %`,
+        label: m.limitWarning(worst.window, formatPercent(worst.fraction * 100, locale)),
       }),
     );
   }

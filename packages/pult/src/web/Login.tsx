@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { fetchWithTimeout } from "./http";
 import { Strand } from "./Strand";
 import type { StrandSpec } from "./strandEngine";
+import { useT } from "./i18n";
+import type { LoginMessages } from "../i18n";
 
 export type LoginPhase = "in" | "check" | "wrong" | "invite" | "old" | "off";
 
@@ -15,32 +17,16 @@ type LoginCopy = {
   href?: string;
 };
 
-const COPY: Record<LoginPhase, LoginCopy> = {
-  in: { title: "Пульт", desc: "", action: "Войти через Taskless" },
-  check: { title: "Пульт", desc: "", action: "" },
-  wrong: {
-    title: "Нет доступа",
-    desc: "Пульт открывает только владелец",
-    action: "Сменить аккаунт",
-  },
-  invite: {
-    title: "Нужно приглашение",
-    desc: "Попросите ссылку у того, кто вас позвал",
-    action: "Сменить аккаунт",
-  },
-  old: {
-    title: "Ссылка не действует",
-    desc: "Её уже открыли или прошло 7 дней",
-    action: "Войти через Taskless",
-    note: "Если вы уже пользуетесь Пультом, просто войдите.",
-    href: "/auth/login",
-  },
-  off: {
-    title: "Taskless не отвечает",
-    desc: "Войти пока нельзя",
-    action: "Попробовать снова",
-  },
-};
+function copyFor(phase: Exclude<LoginPhase, "check">, login: LoginMessages): LoginCopy {
+  const copy = login[phase];
+  return {
+    title: copy.title,
+    desc: copy.description,
+    action: copy.action,
+    ...("note" in copy && copy.note ? { note: copy.note } : {}),
+    ...(phase === "old" ? { href: "/auth/login" } : {}),
+  };
+}
 
 function Action({
   phase,
@@ -53,11 +39,12 @@ function Action({
   href?: string | undefined;
   onLogin: () => void;
 }) {
+  const t = useT();
   if (phase === "check") {
     return (
       <p className="wait lgw" role="status">
         <i className="pulse" />
-        Проверяем вход
+        {t.login.checking}
       </p>
     );
   }
@@ -184,7 +171,11 @@ export function LoginScreen({
   height: number;
   onLogin: () => void;
 }) {
-  const copy = COPY[phase];
+  const t = useT();
+  const copy: LoginCopy =
+    phase === "check"
+      ? { title: t.login.in.title, desc: "", action: "" }
+      : copyFor(phase, t.login);
   return (
     <LoginLayout
       title={copy.title}
@@ -221,6 +212,7 @@ export function InviteLinkScreen({
   width: number;
   height: number;
 }) {
+  const t = useT();
   const [state, setState] = useState<InviteLinkState>({ status: "loading", inviter: null });
 
   useEffect(() => {
@@ -271,7 +263,7 @@ export function InviteLinkScreen({
   }, [code]);
 
   if (state.status === "dead") {
-    const old = COPY.old;
+    const old = copyFor("old", t.login);
     return (
       <LoginLayout
         title={old.title}
@@ -290,10 +282,10 @@ export function InviteLinkScreen({
 
   return (
     <LoginLayout
-      title={state.inviter ? `${state.inviter} зовёт в Пульт` : "Вас зовут в Пульт"}
-      desc="Серверы, домены и оплаты в одном месте"
-      action="Войти через Taskless"
-      note="Если аккаунта нет, заведёте его там же."
+      title={state.inviter ? t.login.inviteBy(state.inviter) : t.login.inviteAnonymous}
+      desc={t.login.inviteDescription}
+      action={t.login.inviteAction}
+      note={t.login.inviteNote}
       href={`/auth/login?invite=${encodeURIComponent(code)}`}
       phase="in"
       phone={phone}
@@ -306,12 +298,13 @@ export function InviteLinkScreen({
 
 /** Сессия истекла, а в открытой форме есть несохранённое. */
 export function ReloginNotice() {
+  const t = useT();
   return (
     <div className="relogin" role="alert">
-      <b>Сессия закончилась</b>
-      <p>Введённое осталось в форме. Войдите в новой вкладке и вернитесь сюда.</p>
+      <b>{t.login.reloginTitle}</b>
+      <p>{t.login.reloginText}</p>
       <a className="pill main" href="/auth/login" target="_blank" rel="noopener" data-relogin>
-        Войти через Taskless
+        {t.login.reloginAction}
       </a>
     </div>
   );

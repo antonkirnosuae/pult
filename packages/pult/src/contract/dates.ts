@@ -1,9 +1,19 @@
+import { enDates } from "../i18n/en/dates.js";
+import { ruDates } from "../i18n/ru/dates.js";
+import type { Locale } from "./schema.js";
 import type { Resource } from "./schema.js";
+import type { DatesMessages } from "../i18n/types.js";
+
+export { MONTHS_GENITIVE, pluralRu } from "../i18n/ru/dates.js";
 
 const MOSCOW_TIME_ZONE = "Europe/Moscow";
 const DAY_MS = 86_400_000;
 
 export type DateInput = Date | string;
+
+function messagesFor(locale: Locale): DatesMessages {
+  return locale === "en" ? enDates : ruDates;
+}
 
 const moscowDateFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: MOSCOW_TIME_ZONE,
@@ -11,31 +21,6 @@ const moscowDateFormatter = new Intl.DateTimeFormat("en-CA", {
   month: "2-digit",
   day: "2-digit",
 });
-
-export const MONTHS_GENITIVE = [
-  "января",
-  "февраля",
-  "марта",
-  "апреля",
-  "мая",
-  "июня",
-  "июля",
-  "августа",
-  "сентября",
-  "октября",
-  "ноября",
-  "декабря",
-] as const;
-
-const WEEKDAYS_FULL = [
-  "воскресенье",
-  "понедельник",
-  "вторник",
-  "среда",
-  "четверг",
-  "пятница",
-  "суббота",
-] as const;
 
 /** Календарные части момента по Москве; null для некорректной даты. */
 export function moscowDateParts(
@@ -142,21 +127,12 @@ export function fitsPaymentDay(
   return addMonthsClamped(day, 0, paymentDay) === day;
 }
 
-export function pluralRu(n: number, one: string, few: string, many: string): string {
-  const mod100 = Math.abs(n) % 100;
-  const mod10 = mod100 % 10;
-  if (mod100 >= 11 && mod100 <= 19) return many;
-  if (mod10 === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4) return few;
-  return many;
+export function daysLabel(n: number, locale: Locale = "ru"): string {
+  return messagesFor(locale).days(n);
 }
 
-export function daysLabel(n: number): string {
-  return `${n} ${pluralRu(n, "день", "дня", "дней")}`;
-}
-
-export function monthsLabel(n: number): string {
-  return `${n} ${pluralRu(n, "месяц", "месяца", "месяцев")}`;
+export function monthsLabel(n: number, locale: Locale = "ru"): string {
+  return messagesFor(locale).months(n);
 }
 
 function fullMonthsBetween(fromDay: number, toDay: number): number {
@@ -171,22 +147,24 @@ function fullMonthsBetween(fromDay: number, toDay: number): number {
  * дальше 60 дней — полными месяцами вниз («через 5 месяцев»),
  * в прошлом — «просрочено 4 дня».
  */
-export function dueLabel(date: DateInput, now: Date): string {
+export function dueLabel(date: DateInput, now: Date, locale: Locale = "ru"): string {
+  const messages = messagesFor(locale);
   const target = toDayNumber(date);
   const today = toDayNumber(now);
   const diff = target - today;
-  if (diff < 0) return `просрочено ${daysLabel(-diff)}`;
-  if (diff === 0) return "сегодня";
-  if (diff === 1) return "завтра";
-  if (diff <= 60) return `через ${daysLabel(diff)}`;
-  return `через ${monthsLabel(fullMonthsBetween(today, target))}`;
+  if (diff < 0) return messages.overdue(-diff);
+  if (diff === 0) return messages.today;
+  if (diff === 1) return messages.tomorrow;
+  if (diff <= 60) return messages.inDays(diff);
+  return messages.inMonths(fullMonthsBetween(today, target));
 }
 
 /**
  * Дата словами: «21 ноября, суббота» в текущем году и «13 мая 2027»
  * в другом году (без дня недели).
  */
-export function dateLabel(date: DateInput, now: Date): string {
+export function dateLabel(date: DateInput, now: Date, locale: Locale = "ru"): string {
+  const messages = messagesFor(locale);
   const target = toDayNumber(date);
   const today = toDayNumber(now);
   const parsed = new Date(target * DAY_MS);
@@ -194,9 +172,8 @@ export function dateLabel(date: DateInput, now: Date): string {
   const month = parsed.getUTCMonth();
   const day = parsed.getUTCDate();
   const currentYear = new Date(today * DAY_MS).getUTCFullYear();
-  const monthName = MONTHS_GENITIVE[month]!;
-  if (year !== currentYear) return `${day} ${monthName} ${year}`;
-  return `${day} ${monthName}, ${WEEKDAYS_FULL[parsed.getUTCDay()]!}`;
+  if (year !== currentYear) return messages.dateOtherYear(day, month, year);
+  return messages.dateCurrentYear(day, month, parsed.getUTCDay());
 }
 
 /**

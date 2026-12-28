@@ -455,6 +455,56 @@ describe("server/telegram", () => {
     expect(getTelegramLink(world.hub, world.friendB.spaceId)).toBeNull();
   });
 
+  it("ответы бота /start и /stop идут на языке пространства", async () => {
+    process.env.PULT_TELEGRAM_BOT_TOKEN = TOKEN;
+    const world = setupWorld();
+    world.hub.raw.prepare("UPDATE people SET locale = 'en' WHERE sub = ?").run(FRIEND_A);
+    const bot = createTelegramBotMock();
+    const app = await makeApp(world, { fetch: bot.fn });
+    await waitForBotReady(bot);
+    const { code } = createTelegramCode(world.hub, {
+      spaceId: world.friendA.spaceId,
+      now: NOW,
+    });
+    bot.enqueue({
+      update_id: 1,
+      message: {
+        message_id: 1,
+        chat: { id: 444, type: "private", username: "user_a" },
+        from: { id: 444, username: "user_a" },
+        text: `/start ${code}`,
+      },
+    });
+    await vi.waitFor(() => {
+      expect(bot.sendMessages().some((call) => String(call.body.chat_id) === "444")).toBe(true);
+    });
+    const startReply = bot.sendMessages().find((call) => String(call.body.chat_id) === "444");
+    expect(startReply?.body.text).toBe("Done. Pult alerts will arrive here.");
+
+    bot.enqueue({
+      update_id: 2,
+      message: {
+        message_id: 2,
+        chat: { id: 444, type: "private", username: "user_a" },
+        from: { id: 444, username: "user_a" },
+        text: "/stop",
+      },
+    });
+    await vi.waitFor(() => {
+      expect(
+        bot
+          .sendMessages()
+          .some(
+            (call) =>
+              String(call.body.chat_id) === "444" &&
+              String(call.body.text).includes("Disconnected"),
+          ),
+      ).toBe(true);
+    });
+    expect(getTelegramLink(world.hub, world.friendA.spaceId)).toBeNull();
+    expect(app).toBeDefined();
+  });
+
   it("критерий 2: у A Telegram, у B свой вебхук, у владельца вебхук из окружения — каждая тревога уходит в свой канал", async () => {
     const world = setupWorld();
     upsertTelegramLink(world.hub, {
@@ -544,6 +594,52 @@ describe("server/telegram", () => {
     const ownerCall = calls.filter((call) => call.url === "https://owner-env.example/hook");
     expect(ownerCall).toHaveLength(1);
     expect(ownerCall[0]!.body.text).toContain("Сервер владельца");
+  });
+
+  it("язык тревоги без выбора в настройках берётся из последнего входа человека в hub", async () => {
+    const world = setupWorld();
+    world.hub.raw.prepare("UPDATE people SET locale = 'en' WHERE sub = ?").run(FRIEND_A);
+    setWebhookUrl(world.dbA, "https://hooks-a.example/hook");
+    upsertResource(world.dbA, serverResource("shop-alpha", "shop-alpha"));
+    insertMeasurement(world.dbA, measurement("shop-alpha", "2026-11-18T09:50:00.000Z"));
+
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push({
+        url,
+        body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
+      });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    const config: AlertConfig = {
+      webhookUrl: null,
+      publicUrl: "https://pult.example",
+      smtp: null,
+      mailTo: null,
+    };
+    const stop = startAlertScheduler({
+      hub: world.hub,
+      spaces: world.spaces,
+      ownerSub: OWNER,
+      config,
+      overrides: { fetch: fetchFn },
+      now: () => NOW,
+      intervalMs: 10,
+      onError: () => {},
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(calls.some((call) => call.url === "https://hooks-a.example/hook")).toBe(true);
+      });
+    } finally {
+      stop();
+    }
+    const call = calls.find((item) => item.url === "https://hooks-a.example/hook")!;
+    expect(call.body.title).toBe("Server is not responding");
+    expect(String(call.body.text)).toContain("shop-alpha has not responded for");
+    expect(String(call.body.text)).not.toMatch(/[а-яё]/i);
+    expect(call.body.link).toEqual({ url: "https://pult.example", label: "Open Pult" });
   });
 
   it("критерий 3: просроченный код и группа не привязывают; /stop и 403 снимают привязку, следующая тревога в чат не идёт", async () => {
@@ -1531,6 +1627,7 @@ describe("server/telegram", () => {
     expect(ownerState.json().settings).toMatchObject({
       webhookConfigured: true,
       webhookSource: "env",
+      webhookKind: "custom",
     });
     expect(ownerState.body).not.toContain(ownerEnvHook);
     expect(ownerState.body).not.toContain(friendHook);
@@ -1544,6 +1641,7 @@ describe("server/telegram", () => {
     expect(friendState.json().settings).toMatchObject({
       webhookConfigured: true,
       webhookSource: "space",
+      webhookKind: "custom",
     });
     expect(friendState.body).not.toContain(friendHook);
     expect(friendState.body).not.toContain(ownerEnvHook);
@@ -1558,6 +1656,7 @@ describe("server/telegram", () => {
     expect(friendPut.json()).toMatchObject({
       webhookConfigured: true,
       webhookSource: "space",
+      webhookKind: "custom",
     });
     expect(friendPut.body).not.toContain("secret-friend");
 
@@ -1571,7 +1670,74 @@ describe("server/telegram", () => {
     expect(ownerPut.json()).toMatchObject({
       webhookConfigured: true,
       webhookSource: "env",
+      webhookKind: "custom",
     });
     expect(ownerPut.body).not.toContain(ownerEnvHook);
+  });
+
+  it("webhookKind: адрес Taskless по пути /api/hooks/tlhook_… даёт taskless, чужой https — custom; самого адреса нет в ответах", async () => {
+    const world = setupWorld();
+    addSession(world.hub, OWNER, "cookie-owner");
+    addSession(world.hub, FRIEND_A, "cookie-a");
+    const app = await makeApp(world);
+
+    const taskless = "https://taskless.ru/api/hooks/tlhook_friend_secret_1";
+    const setTaskless = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: cookie("cookie-a"),
+      payload: { webhookUrl: taskless },
+    });
+    expect(setTaskless.statusCode).toBe(200);
+    expect(setTaskless.json()).toMatchObject({
+      webhookConfigured: true,
+      webhookSource: "space",
+      webhookKind: "taskless",
+    });
+    expect(setTaskless.body).not.toContain("tlhook_friend_secret_1");
+    expect(setTaskless.body).not.toContain("taskless.ru");
+
+    const stateTaskless = await app.inject({
+      method: "GET",
+      url: "/api/state",
+      headers: cookie("cookie-a"),
+    });
+    expect(stateTaskless.json().settings.webhookKind).toBe("taskless");
+    expect(stateTaskless.body).not.toContain(taskless);
+
+    const custom = "https://hooks.example/secret-custom-2";
+    const setCustom = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: cookie("cookie-a"),
+      payload: { webhookUrl: custom },
+    });
+    expect(setCustom.statusCode).toBe(200);
+    expect(setCustom.json()).toMatchObject({
+      webhookConfigured: true,
+      webhookKind: "custom",
+    });
+    expect(setCustom.body).not.toContain("secret-custom-2");
+
+    const stateCustom = await app.inject({
+      method: "GET",
+      url: "/api/state",
+      headers: cookie("cookie-a"),
+    });
+    expect(stateCustom.json().settings.webhookKind).toBe("custom");
+    expect(stateCustom.body).not.toContain(custom);
+
+    const cleared = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      headers: cookie("cookie-a"),
+      payload: { webhookUrl: null },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).toMatchObject({
+      webhookConfigured: false,
+      webhookSource: null,
+      webhookKind: null,
+    });
   });
 });

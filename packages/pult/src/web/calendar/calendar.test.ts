@@ -39,6 +39,7 @@ function stateWith(resourceInput: Record<string, unknown>, now: string): PultSta
         modelLimit: true,
       },
       showForeign: true,
+      locale: null,
     },
     now,
   };

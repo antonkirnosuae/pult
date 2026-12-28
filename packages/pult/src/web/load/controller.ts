@@ -8,13 +8,40 @@ import {
   type LoadRange,
 } from "../../contract/index";
 import { RequestTimeoutError, fetchWithTimeout } from "../http";
+import { dictionaries } from "../../i18n";
+import type { LoadMessages } from "../../i18n/types";
+
+export type LoadErrorCode =
+  | { code: "network" }
+  | { code: "session" }
+  | { code: "http"; status: number }
+  | { code: "unreadable" }
+  | { code: "wrongRange" };
 
 export type LoadSnapshot = {
   range: LoadRange;
   data: LoadHistory | null;
   loading: boolean;
+  /** Русский текст по умолчанию; в UI переводится по `errorCode`. */
   error: string | null;
+  errorCode: LoadErrorCode | null;
 };
+
+export function loadErrorMessage(code: LoadErrorCode, messages: LoadMessages): string {
+  if (code.code === "network") return messages.errNetwork;
+  if (code.code === "session") return messages.errSession;
+  if (code.code === "http") return messages.errHttp(code.status);
+  if (code.code === "unreadable") return messages.errUnreadable;
+  return messages.errWrongRange;
+}
+
+export function localizedLoadError(
+  snapshot: LoadSnapshot,
+  messages: LoadMessages,
+): string | null {
+  if (!snapshot.errorCode) return snapshot.error;
+  return loadErrorMessage(snapshot.errorCode, messages);
+}
 
 export const LOAD_REFRESH_MS = 5 * 60 * 1000;
 
@@ -25,11 +52,15 @@ export type LoadControllerOptions = {
   initialRange?: LoadRange;
 };
 
-export const LOAD_RANGE_LABELS: ReadonlyArray<readonly [LoadRange, string]> = [
-  ["day", "Сутки"],
-  ["week", "Неделя"],
-  ["month", "Месяц"],
-];
+export function loadRangeLabels(
+  messages: LoadMessages,
+): ReadonlyArray<readonly [LoadRange, string]> {
+  return [
+    ["day", messages.rangeDay],
+    ["week", messages.rangeWeek],
+    ["month", messages.rangeMonth],
+  ];
+}
 
 export class LoadController {
   private snapshot: LoadSnapshot;
@@ -44,7 +75,7 @@ export class LoadController {
       options.fetchImpl ??
       ((input, init) => {
         if (typeof fetch !== "function") {
-          return Promise.reject(new Error("fetch недоступен"));
+          return Promise.reject(new Error(dictionaries.ru.load.fetchUnavailable));
         }
         return fetch(input, init);
       });
@@ -53,6 +84,7 @@ export class LoadController {
       data: null,
       loading: false,
       error: null,
+      errorCode: null,
     };
   }
 
@@ -116,7 +148,7 @@ export class LoadController {
     // Прогноз от периода не зависит, поэтому прежний снимок (и прогноз, и
     // строки) остаётся на экране, пока грузится новый период.
     const keepData = this.snapshot.data;
-    this.emit({ range, data: keepData, loading: true, error: null });
+    this.emit({ range, data: keepData, loading: true, error: null, errorCode: null });
     const promise = this.run(seq, range, keepData);
     this.inFlight = { range, seq, promise };
     return promise;
@@ -133,19 +165,26 @@ export class LoadController {
     } catch {
       if (seq !== this.seq) return;
       this.inFlight = null;
-      this.fail(range, previous, "Нет связи — историю нагрузки не удалось загрузить.");
+      this.fail(range, previous, { code: "network" });
       return;
     }
     if (seq !== this.seq) return;
     if (response.status === 401) {
       this.inFlight = null;
       this.loadedAt = null;
-      this.emit({ range, data: null, loading: false, error: "Сессия истекла — войдите заново." });
+      const code: LoadErrorCode = { code: "session" };
+      this.emit({
+        range,
+        data: null,
+        loading: false,
+        error: loadErrorMessage(code, dictionaries.ru.load),
+        errorCode: code,
+      });
       return;
     }
     if (!response.ok) {
       this.inFlight = null;
-      this.fail(range, previous, `Сервер ответил ${response.status} — историю нагрузки не удалось загрузить.`);
+      this.fail(range, previous, { code: "http", status: response.status });
       return;
     }
     let json: unknown;
@@ -160,9 +199,7 @@ export class LoadController {
       this.fail(
         range,
         previous,
-        timedOut
-          ? "Нет связи — историю нагрузки не удалось загрузить."
-          : "Сервер прислал нечитаемый ответ истории нагрузки.",
+        timedOut ? { code: "network" } : { code: "unreadable" },
       );
       return;
     }
@@ -170,18 +207,24 @@ export class LoadController {
     const parsed = loadHistorySchema.safeParse(json);
     if (!parsed.success || parsed.data.range !== range) {
       this.inFlight = null;
-      this.fail(range, previous, "Сервер прислал историю нагрузки не того периода.");
+      this.fail(range, previous, { code: "wrongRange" });
       return;
     }
     this.inFlight = null;
     this.loadedAt = Date.now();
-    this.emit({ range, data: parsed.data, loading: false, error: null });
+    this.emit({ range, data: parsed.data, loading: false, error: null, errorCode: null });
   }
 
-  private fail(range: LoadRange, previous: LoadHistory | null, message: string): void {
+  private fail(range: LoadRange, previous: LoadHistory | null, code: LoadErrorCode): void {
     // Прежние точки другого периода после ошибки не рисуем на новой шкале:
     // ошибка и «Повторить» остаются, данных чужого range в снимке нет.
     const sameRange = previous?.range === range;
-    this.emit({ range, data: sameRange ? previous : null, loading: false, error: message });
+    this.emit({
+      range,
+      data: sameRange ? previous : null,
+      loading: false,
+      error: loadErrorMessage(code, dictionaries.ru.load),
+      errorCode: code,
+    });
   }
 }

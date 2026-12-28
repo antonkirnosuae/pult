@@ -12,13 +12,15 @@ import {
   type ReactNode,
 } from "react";
 import {
-  daysLabel,
   settingsSchema,
   type AlertSettings,
+  type Locale,
   type Thresholds,
 } from "../../contract/index";
+import { dictionaries, type Messages } from "../../i18n";
 import { Icon } from "../icons";
-import type { PanelOpenOptions, PanelSpec } from "../panels";
+import { resolveAppLocale, useLocale, useT } from "../i18n";
+import { usePanelUpdater, type PanelOpenOptions, type PanelSpec } from "../panels";
 import type { PultSettings, PultStateController, PultStateResponse } from "../state";
 import type { ThemePreference } from "./theme";
 import { AiSettingsSection } from "./AiSettings";
@@ -29,6 +31,7 @@ export type SettingsPatch = {
   thresholds?: Partial<Thresholds>;
   alerts?: Partial<AlertSettings>;
   showForeign?: boolean;
+  locale?: Locale | null;
 };
 
 export type SettingsEnv = {
@@ -44,32 +47,26 @@ export type SettingsEnv = {
 
 const noopSubscribe = () => () => {};
 
-const THRESHOLD_ROWS: ReadonlyArray<readonly [keyof Thresholds, string]> = [
-  ["serverDays", "Серверы"],
-  ["domainDays", "Домены"],
-  ["otherDays", "Остальное"],
+const THRESHOLD_ROWS: ReadonlyArray<keyof Thresholds> = [
+  "serverDays",
+  "domainDays",
+  "otherDays",
 ];
 
 // Шестой вид — `site` из контракта/спеки; в макете на этом месте было
 // предложение «Дублировать на почту», которого нет в схеме настроек.
-const ALERT_ROWS: ReadonlyArray<readonly [keyof AlertSettings, string]> = [
-  ["payment", "Оплата"],
-  ["server", "Сервер не отвечает"],
-  ["backup", "Копия не прошла"],
-  ["disk", "Место на диске"],
-  ["memory", "Память"],
-  ["cpu", "Процессор"],
-  ["modelLimit", "Лимит модели"],
-  ["site", "Сайт не отвечает"],
+const ALERT_ROWS: ReadonlyArray<keyof AlertSettings> = [
+  "payment",
+  "server",
+  "backup",
+  "disk",
+  "memory",
+  "cpu",
+  "modelLimit",
+  "site",
 ];
 
-const THEME_ROWS: ReadonlyArray<readonly [ThemePreference, string]> = [
-  ["sys", "Как в системе"],
-  ["light", "Светлая"],
-  ["dark", "Тёмная"],
-];
-
-const SAVE_ERROR = "Не удалось сохранить настройки — вернули прежнее значение.";
+const THEME_ROWS: ReadonlyArray<ThemePreference> = ["sys", "light", "dark"];
 // Предел снизу — из контракта (thresholdsSchema: .int().min(1)); потолка в
 // контракте и на сервере нет, поэтому не подрезаем серверные значения.
 const MIN_THRESHOLD = 1;
@@ -126,25 +123,33 @@ function setCoordinatorError(
   for (const listener of coordinator.listeners) listener();
 }
 
-function daysValue(days: number): string {
-  return daysLabel(days).replace(" ", NBSP);
+function daysValue(days: number, messages: Messages): string {
+  return messages.dates.days(days).replace(" ", NBSP);
 }
 
-function validatePatch(patch: SettingsPatch): string | null {
+function validatePatch(patch: SettingsPatch, messages: Messages): string | null {
   if (patch.thresholds) {
     for (const value of Object.values(patch.thresholds)) {
       if (typeof value !== "number" || !Number.isInteger(value) || value < MIN_THRESHOLD) {
-        return `Порог должен быть целым числом не меньше ${MIN_THRESHOLD}.`;
+        return messages.settings.invalidThreshold(MIN_THRESHOLD);
       }
     }
   }
   if (patch.alerts) {
     for (const value of Object.values(patch.alerts)) {
-      if (typeof value !== "boolean") return "Недопустимое значение тревоги.";
+      if (typeof value !== "boolean") return messages.settings.invalidAlert;
     }
   }
   if (patch.showForeign !== undefined && typeof patch.showForeign !== "boolean") {
-    return "Недопустимое значение показа чужих ресурсов.";
+    return messages.settings.invalidShowForeign;
+  }
+  if (
+    patch.locale !== undefined &&
+    patch.locale !== null &&
+    patch.locale !== "ru" &&
+    patch.locale !== "en"
+  ) {
+    return messages.settings.invalidLocale;
   }
   return null;
 }
@@ -155,8 +160,8 @@ function validatePatch(patch: SettingsPatch): string | null {
 function channelFields(
   raw: Record<string, unknown>,
   fallback: PultSettings,
-): Pick<PultSettings, "webhookConfigured" | "webhookSource"> {
-  const fields: Pick<PultSettings, "webhookConfigured" | "webhookSource"> = {};
+): Pick<PultSettings, "webhookConfigured" | "webhookSource" | "webhookKind"> {
+  const fields: Pick<PultSettings, "webhookConfigured" | "webhookSource" | "webhookKind"> = {};
   if (
     raw.webhookSource === "env" ||
     raw.webhookSource === "space" ||
@@ -165,6 +170,15 @@ function channelFields(
     fields.webhookSource = raw.webhookSource;
   } else if (fallback.webhookSource !== undefined) {
     fields.webhookSource = fallback.webhookSource;
+  }
+  if (
+    raw.webhookKind === "taskless" ||
+    raw.webhookKind === "custom" ||
+    raw.webhookKind === null
+  ) {
+    fields.webhookKind = raw.webhookKind;
+  } else if (fallback.webhookKind !== undefined) {
+    fields.webhookKind = fallback.webhookKind;
   }
   if (typeof raw.webhookConfigured === "boolean") {
     fields.webhookConfigured = raw.webhookConfigured;
@@ -179,6 +193,7 @@ function mergeSettings(current: PultSettings, patch: SettingsPatch): PultSetting
     thresholds: { ...current.thresholds, ...(patch.thresholds ?? {}) },
     alerts: { ...current.alerts, ...(patch.alerts ?? {}) },
     showForeign: patch.showForeign ?? current.showForeign,
+    locale: patch.locale !== undefined ? patch.locale : current.locale,
   });
   return {
     ...parsed,
@@ -187,6 +202,9 @@ function mergeSettings(current: PultSettings, patch: SettingsPatch): PultSetting
       : {}),
     ...(current.webhookSource !== undefined
       ? { webhookSource: current.webhookSource }
+      : {}),
+    ...(current.webhookKind !== undefined
+      ? { webhookKind: current.webhookKind }
       : {}),
   };
 }
@@ -220,6 +238,10 @@ function parseServerSettings(payload: unknown, fallback: PultSettings): PultSett
         : {}),
     },
     showForeign: typeof raw.showForeign === "boolean" ? raw.showForeign : fallback.showForeign,
+    locale:
+      raw.locale === "ru" || raw.locale === "en" || raw.locale === null
+        ? raw.locale
+        : fallback.locale,
   });
   return merged.success ? { ...merged.data, ...channelFields(raw, fallback) } : null;
 }
@@ -242,6 +264,9 @@ export function SettingsContent({
   );
   const state = snapshot.data ?? initialState ?? null;
   const settings = state?.settings ?? null;
+  const t = useT();
+  const activeLocale = useLocale();
+  const updatePanel = usePanelUpdater();
 
   // Тема и живой фон — состояние браузера в оболочке App, а не сервера.
   // Держим их ещё и локально: панель живёт в стеке PanelProvider и не
@@ -251,6 +276,9 @@ export function SettingsContent({
   const [themeValue, setThemeValue] = useState(theme);
   useEffect(() => setMotionValue(motion), [motion]);
   useEffect(() => setThemeValue(theme), [theme]);
+  useEffect(() => {
+    updatePanel({ title: t.settings.title });
+  }, [t.settings.title, updatePanel]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -299,7 +327,7 @@ export function SettingsContent({
       if (coordinator.epoch !== controller.getSessionEpoch()) return;
       const current = currentSettings();
       if (!current) return;
-      const invalid = validatePatch(patch);
+      const invalid = validatePatch(patch, t);
       if (invalid) {
         setSettingsError(invalid);
         return;
@@ -308,7 +336,7 @@ export function SettingsContent({
       try {
         next = mergeSettings(current, patch);
       } catch {
-        setSettingsError(SAVE_ERROR);
+        setSettingsError(t.settings.saveError);
         return;
       }
       if (coordinator.pending.size === 0) {
@@ -368,12 +396,12 @@ export function SettingsContent({
 
         if (coordinator.pending.size === 0) {
           if (coordinator.confirmed) applySettings(coordinator.confirmed);
-          setSettingsError(coordinator.batchFailed ? SAVE_ERROR : null);
+          setSettingsError(coordinator.batchFailed ? t.settings.saveError : null);
         }
       };
       coordinator.queue = coordinator.queue.then(run, run);
     },
-    [applySettings, controller, coordinator, currentSettings, setSettingsError],
+    [applySettings, controller, coordinator, currentSettings, setSettingsError, t],
   );
 
   const stepThreshold = (key: keyof Thresholds, delta: number) => {
@@ -395,6 +423,12 @@ export function SettingsContent({
     const current = currentSettings();
     if (!current) return;
     save({ showForeign: !current.showForeign });
+  };
+
+  const chooseLocale = (next: Locale) => {
+    const current = currentSettings();
+    if (!current || current.locale === next) return;
+    save({ locale: next });
   };
 
   // Имя вошедшего и признак владельца: единственный источник — /auth/me;
@@ -444,7 +478,7 @@ export function SettingsContent({
         headers: { Accept: "application/json" },
       });
       if (!response.ok && response.status !== 401) {
-        if (mountedRef.current) setAuthError("Не удалось выйти. Попробуйте ещё раз.");
+        if (mountedRef.current) setAuthError(t.settings.logoutError);
         return;
       }
       controller.logout();
@@ -456,14 +490,14 @@ export function SettingsContent({
         }
       }
     } catch {
-      if (mountedRef.current) setAuthError("Не удалось выйти: нет связи.");
+      if (mountedRef.current) setAuthError(t.settings.logoutNetworkError);
     } finally {
       logoutBusyRef.current = false;
       if (mountedRef.current) setLoggingOut(false);
     }
   };
 
-  if (!settings) return <p className="note">Загрузка…</p>;
+  if (!settings) return <p className="note">{t.settings.loading}</p>;
 
   return (
     <>
@@ -494,24 +528,25 @@ export function SettingsContent({
       ) : null}
 
       <section>
-        <h3>Предупреждать об оплате за</h3>
-        {THRESHOLD_ROWS.map(([key, label]) => {
+        <h3>{t.settings.thresholdsHeading}</h3>
+        {THRESHOLD_ROWS.map((key) => {
+          const label = t.settings.thresholdRows[key];
           const value = settings.thresholds[key];
           return (
             <div className="st" key={key}>
               <span>{label}</span>
               <button
                 type="button"
-                aria-label={`${label}: меньше`}
+                aria-label={t.settings.thresholdLess(label)}
                 disabled={value <= MIN_THRESHOLD}
                 onClick={() => stepThreshold(key, -1)}
               >
                 <Icon name="minus" />
               </button>
-              <b aria-live="polite">{daysValue(value)}</b>
+              <b aria-live="polite">{daysValue(value, t)}</b>
               <button
                 type="button"
-                aria-label={`${label}: больше`}
+                aria-label={t.settings.thresholdMore(label)}
                 onClick={() => stepThreshold(key, 1)}
               >
                 <Icon name="plus" />
@@ -522,8 +557,8 @@ export function SettingsContent({
       </section>
 
       <section>
-        <h3>О чём писать</h3>
-        {ALERT_ROWS.map(([key, label]) => (
+        <h3>{t.settings.alertsHeading}</h3>
+        {ALERT_ROWS.map((key) => (
           <button
             className="tg"
             type="button"
@@ -532,14 +567,14 @@ export function SettingsContent({
             key={key}
             onClick={() => toggleAlert(key)}
           >
-            <span>{label}</span>
+            <span>{t.settings.alertRows[key]}</span>
             <i />
           </button>
         ))}
       </section>
 
       <section>
-        <h3>Вид</h3>
+        <h3>{t.common.appearance}</h3>
         <button
           className="tg"
           type="button"
@@ -547,7 +582,7 @@ export function SettingsContent({
           aria-checked={settings.showForeign}
           onClick={toggleForeign}
         >
-          <span>Чужие ресурсы</span>
+          <span>{t.settings.showForeign}</span>
           <i />
         </button>
         <button
@@ -561,11 +596,30 @@ export function SettingsContent({
             setMotion(next);
           }}
         >
-          <span>Движение струн</span>
+          <span>{t.settings.motion}</span>
           <i />
         </button>
-        <div className="seg" role="group" aria-label="Тема">
-          {THEME_ROWS.map(([value, label]) => (
+        <div className="st">
+          <span>{t.common.language}</span>
+        </div>
+        <div className="seg" role="group" aria-label={t.common.language}>
+          <button
+            type="button"
+            aria-pressed={activeLocale === "ru"}
+            onClick={() => chooseLocale("ru")}
+          >
+            {t.common.languageRu}
+          </button>
+          <button
+            type="button"
+            aria-pressed={activeLocale === "en"}
+            onClick={() => chooseLocale("en")}
+          >
+            {t.common.languageEn}
+          </button>
+        </div>
+        <div className="seg" role="group" aria-label={t.settings.themeLabel}>
+          {THEME_ROWS.map((value) => (
             <button
               type="button"
               key={value}
@@ -575,7 +629,7 @@ export function SettingsContent({
                 setTheme(value);
               }}
             >
-              {label}
+              {t.settings.themes[value]}
             </button>
           ))}
         </div>
@@ -584,7 +638,7 @@ export function SettingsContent({
       <section className="ch who">
         <span>{name}</span>
         <button className="pill" type="button" disabled={loggingOut} onClick={() => void logout()}>
-          Выйти
+          {t.settings.logout}
         </button>
       </section>
       {authError ? (
@@ -597,10 +651,11 @@ export function SettingsContent({
 }
 
 export function openSettingsPanel(env: SettingsEnv): void {
+  const locale = resolveAppLocale(env.controller.getSnapshot().data?.settings.locale ?? null);
   env.openPanel(
     {
       variant: "set",
-      title: "Настройки",
+      title: dictionaries[locale].settings.title,
       content: <SettingsContent {...env} />,
     },
     { replace: true },

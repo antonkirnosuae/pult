@@ -1,0 +1,28 @@
+import type { LinksMessages } from "../types.js";
+
+export const ruLinks: LinksMessages = {
+  title: "Связи",
+  phoneDown: "лежит",
+  phoneDebt: "долг",
+  phoneNoDate: "без срока",
+  phoneMonthShort: "мес",
+  noProject: "Без проекта",
+  emptyProject: "Нет ресурсов",
+  noFreeResources: "Ресурсов без проекта нет",
+  backupFailing: "копия не проходит",
+  backupFailingDays: (daysText) => `не проходит ${daysText}`,
+  backupNotScheduled: "копии нет по расписанию",
+  manualToday: "вручную, сегодня",
+  manualAgo: (daysText) => `вручную, ${daysText} назад`,
+  failingPrefix: "не проходит",
+  manualPrefix: "вручную",
+  copyFailing: "копия не проходит",
+  copyManual: "копия вручную",
+  foreign: "чужой",
+  noDate: "без срока",
+  siteDown: "сайт не отвечает",
+  notResponding: "не отвечает",
+  fellDown: "лежит",
+  fellNoManagement: "без управления",
+  fellNoCopy: "без копии",
+};

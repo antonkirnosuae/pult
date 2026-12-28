@@ -2,13 +2,16 @@
 // Панель только читает состояние и показывает то, что есть; отсутствующий
 // показатель не превращается в ноль и не занимает строку.
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import type { Check } from "../../contract/index";
+import type { Check, Locale } from "../../contract/index";
+import { dictionaries } from "../../i18n/index";
+import { useLocale, useT } from "../i18n";
 import { Icon } from "../icons";
 import type { PultStateController, PultStateResponse } from "../state";
 import type { PanelOpenOptions, PanelSpec } from "../panels";
 import {
   deriveResourceView,
   formatDuration,
+  incidentHistoryTitle,
   needsServerConnect,
   payVerb,
   projectsForResource,
@@ -30,6 +33,7 @@ export type ResourcePanelEnv = {
   closePanel: (token?: number) => void;
   phone: boolean;
   initialState?: PultStateResponse | undefined;
+  locale?: Locale | undefined;
 };
 
 const noopSubscribe = () => () => {};
@@ -56,17 +60,19 @@ function meter(m: MeterView, key: string) {
   );
 }
 
-function checkKindLabel(check: Check): string {
-  if (check.kind === "site") return "Сайт";
-  if (check.kind === "backup") return "Копия";
-  if (check.kind === "connection") return "Соединение";
-  if (check.kind === "domain") return "Домен";
-  return "Служба";
+function checkKindLabel(check: Check, messages: ReturnType<typeof useT>["resources"]): string {
+  if (check.kind === "site") return messages.checkKinds.site;
+  if (check.kind === "backup") return messages.checkKinds.backup;
+  if (check.kind === "connection") return messages.checkKinds.connection;
+  if (check.kind === "domain") return messages.checkKinds.domain;
+  return messages.checkKinds.service;
 }
 
 function checkDescription(
   check: Check,
   state: PultStateResponse,
+  messages: ReturnType<typeof useT>["resources"],
+  locale: Locale,
 ): { text: string; tone?: "red" } {
   const errorAt = check.lastErrorAt ? Date.parse(check.lastErrorAt) : null;
   const successAt = check.lastSuccessAt ? Date.parse(check.lastSuccessAt) : null;
@@ -77,25 +83,25 @@ function checkDescription(
   const parts: string[] = [];
   const lastError = check.lastError?.trim();
   if (lastError) {
-    const when = check.lastErrorAt ? shortDateTimeLabel(check.lastErrorAt, state.now) : "";
-    parts.push(`${failed ? "ошибка" : "последняя ошибка"}: ${lastError}${when ? `, ${when}` : ""}`);
+    const when = check.lastErrorAt ? shortDateTimeLabel(check.lastErrorAt, state.now, locale) : "";
+    parts.push(messages.checks.error(failed, lastError, when));
   } else if (failed) {
-    const when = check.lastErrorAt ? shortDateTimeLabel(check.lastErrorAt, state.now) : "";
-    parts.push(`проверка не прошла${when ? `, ${when}` : ""}`);
+    const when = check.lastErrorAt ? shortDateTimeLabel(check.lastErrorAt, state.now, locale) : "";
+    parts.push(messages.checks.failed(when));
   }
   if (check.lastSuccessAt) {
-    parts.push(`успех ${shortDateTimeLabel(check.lastSuccessAt, state.now)}`);
+    parts.push(messages.checks.success(shortDateTimeLabel(check.lastSuccessAt, state.now, locale)));
   }
-  if (check.manual && check.kind === "backup") parts.push("вручную");
+  if (check.manual && check.kind === "backup") parts.push(messages.checks.manual);
   if ((check.consecutiveFailures ?? 0) > 0) {
-    parts.push(`ошибок подряд: ${check.consecutiveFailures}`);
+    parts.push(messages.checks.failures(check.consecutiveFailures ?? 0));
   }
   if (check.certificateExpiresAt) {
-    const expires = shortDateLabel(check.certificateExpiresAt, state.now);
-    if (expires) parts.push(`сертификат до ${expires}`);
+    const expires = shortDateLabel(check.certificateExpiresAt, state.now, locale);
+    if (expires) parts.push(messages.checks.certificate(expires));
   }
   if (parts.length === 0 && check.checkedAt) {
-    parts.push(`проверялась ${shortDateTimeLabel(check.checkedAt, state.now)}`);
+    parts.push(messages.checks.checkedAt(shortDateTimeLabel(check.checkedAt, state.now, locale)));
   }
   return { text: parts.join(", "), ...(failed ? { tone: "red" as const } : {}) };
 }
@@ -134,9 +140,6 @@ function removeResourceFromState(
   };
 }
 
-const PAID_TEXT = "Оплата отмечена";
-const MOVED_TEXT = "Срок уже изменился — показали данные с сервера.";
-
 type PendingPaid = {
   /** Срок, который человек видел, когда нажал «Оплачено». */
   expected: string | null;
@@ -167,6 +170,8 @@ export function ResourcePanelContent({
 }: ResourcePanelEnv & { resourceId: string; loadFirst?: boolean }) {
   const state = useControllerState(controller, initialState);
   const load = useLoadOptional();
+  const locale = useLocale();
+  const messages = useT().resources;
   const busyRef = useRef(false);
   const deletingRef = useRef(false);
   // Нажатие «Оплачено», исход которого человек ещё не видел подтверждённым.
@@ -207,16 +212,16 @@ export function ResourcePanelContent({
     [],
   );
 
-  if (!state) return <p className="note">Загрузка…</p>;
+  if (!state) return <p className="note">{messages.loading}</p>;
   if (removed) return null;
-  const view = deriveResourceView(state, resourceId);
+  const view = deriveResourceView(state, resourceId, locale);
   const resource = view.resource;
-  if (!resource) return <p className="note">Ресурс не найден.</p>;
+  if (!resource) return <p className="note">{messages.notFound}</p>;
 
   const openEdit = (focus?: "balanceDailySpend") => {
     if (deletingRef.current) return;
     openResourceEditPanel(
-      { controller, openPanel, closePanel, phone, initialState: state },
+      { controller, openPanel, closePanel, phone, initialState: state, locale },
       resourceId,
       focus ? { focus } : {},
     );
@@ -246,7 +251,7 @@ export function ResourcePanelContent({
       paidNoticeTimerRef.current = null;
       paidNoticeRef.current = false;
       setPaidNotice(null);
-      setError((current) => (current === PAID_TEXT ? null : current));
+      setError((current) => (current === messages.paid.marked ? null : current));
     }, 5000);
   };
 
@@ -262,7 +267,7 @@ export function ResourcePanelContent({
     if (fresh && until === pending.expected) {
       // Сервер мог принять запрос уже после этой сверки: срок помним дальше.
       pendingPaidRef.current = { ...pending, verify: false };
-      setError("Оплата не отметилась, попробуйте ещё раз");
+      setError(messages.paid.notMarked);
       return;
     }
     pendingPaidRef.current = null;
@@ -271,7 +276,11 @@ export function ResourcePanelContent({
   };
 
   const sendPaid = async (expected: string | null) => {
-    const lost = { expected, movedText: PAID_TEXT, failText: "Не знаем, отметилась ли оплата" };
+    const lost = {
+      expected,
+      movedText: messages.paid.marked,
+      failText: messages.paid.unknown,
+    };
     const startedVersion = controller.getVersion();
     let response: Response;
     let payload: unknown = null;
@@ -294,9 +303,8 @@ export function ResourcePanelContent({
     if (response.status === 409) {
       return settlePaid({
         expected,
-        movedText: MOVED_TEXT,
-        failText:
-          "Срок уже изменился, но не удалось обновить данные с сервера. Попробуйте ещё раз.",
+        movedText: messages.paid.moved,
+        failText: messages.paid.movedReloadFailed,
       });
     }
     // 5xx — неопределённый исход: сервер мог провести оплату, а прокси вернуть
@@ -310,15 +318,20 @@ export function ResourcePanelContent({
           : "";
       setError(
         response.status === 400 && detail === "cannot_advance"
-          ? "Сначала укажите срок и период в правке ресурса."
-          : "Не удалось отметить оплату. Попробуйте ещё раз.",
+          ? messages.paid.specifyPeriod
+          : messages.paid.failed,
       );
       return;
     }
     const result = await controller.applyMutationResponse(startedVersion, payload);
     if (result === "reload_failed") {
-      const failText = "Оплата отмечена, но не удалось обновить данные с сервера.";
-      pendingPaidRef.current = { expected, movedText: PAID_TEXT, failText, verify: true };
+      const failText = messages.paid.markedReloadFailed;
+      pendingPaidRef.current = {
+        expected,
+        movedText: messages.paid.marked,
+        failText,
+        verify: true,
+      };
       setError(failText);
       showPaidNotice(payloadPaidUntil(payload));
       return;
@@ -334,7 +347,7 @@ export function ResourcePanelContent({
     if (pending && !pending.verify && shown !== pending.expected) {
       // Срок сдвинулся после «не отметилась»: показываем его, а не платим дальше.
       pendingPaidRef.current = null;
-      setError(MOVED_TEXT);
+      setError(messages.paid.moved);
       showPaidNotice(shown);
       return;
     }
@@ -354,9 +367,9 @@ export function ResourcePanelContent({
     const held = projectsForResource(resource, state.projects);
     const heldText =
       held.length > 0
-        ? `На нём держатся проекты: ${held.join(", ")}.`
-        : "На нём не держится ни один проект.";
-    const message = `Убрать ресурс «${resource.name}»? ${heldText}`;
+        ? messages.remove.held(held.join(", "))
+        : messages.remove.noHeld;
+    const message = messages.remove.confirm(resource.name, heldText);
     if (typeof window === "undefined" || typeof window.confirm !== "function") return;
     if (!window.confirm(message)) return;
     deletingRef.current = true;
@@ -373,9 +386,7 @@ export function ResourcePanelContent({
       );
       if (!response.ok) {
         setError(
-          response.status === 404
-            ? "Ресурс не найден — возможно, его уже удалили."
-            : "Не удалось убрать ресурс. Попробуйте ещё раз.",
+          response.status === 404 ? messages.remove.notFound : messages.remove.failed,
         );
         return;
       }
@@ -383,7 +394,7 @@ export function ResourcePanelContent({
       closePanel();
       controller.edit((current) => removeResourceFromState(current, resource.id, state.now));
     } catch {
-      setError("Не удалось убрать ресурс: нет связи.");
+      setError(messages.remove.network);
     } finally {
       deletingRef.current = false;
       setDeleting(false);
@@ -391,7 +402,7 @@ export function ResourcePanelContent({
   };
 
   const dueLeft = view.dueLate
-    ? `с ${shortDateLabel(view.due!, state.now)}`
+    ? messages.sinceDate(shortDateLabel(view.due!, state.now, locale))
     : view.dateLabel;
   const nowMs = Date.parse(state.now);
   const showLoadCharts = Boolean(
@@ -416,27 +427,27 @@ export function ResourcePanelContent({
       target="_blank"
       rel="noopener noreferrer"
     >
-      {payVerb(resource)}
+      {payVerb(resource, locale)}
       <Icon name="external" size={16} />
     </a>
   ) : (
     <button className="pill main" type="button" disabled>
-      {payVerb(resource)}
+      {payVerb(resource, locale)}
       <Icon name="external" size={16} />
     </button>
   );
   const missingConsoleNote = consoleUrl ? null : (
     <p className="note" role="note">
-      Ссылка в кабинет не указана — добавьте её в карточке ресурса, чтобы открывать оплату отсюда.
+      {messages.consoleMissing}
     </p>
   );
 
   const loadSection = view.metrics.length > 0 ? (
     <section>
       <h3>
-        Нагрузка
+        {messages.loadTitle}
         {view.measurementTime ? (
-          <span className="at">замер в {view.measurementTime}</span>
+          <span className="at">{messages.measuredAt(view.measurementTime)}</span>
         ) : null}
       </h3>
       {showLoadCharts ? (
@@ -457,7 +468,7 @@ export function ResourcePanelContent({
                 type="button"
                 onClick={() => void load.controller.retry()}
               >
-                Повторить
+                {messages.actions.retry}
               </button>
             </>
           ) : null}
@@ -517,7 +528,7 @@ export function ResourcePanelContent({
             {canPay ? (
               paidNotice ? (
                 <button className="pill" type="button" disabled>
-                  Оплачено до {shortDateLabel(paidNotice, state.now) || paidNotice}
+                  {messages.paid.until(shortDateLabel(paidNotice, state.now, locale) || paidNotice)}
                 </button>
               ) : (
                 <button
@@ -527,7 +538,7 @@ export function ResourcePanelContent({
                   aria-busy={busy}
                   onClick={onPaid}
                 >
-                  Оплачено
+                  {messages.paid.markButton}
                 </button>
               )
             ) : needsPeriod ? (
@@ -537,7 +548,7 @@ export function ResourcePanelContent({
                 disabled={deleting || busy}
                 onClick={() => openEdit()}
               >
-                Указать период
+                {messages.actions.setPeriod}
               </button>
             ) : null}
             <button
@@ -546,7 +557,7 @@ export function ResourcePanelContent({
               disabled={deleting || busy}
               onClick={() => openEdit()}
             >
-              Изменить
+              {messages.actions.edit}
             </button>
             <button
               className="pill"
@@ -555,19 +566,19 @@ export function ResourcePanelContent({
               aria-busy={deleting}
               onClick={() => void onDelete()}
             >
-              Убрать
+              {messages.actions.remove}
             </button>
           </div>
           {missingConsoleNote}
           {error ? (
-            <p className={error === PAID_TEXT ? "note" : "note err"} role="alert">
+            <p className={error === messages.paid.marked ? "note" : "note err"} role="alert">
               {error}
             </p>
           ) : null}
         </section>
       ) : (
         <section className="when plain">
-          <b>Срок не указан</b>
+          <b>{messages.noDue}</b>
           {view.priceText ? (
             <p>
               <span>{view.priceText}</span>
@@ -581,7 +592,9 @@ export function ResourcePanelContent({
               disabled={deleting || busy}
               onClick={() => (resource.kind === "balance" ? openEdit("balanceDailySpend") : openEdit())}
             >
-              {resource.kind === "balance" ? "Указать расход" : "Указать срок"}
+              {resource.kind === "balance"
+                ? messages.actions.setDailySpend
+                : messages.actions.setDueDate}
             </button>
             <button
               className="pill"
@@ -589,7 +602,7 @@ export function ResourcePanelContent({
               disabled={deleting || busy}
               onClick={() => openEdit()}
             >
-              Изменить
+              {messages.actions.edit}
             </button>
             <button
               className="pill"
@@ -598,12 +611,12 @@ export function ResourcePanelContent({
               aria-busy={deleting}
               onClick={() => void onDelete()}
             >
-              Убрать
+              {messages.actions.remove}
             </button>
           </div>
           {missingConsoleNote}
           {error ? (
-            <p className={error === PAID_TEXT ? "note" : "note err"} role="alert">
+            <p className={error === messages.paid.marked ? "note" : "note err"} role="alert">
               {error}
             </p>
           ) : null}
@@ -637,7 +650,7 @@ export function ResourcePanelContent({
 
       {view.limits.length > 0 ? (
         <section>
-          <h3>Лимит</h3>
+          <h3>{messages.limitTitle}</h3>
           {view.limits.map((item) => meter(item, `limit-${item.label}`))}
         </section>
       ) : null}
@@ -646,7 +659,7 @@ export function ResourcePanelContent({
 
       {view.recentIncidents.length > 0 ? (
         <section>
-          <h3>Последние 30 дней</h3>
+          <h3>{messages.last30Days}</h3>
           <div className="hist">
             {view.recentIncidents.map((incident) => {
               const nowMs = Date.parse(state.now);
@@ -659,18 +672,25 @@ export function ResourcePanelContent({
             })}
           </div>
           {view.recentIncidents.map((incident) => {
-            const date = shortDateLabel(incident.startedAt, state.now);
+            const date = shortDateLabel(incident.startedAt, state.now, locale);
             const duration =
               incident.endedAt && Number.isFinite(Date.parse(incident.endedAt))
-                ? formatDuration(Date.parse(incident.endedAt) - Date.parse(incident.startedAt))
+                ? formatDuration(
+                    Date.parse(incident.endedAt) - Date.parse(incident.startedAt),
+                    locale,
+                  )
                 : "";
-            const title = incident.title.trim();
-            const text =
-              title.includes("не отвеча") || title.includes("не проход") || title.includes("не работ")
-                ? title
-                : duration
-                  ? `не отвечал ${duration}${title ? `, ${title}` : ""}`
-                  : title;
+            const title = incidentHistoryTitle(incident, locale);
+            const describesState =
+              title.includes("не отвеча") ||
+              title.includes("не проход") ||
+              title.includes("не работ") ||
+              /not respond|fail|not work/i.test(title);
+            const text = describesState
+              ? title
+              : duration
+                ? `${messages.incidentWasDown(duration)}${title ? `, ${title}` : ""}`
+                : title;
             return (
               <p className="note" key={incident.id}>
                 {date} {text}
@@ -682,11 +702,12 @@ export function ResourcePanelContent({
 
       {olderIncidents.length > 0 ? (
         <section>
-          <h3>Происшествия</h3>
+          <h3>{messages.incidentsTitle}</h3>
           <ul className="holds">
             {olderIncidents.map((incident) => (
               <li key={incident.id}>
-                {shortDateTimeLabel(incident.startedAt, state.now)} {incident.title}
+                {shortDateTimeLabel(incident.startedAt, state.now, locale)}{" "}
+                {incidentHistoryTitle(incident, locale)}
               </li>
             ))}
           </ul>
@@ -695,13 +716,13 @@ export function ResourcePanelContent({
 
       {view.checks.length > 0 ? (
         <section>
-          <h3>Проверки</h3>
+          <h3>{messages.checksTitle}</h3>
           <dl>
             {view.checks.map((check) => {
-              const description = checkDescription(check, state);
+              const description = checkDescription(check, state, messages, locale);
               return (
                 <div key={check.id}>
-                  <dt>{checkKindLabel(check)}</dt>
+                  <dt>{checkKindLabel(check, messages)}</dt>
                   <dd>
                     <span>{check.target}</span>
                     {description.text ? (
@@ -729,8 +750,8 @@ export function ResourcePanelContent({
   );
 }
 
-export function resourcePanelSub(resource: ResourceSubtitleInput): string {
-  return resourceSubtitle(resource);
+export function resourcePanelSub(resource: ResourceSubtitleInput, locale: Locale = "ru"): string {
+  return resourceSubtitle(resource, locale);
 }
 
 export function resourcePanelSpec(
@@ -745,11 +766,12 @@ export function resourcePanelSpec(
   options: { loadFirst?: boolean } = {},
 ): PanelSpec {
   const title = resource.name || resource.id;
+  const locale = env.locale ?? "ru";
   return {
     variant: "res",
     title,
-    sub: resourcePanelSub(resource),
-    ariaLabel: `Ресурс ${title}`,
+    sub: resourcePanelSub(resource, locale),
+    ariaLabel: dictionaries[locale].resources.panelLabel(title),
     content: (
       <ResourcePanelContent
         {...env}

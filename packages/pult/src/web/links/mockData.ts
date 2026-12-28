@@ -667,6 +667,7 @@ export function buildLinksMockState(
   const settings = settingsSchema.parse({
     thresholds: { serverDays: 7, domainDays: 30, otherDays: 3, ...options.thresholds },
     showForeign: options.showForeign ?? true,
+    locale: "ru",
   });
   return {
     resources,
@@ -750,6 +751,7 @@ export function buildLinksStressState(
     settings: settingsSchema.parse({
       thresholds: { serverDays: 7, domainDays: 30, otherDays: 3 },
       showForeign: true,
+      locale: "ru",
     }),
     now: nowIso,
   };
