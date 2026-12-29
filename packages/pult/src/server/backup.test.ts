@@ -233,7 +233,8 @@ describe("server/backup", () => {
     const kept = join(dir, "kept");
     extractArchive(join(backupDir, oldArchives[0]!), kept);
     checkIntegrity(join(kept, "spaces", "sp_two.sqlite"));
-  });
+    // Шесть настоящих баз и две копии: на занятом сервере CI это 6–7 секунд.
+  }, 30_000);
 
   it("хранит 14 копий: пятнадцатая удаляет самую старую, посторонние файлы не трогает", async () => {
     const dir = tmp("pult-backup-keep-");
