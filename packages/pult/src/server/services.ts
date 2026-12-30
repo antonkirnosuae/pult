@@ -3,6 +3,8 @@
  * человек их не вводит и не меняет, иначе доступ можно было бы увести на чужой
  * сервер.
  */
+import type { ConnectionService } from "../contract/schema.js";
+
 export const SERVICES = {
   openrouter: {
     baseUrl: "https://openrouter.ai",
@@ -12,9 +14,9 @@ export const SERVICES = {
     baseUrl: "https://api.deepseek.com",
     balanceUrl: "https://api.deepseek.com/user/balance",
   },
-} as const;
+} as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
-export type ServiceId = keyof typeof SERVICES;
+export type ServiceId = ConnectionService;
 
 export function isServiceId(value: string): value is ServiceId {
   return Object.hasOwn(SERVICES, value);

@@ -567,11 +567,15 @@ describe("server/db миграции", () => {
 
     const db = openDb(file);
     expect(pragmaNumber(db, "user_version")).toBe(CURRENT_SCHEMA_VERSION);
-    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(12);
+    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(13);
     expect(db.raw.prepare("SELECT id, name FROM resources").all()).toEqual([
       expect.objectContaining({ id: "old-balance", name: "Старый баланс" }),
     ]);
     expect(db.raw.prepare("SELECT COUNT(*) AS c FROM connections").get()).toMatchObject({ c: 0 });
+    const connectionColumns = (
+      db.raw.prepare("PRAGMA table_info(connections)").all() as Array<{ name: string }>
+    ).map((column) => column.name);
+    expect(connectionColumns).toContain("poll_reason");
     db.close();
   }, 20_000);
 });

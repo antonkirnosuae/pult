@@ -2,6 +2,7 @@
  * Подключения сервисов в базе пространства (PULT-61). Ключ лежит только
  * шифртекстом; в представлении для API его нет.
  */
+import type { ConnectionPollReason } from "../contract/schema.js";
 import type { PultDb } from "./db.js";
 import { seal, unseal } from "./sealed-box.js";
 import type { ServiceId } from "./services.js";
@@ -13,6 +14,8 @@ export type ConnectionView = {
   /** Время и исход последнего опроса; null — ещё не опрашивали. */
   polledAt: string | null;
   pollResult: string | null;
+  /** Код причины последнего опроса; null — старые записи и ещё не опрашивали. */
+  pollReason: ConnectionPollReason | null;
 };
 
 type ConnectionRow = {
@@ -21,9 +24,10 @@ type ConnectionRow = {
   updated_at: string;
   polled_at: string | null;
   poll_result: string | null;
+  poll_reason: string | null;
 };
 
-const VIEW_COLUMNS = "service, resource_id, updated_at, polled_at, poll_result";
+const VIEW_COLUMNS = "service, resource_id, updated_at, polled_at, poll_result, poll_reason";
 
 function toView(row: ConnectionRow): ConnectionView {
   return {
@@ -32,6 +36,7 @@ function toView(row: ConnectionRow): ConnectionView {
     updatedAt: row.updated_at,
     polledAt: row.polled_at,
     pollResult: row.poll_result,
+    pollReason: row.poll_reason as ConnectionPollReason | null,
   };
 }
 
@@ -74,7 +79,8 @@ export function saveConnection(
          secret = excluded.secret,
          updated_at = excluded.updated_at,
          polled_at = NULL,
-         poll_result = NULL
+         poll_result = NULL,
+         poll_reason = NULL
        RETURNING ${VIEW_COLUMNS}`,
     )
     .get(input.service, input.resourceId, sealed, input.now.toISOString()) as ConnectionRow;
@@ -86,15 +92,17 @@ export function deleteConnection(db: PultDb, service: ServiceId): boolean {
   return Number(result.changes) > 0;
 }
 
-/** Записать время и исход последнего опроса; ключ и тело ответа сюда не идут. */
+/** Записать время, исход и код причины последнего опроса; ключ и тело ответа сюда не идут. */
 export function recordConnectionPoll(
   db: PultDb,
   service: ServiceId,
-  input: { polledAt: string; pollResult: string },
+  input: { polledAt: string; pollResult: string; pollReason: ConnectionPollReason },
 ): void {
   db.raw
-    .prepare("UPDATE connections SET polled_at = ?, poll_result = ? WHERE service = ?")
-    .run(input.polledAt, input.pollResult, service);
+    .prepare(
+      "UPDATE connections SET polled_at = ?, poll_result = ?, poll_reason = ? WHERE service = ?",
+    )
+    .run(input.polledAt, input.pollResult, input.pollReason, service);
 }
 
 /**

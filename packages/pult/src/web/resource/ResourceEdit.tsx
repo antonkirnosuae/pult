@@ -34,6 +34,7 @@ import {
   normalizeHoster,
   type PendingResourceCreate,
 } from "./pendingCreate";
+import { ServiceConnectionSection } from "./ServiceConnection";
 
 export type EditGuard = {
   dirty: boolean;
@@ -436,6 +437,7 @@ export function ResourceEditContent({
   const initialRef = useRef<Draft | null>(draft);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
+  const [balanceConnected, setBalanceConnected] = useState(false);
   const savingRef = useRef(false);
   const changeSaving = (value: boolean) => {
     savingRef.current = value;
@@ -1020,6 +1022,7 @@ export function ResourceEditContent({
           aria-label={editMessages.balanceAmount}
           inputMode="decimal"
           value={draft.balanceAmount}
+          disabled={balanceConnected}
           onChange={(event) => update({ balanceAmount: event.target.value })}
         />
         <FieldError message={fieldErrors.balanceAmount} />
@@ -1033,10 +1036,15 @@ export function ResourceEditContent({
           aria-label={editMessages.balanceDailySpend}
           inputMode="decimal"
           value={draft.balanceDailySpend}
+          disabled={balanceConnected}
           onChange={(event) => update({ balanceDailySpend: event.target.value })}
         />
         <FieldError message={fieldErrors.balanceDailySpend} />
       </label>
+
+      {balanceConnected ? (
+        <p className="note">{messages.connections.balanceLocked}</p>
+      ) : null}
 
       {!isCreate && resource?.balance && state ? (
         <p className="note">
@@ -1044,6 +1052,15 @@ export function ResourceEditContent({
             shortDateTimeLabel(resource.balance.recordedAt, state.now, locale),
           )}
         </p>
+      ) : null}
+
+      {!isCreate && resource && resource.kind === "balance" && draft.kind === "balance" ? (
+        <ServiceConnectionSection
+          resourceId={resource.id}
+          controller={controller}
+          now={state?.now}
+          onConnectionChange={setBalanceConnected}
+        />
       ) : null}
       </div>
     </form>

@@ -1,0 +1,414 @@
+// PULT-63: подключение сервиса к балансу в карточке ресурса. Ключ вводит
+// человек в вебе, после сохранения поле очищается; в ответах сервера и в
+// состоянии браузера ключ не хранится.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  connectionPollReasonSchema,
+  connectionServiceSchema,
+  type ConnectionPollReason,
+  type ConnectionService,
+} from "../../contract/index";
+import type { Messages, ResourcesMessages } from "../../i18n/index";
+import { useLocale, useT } from "../i18n";
+import type { PultStateController } from "../state";
+import { shortDateTimeLabel } from "./derive";
+
+export type ConnectionView = {
+  service: ConnectionService;
+  resourceId: string;
+  updatedAt: string;
+  polledAt: string | null;
+  pollResult: string | null;
+  pollReason: ConnectionPollReason | null;
+};
+
+type ConnectionsResponse = {
+  available: boolean;
+  connections: ConnectionView[];
+};
+
+const SERVICE_IDS: readonly ConnectionService[] = connectionServiceSchema.options;
+const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
+  openrouter: "https://openrouter.ai/keys",
+  deepseek: "https://platform.deepseek.com/api_keys",
+};
+
+function isService(value: unknown): value is ConnectionService {
+  return typeof value === "string" && (SERVICE_IDS as readonly string[]).includes(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isPollReason(value: unknown): value is ConnectionPollReason {
+  return (
+    typeof value === "string" &&
+    (connectionPollReasonSchema.options as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Разбор записи подключения. Старый сервер (до PULT-63) не присылал
+ * `pollReason` — читаем его как null, чтобы новый веб работал со старым API.
+ */
+function normalizeConnection(value: unknown): ConnectionView | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  if (
+    !isService(item.service) ||
+    typeof item.resourceId !== "string" ||
+    typeof item.updatedAt !== "string" ||
+    !isNullableString(item.polledAt) ||
+    !isNullableString(item.pollResult)
+  ) {
+    return null;
+  }
+  if (item.pollReason !== undefined && item.pollReason !== null && !isPollReason(item.pollReason)) {
+    return null;
+  }
+  return {
+    service: item.service,
+    resourceId: item.resourceId,
+    updatedAt: item.updatedAt,
+    polledAt: item.polledAt,
+    pollResult: item.pollResult,
+    pollReason:
+      item.pollReason === undefined || item.pollReason === null
+        ? null
+        : (item.pollReason as ConnectionPollReason),
+  };
+}
+
+function parseConnectionsResponse(value: unknown): ConnectionsResponse | null {
+  if (!value || typeof value !== "object") return null;
+  const payload = value as Record<string, unknown>;
+  if (typeof payload.available !== "boolean" || !Array.isArray(payload.connections)) {
+    return null;
+  }
+  const connections: ConnectionView[] = [];
+  for (const raw of payload.connections) {
+    const item = normalizeConnection(raw);
+    if (!item) return null;
+    connections.push(item);
+  }
+  return { available: payload.available, connections };
+}
+
+function effectiveReason(connection: ConnectionView): ConnectionPollReason {
+  if (connection.pollReason !== null) return connection.pollReason;
+  if (connection.pollResult === "ok") return "ok";
+  return "unknown";
+}
+
+function saveErrorMessage(
+  status: number,
+  payload: unknown,
+  messages: ResourcesMessages,
+  errors: Messages["errors"],
+): string {
+  const detail =
+    payload && typeof payload === "object" && "error" in payload
+      ? String((payload as { error?: unknown }).error ?? "")
+      : "";
+  if (status === 503 || detail === "secrets_unavailable") return errors.secretsUnavailable;
+  if (status === 409 && detail === "resource_taken") return messages.connections.resourceTaken;
+  if (status === 400 && detail === "not_balance") return messages.connections.notBalance;
+  if (status === 404) return messages.connections.notFound;
+  if (status === 400) return messages.connections.keyInvalid;
+  return messages.connections.saveFailed;
+}
+
+export function ServiceConnectionSection({
+  resourceId,
+  controller,
+  now,
+  onConnectionChange,
+}: {
+  resourceId: string;
+  controller: PultStateController;
+  now: string | undefined;
+  onConnectionChange: (connected: boolean) => void;
+}): ReactNode {
+  const locale = useLocale();
+  const messages = useT().resources;
+  const errors = useT().errors;
+  const text = messages.connections;
+  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  const [available, setAvailable] = useState(true);
+  const [connections, setConnections] = useState<ConnectionView[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [selectedService, setSelectedService] = useState<ConnectionService>("openrouter");
+  const [keyValue, setKeyValue] = useState("");
+  const [busy, setBusy] = useState<"save" | "disconnect" | null>(null);
+  const busyRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const connection = connections.find((item) => item.resourceId === resourceId) ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setPhase("loading");
+    void (async () => {
+      try {
+        const response = await controller.request("/api/connections", {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (response.status === 401) return;
+        if (!response.ok) {
+          setPhase("error");
+          return;
+        }
+        const payload: unknown = await response.json().catch(() => null);
+        if (cancelled) return;
+        const parsed = parseConnectionsResponse(payload);
+        if (!parsed) {
+          setPhase("error");
+          return;
+        }
+        setAvailable(parsed.available);
+        setConnections(parsed.connections);
+        setPhase("ready");
+        onConnectionChange(parsed.connections.some((item) => item.resourceId === resourceId));
+      } catch {
+        if (!cancelled) setPhase("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [controller, onConnectionChange, reloadKey, resourceId]);
+
+  useEffect(() => {
+    if (connection) setSelectedService(connection.service);
+  }, [connection?.service]);
+
+  const onSaveKey = async () => {
+    if (busyRef.current) return;
+    const key = keyValue.trim();
+    if (!key) {
+      setError(text.keyRequired);
+      return;
+    }
+    busyRef.current = true;
+    setBusy("save");
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await controller.request(
+        `/api/connections/${encodeURIComponent(selectedService)}`,
+        {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ resourceId, key }),
+        },
+      );
+      if (response.status === 401) return;
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(saveErrorMessage(response.status, payload, messages, errors));
+        return;
+      }
+      // Ключ больше не нужен в форме и не показывается обратно.
+      setKeyValue("");
+      const saved = normalizeConnection(payload);
+      if (!saved) {
+        setReloadKey((value) => value + 1);
+        setError(text.saveFailed);
+        return;
+      }
+      setConnections((current) => [
+        ...current.filter(
+          (item) =>
+            item.service !== saved.service && item.resourceId !== saved.resourceId,
+        ),
+        saved,
+      ]);
+      setNotice(text.saved);
+      onConnectionChange(true);
+    } catch {
+      setError(text.saveNetwork);
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const onDisconnect = async () => {
+    if (!connection || busyRef.current) return;
+    const service = connection.service;
+    busyRef.current = true;
+    setBusy("disconnect");
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await controller.request(
+        `/api/connections/${encodeURIComponent(service)}`,
+        {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        },
+      );
+      if (response.status === 401) return;
+      if (!response.ok && response.status !== 404) {
+        setError(text.disconnectFailed);
+        return;
+      }
+      setConnections((current) => current.filter((item) => item.service !== service));
+      setKeyValue("");
+      onConnectionChange(false);
+    } catch {
+      setError(text.disconnectNetwork);
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const header = <h3>{text.title}</h3>;
+
+  if (phase === "loading") {
+    return (
+      <div className="fld service-connection">
+        {header}
+        <p className="note">{text.loading}</p>
+      </div>
+    );
+  }
+
+  if (phase === "error") {
+    return (
+      <div className="fld service-connection">
+        {header}
+        <p className="note err" role="alert">
+          {text.loadFailed}
+        </p>
+        <button
+          className="pill"
+          type="button"
+          onClick={() => setReloadKey((value) => value + 1)}
+        >
+          {messages.actions.retry}
+        </button>
+      </div>
+    );
+  }
+
+  const serviceInfo = text.services[selectedService];
+  const reason: ConnectionPollReason = connection ? effectiveReason(connection) : "ok";
+  const when = connection?.polledAt
+    ? shortDateTimeLabel(connection.polledAt, now ?? new Date().toISOString(), locale)
+    : null;
+
+  return (
+    <div className="fld service-connection">
+      {header}
+      {!available ? (
+        <p className="note err" role="alert">
+          {text.unavailable}
+        </p>
+      ) : null}
+
+      <label>
+        {text.service}
+        <select
+          name="connectionService"
+          aria-label={text.service}
+          value={selectedService}
+          disabled={connection !== null || !available}
+          onChange={(event) => setSelectedService(event.target.value as ConnectionService)}
+        >
+          {SERVICE_IDS.map((service) => (
+            <option key={service} value={service}>
+              {text.serviceOptions[service]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {connection ? <p className="note">{text.serviceLocked}</p> : null}
+
+      {connection ? (
+        <div className="conn-status" role={reason === "ok" ? "status" : "alert"}>
+          {when === null ? (
+            <p className="note">{text.notUpdated}</p>
+          ) : reason === "ok" ? (
+            <p className="note">{text.updatedAt(when)}</p>
+          ) : (
+            <>
+              <p className="note err">{text.reasons[reason]}</p>
+              <p className="note">{text.lastAttemptAt(when)}</p>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      <p className="note">{serviceInfo.where}</p>
+      <p className="note">
+        <a
+          href={SERVICE_KEYS_URL[selectedService]}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {serviceInfo.link}
+        </a>
+      </p>
+      <p className="note">{serviceInfo.access}</p>
+      <p className="note">{text.keyHint}</p>
+
+      <label>
+        {text.key}
+        <input
+          name="connectionKey"
+          aria-label={text.key}
+          type="password"
+          autoComplete="off"
+          placeholder={text.keyPlaceholder}
+          value={keyValue}
+          disabled={!available || busy !== null}
+          onChange={(event) => setKeyValue(event.target.value)}
+        />
+      </label>
+
+      <div className="conn-actions">
+        <button
+          className="pill main"
+          type="button"
+          disabled={!available || busy !== null}
+          aria-busy={busy === "save"}
+          onClick={() => void onSaveKey()}
+        >
+          {connection ? text.replaceKey : text.connect}
+        </button>
+        {connection ? (
+          <button
+            className="pill"
+            type="button"
+            disabled={busy !== null}
+            aria-busy={busy === "disconnect"}
+            onClick={() => void onDisconnect()}
+          >
+            {text.disconnect}
+          </button>
+        ) : null}
+      </div>
+
+      {notice ? (
+        <p className="note" role="status">
+          {notice}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="note err" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
