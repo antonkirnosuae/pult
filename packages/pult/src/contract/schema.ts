@@ -50,6 +50,7 @@ export const connectionServiceSchema = z.enum([
   "mobileproxy",
   "apify",
   "anymodel",
+  "upcloud",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -70,6 +71,7 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   mobileproxy: false,
   apify: false,
   anymodel: true,
+  upcloud: false,
 };
 
 /** Курс AnyModel по умолчанию: долларов за 1 млн токенов баланса. */
@@ -91,14 +93,16 @@ export const connectionServiceResourceKinds: Record<
   mobileproxy: ["balance", "subscription"],
   apify: ["subscription"],
   anymodel: ["balance"],
+  upcloud: ["balance"],
 };
 
-/** Сервис принимает ресурс с этой валютой (AnyModel — только USD). */
+/** Сервис принимает ресурс с этой валютой (AnyModel и UpCloud — только USD). */
 export function connectionServiceSupportsCurrency(
   service: ConnectionService,
   currency: string | null | undefined,
 ): boolean {
-  return service !== "anymodel" || currency === "USD";
+  if (service !== "anymodel" && service !== "upcloud") return true;
+  return currency === "USD";
 }
 
 /** Поддерживает ли сервис подключение к ресурсу этого вида. */
@@ -151,6 +155,7 @@ export const balanceSourceSchema = z.enum([
   "mobileproxy",
   "xai",
   "anymodel",
+  "upcloud",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 

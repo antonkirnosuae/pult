@@ -54,6 +54,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   mobileproxy: "https://mobileproxy.space/",
   apify: "https://console.apify.com/settings/integrations",
   anymodel: "https://anymodel.org/",
+  upcloud: "https://hub.upcloud.com/",
 };
 
 function isService(value: unknown): value is ConnectionService {
@@ -207,6 +208,8 @@ export function ServiceConnectionSection({
   const effectiveService = allowedServices.includes(selectedService)
     ? selectedService
     : allowedServices[0] ?? selectedService;
+  const isUpCloud = effectiveService === "upcloud";
+  const needsCredentials = effectiveService === "dataimpulse" || isUpCloud;
   const [keyValue, setKeyValue] = useState("");
   const [loginValue, setLoginValue] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
@@ -281,12 +284,17 @@ export function ServiceConnectionSection({
       setError(null);
       return;
     }
-    const needsCredentials = effectiveService === "dataimpulse";
     const key = keyValue.trim();
     const login = loginValue.trim();
     const password = passwordValue.trim();
     if (needsCredentials ? !login || !password : !key) {
-      setError(needsCredentials ? text.credentialsRequired : text.keyRequired);
+      setError(
+        needsCredentials
+          ? isUpCloud
+            ? text.upcloudCredentialsRequired
+            : text.credentialsRequired
+          : text.keyRequired,
+      );
       return;
     }
     let rate: number | undefined;
@@ -561,14 +569,16 @@ export function ServiceConnectionSection({
         </>
       ) : null}
 
-      {effectiveService === "dataimpulse" ? (
+      {needsCredentials ? (
         <>
-          <p className="note">{text.credentialsHint}</p>
+          <p className="note">
+            {isUpCloud ? text.upcloudCredentialsHint : text.credentialsHint}
+          </p>
           <label>
-            {text.login}
+            {isUpCloud ? text.upcloudLogin : text.login}
             <input
               name="connectionLogin"
-              aria-label={text.login}
+              aria-label={isUpCloud ? text.upcloudLogin : text.login}
               type="text"
               autoComplete="off"
               value={loginValue}
@@ -583,10 +593,10 @@ export function ServiceConnectionSection({
             />
           </label>
           <label>
-            {text.password}
+            {isUpCloud ? text.upcloudPassword : text.password}
             <input
               name="connectionPassword"
-              aria-label={text.password}
+              aria-label={isUpCloud ? text.upcloudPassword : text.password}
               type="password"
               autoComplete="off"
               value={passwordValue}

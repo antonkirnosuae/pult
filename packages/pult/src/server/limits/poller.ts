@@ -46,6 +46,11 @@ import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
 import { parseTimewebFinances } from "./timeweb.js";
 import { parseTwoCaptchaBalance, ServiceKeyError } from "./twocaptcha.js";
+import {
+  parseUpCloudAccount,
+  parseUpCloudCredentials,
+  upCloudAuthorization,
+} from "./upcloud.js";
 
 export const LIMITS_POLL_INTERVAL_MS = 10 * 60 * 1000;
 export const MAX_LIMITS_RESPONSE_BYTES = 64 * 1024;
@@ -569,6 +574,26 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           ),
           rate ?? ANYMODEL_DEFAULT_RATE,
         );
+      case "upcloud": {
+        const credentials = parseUpCloudCredentials(key);
+        if (!credentials) {
+          throw new PollFailure(
+            "key_error",
+            "не удалось разобрать логин и пароль UpCloud",
+          );
+        }
+        return parseUpCloudAccount(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("upcloud"),
+            {
+              accept: "application/json",
+              authorization: upCloudAuthorization(credentials),
+            },
+            timeoutMs,
+          ),
+        );
+      }
       default: {
         const unknownService: never = service;
         throw new Error(`неизвестный сервис: ${String(unknownService)}`);

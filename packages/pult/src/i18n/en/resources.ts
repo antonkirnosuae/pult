@@ -297,6 +297,7 @@ export const enResources: ResourcesMessages = {
       mobileproxy: "MobileProxy.Space",
       apify: "Apify",
       anymodel: "AnyModel",
+      upcloud: "UpCloud",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -305,6 +306,11 @@ export const enResources: ResourcesMessages = {
     credentialsHint:
       "Proxy login and password from the DataImpulse dashboard — used only to request the remaining traffic.",
     credentialsRequired: "Enter the DataImpulse login and password",
+    upcloudLogin: "UpCloud login",
+    upcloudPassword: "UpCloud password",
+    upcloudCredentialsHint:
+      "UpCloud subaccount login and password — used only to request the balance. Use a separate subaccount with API enabled and no access to servers or the panel.",
+    upcloudCredentialsRequired: "Enter the UpCloud login and password",
     connect: "Connect",
     replaceKey: "Replace key",
     disconnect: "Disconnect",
@@ -321,7 +327,7 @@ export const enResources: ResourcesMessages = {
       "This service is already connected to another balance. Disconnect it in that balance's card.",
     notBalance: "Save the resource as a balance first.",
     notSupported: "This service does not update the subscription due date.",
-    notUsd: "AnyModel connects only to a USD balance.",
+    notUsd: "This service connects only to a USD balance.",
     rate: "Rate, dollars per 1M tokens",
     rateSave: "Save rate",
     rateSaved: "Rate saved. The balance will be recalculated on the next poll.",
@@ -410,6 +416,12 @@ export const enResources: ResourcesMessages = {
         link: "Open the AnyModel dashboard",
         access:
           "Pult only reads the token balance with the key and converts it to dollars at the rate. The key may grant access to the account — create a separate key and never share it.",
+      },
+      upcloud: {
+        where: "Create a subaccount in the UpCloud console.",
+        link: "Open the UpCloud console",
+        access:
+          "Use a separate subaccount with API enabled and no access to servers or the panel. Pult only reads the balance with the login and password — never share them.",
       },
     },
     reasons: {

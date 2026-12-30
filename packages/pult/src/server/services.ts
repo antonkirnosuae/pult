@@ -51,6 +51,10 @@ export const SERVICES = {
     baseUrl: "https://anymodel.org",
     balanceUrl: "https://anymodel.org/v1/balance",
   },
+  upcloud: {
+    baseUrl: "https://api.upcloud.com",
+    balanceUrl: "https://api.upcloud.com/1.3/account",
+  },
 } as const satisfies Record<
   ConnectionService,
   { baseUrl: string; balanceUrl?: string; expiryUrl?: string }

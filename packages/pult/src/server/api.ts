@@ -135,6 +135,22 @@ const dataImpulseConnectionBodySchema = z
   })
   .strict();
 
+/** UpCloud входит по логину и паролю субаккаунта; логин не обрезаем, `:` запрещён. */
+const upCloudLoginSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[\x21-\x7e]+$/)
+  .refine((value) => !value.includes(":"), { message: "логин не может содержать :" });
+const upCloudConnectionBodySchema = z
+  .object({
+    resourceId: z.string().min(1).max(200),
+    login: upCloudLoginSchema,
+    password: z.string().min(1).max(512).regex(/^[\x21-\x7e]+$/),
+  })
+  .strict();
+
 function requestLocale(request: FastifyRequest): Locale {
   return localeFromAcceptLanguage(request.headers["accept-language"]);
 }
@@ -510,6 +526,14 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
       let rate: number | undefined;
       if (service === "dataimpulse") {
         const parsed = dataImpulseConnectionBodySchema.safeParse(request.body);
+        if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
+        resourceId = parsed.data.resourceId;
+        secret = JSON.stringify({
+          login: parsed.data.login,
+          password: parsed.data.password,
+        });
+      } else if (service === "upcloud") {
+        const parsed = upCloudConnectionBodySchema.safeParse(request.body);
         if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
         resourceId = parsed.data.resourceId;
         secret = JSON.stringify({

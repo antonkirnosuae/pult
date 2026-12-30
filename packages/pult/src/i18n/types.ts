@@ -509,7 +509,8 @@ export type ResourcesMessages = {
       | "dataimpulse"
       | "mobileproxy"
       | "apify"
-      | "anymodel",
+      | "anymodel"
+      | "upcloud",
       string
     >;
     key: string;
@@ -518,6 +519,10 @@ export type ResourcesMessages = {
     password: string;
     credentialsHint: string;
     credentialsRequired: string;
+    upcloudLogin: string;
+    upcloudPassword: string;
+    upcloudCredentialsHint: string;
+    upcloudCredentialsRequired: string;
     connect: string;
     replaceKey: string;
     disconnect: string;
@@ -561,7 +566,8 @@ export type ResourcesMessages = {
       | "dataimpulse"
       | "mobileproxy"
       | "apify"
-      | "anymodel",
+      | "anymodel"
+      | "upcloud",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

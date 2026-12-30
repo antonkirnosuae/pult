@@ -300,6 +300,7 @@ export const ruResources: ResourcesMessages = {
       mobileproxy: "MobileProxy.Space",
       apify: "Apify",
       anymodel: "AnyModel",
+      upcloud: "UpCloud",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -308,6 +309,11 @@ export const ruResources: ResourcesMessages = {
     credentialsHint:
       "Логин и пароль прокси из кабинета DataImpulse — используются только для запроса остатка трафика.",
     credentialsRequired: "Введите логин и пароль DataImpulse",
+    upcloudLogin: "Логин UpCloud",
+    upcloudPassword: "Пароль UpCloud",
+    upcloudCredentialsHint:
+      "Логин и пароль субаккаунта UpCloud — используются только для запроса остатка. Нужен отдельный субаккаунт с включённым API и без прав на серверы и панель.",
+    upcloudCredentialsRequired: "Введите логин и пароль UpCloud",
     connect: "Подключить",
     replaceKey: "Заменить ключ",
     disconnect: "Отключить",
@@ -324,7 +330,7 @@ export const ruResources: ResourcesMessages = {
       "Этот сервис уже подключён к другому балансу. Отключите его в карточке того баланса.",
     notBalance: "Сначала сохраните ресурс как баланс.",
     notSupported: "Этот сервис не обновляет срок подписки.",
-    notUsd: "AnyModel подключается только к балансу в долларах (USD).",
+    notUsd: "Сервис подключается только к балансу в долларах (USD).",
     rate: "Курс, долларов за 1 млн токенов",
     rateSave: "Сохранить курс",
     rateSaved: "Курс сохранён. Остаток пересчитается при следующем опросе.",
@@ -413,6 +419,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть кабинет AnyModel",
         access:
           "Пульт только читает баланс токенов по ключу и пересчитывает его в доллары по курсу. Ключ может давать доступ к аккаунту — создайте отдельный ключ и никому его не показывайте.",
+      },
+      upcloud: {
+        where: "Субаккаунт создаётся в консоли UpCloud.",
+        link: "Открыть консоль UpCloud",
+        access:
+          "Нужен отдельный субаккаунт с включённым API и без прав на серверы и панель. Пульт только читает остаток по логину и паролю — никому их не показывайте.",
       },
     },
     reasons: {

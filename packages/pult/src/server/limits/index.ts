@@ -42,6 +42,13 @@ export {
 } from "./mobileproxy.js";
 export { parseApifyPaidUntil } from "./apify.js";
 export {
+  parseUpCloudAccount,
+  parseUpCloudCredentials,
+  upCloudAuthorization,
+  type ParsedUpCloudBalance,
+  type UpCloudCredentials,
+} from "./upcloud.js";
+export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,
   type LimitsPollResult,
