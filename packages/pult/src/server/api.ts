@@ -14,6 +14,7 @@ import {
 } from "./alerts.js";
 import { deleteConnection, listConnections, saveConnection } from "./connections.repo.js";
 import { transaction } from "./db.js";
+import { normalizeDataImpulseLogin } from "./limits/dataimpulse.js";
 import { isServiceId } from "./services.js";
 import { getPersonBySub } from "./hub.js";
 import {
@@ -86,15 +87,33 @@ const inviteCreateSchema = z.preprocess(
 );
 
 /** Ключ сервиса: только печатные символы без пробелов — он уйдёт в заголовок. */
+const connectionKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(512)
+  .regex(/^[\x21-\x7e]+$/);
 const connectionBodySchema = z
   .object({
     resourceId: z.string().min(1).max(200),
-    key: z
-      .string()
-      .trim()
-      .min(1)
-      .max(512)
-      .regex(/^[\x21-\x7e]+$/),
+    key: connectionKeySchema,
+  })
+  .strict();
+
+/** DataImpulse входит по логину и паролю; логин прокси обрезаем по `__`. */
+const dataImpulseLoginSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[\x21-\x7e]+$/)
+  .transform((value) => normalizeDataImpulseLogin(value))
+  .refine((value) => value.length > 0, { message: "логин не может быть пустым" });
+const dataImpulseConnectionBodySchema = z
+  .object({
+    resourceId: z.string().min(1).max(200),
+    login: dataImpulseLoginSchema,
+    password: z.string().min(1).max(512).regex(/^[\x21-\x7e]+$/),
   })
   .strict();
 
@@ -464,17 +483,32 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
           message: dictionaries[requestLocale(request)].errors.secretsUnavailable,
         });
       }
-      const parsed = connectionBodySchema.safeParse(request.body);
-      if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
+      let resourceId: string;
+      let secret: string;
+      if (service === "dataimpulse") {
+        const parsed = dataImpulseConnectionBodySchema.safeParse(request.body);
+        if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
+        resourceId = parsed.data.resourceId;
+        secret = JSON.stringify({
+          login: parsed.data.login,
+          password: parsed.data.password,
+        });
+      } else {
+        const parsed = connectionBodySchema.safeParse(request.body);
+        if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
+        resourceId = parsed.data.resourceId;
+        secret = parsed.data.key;
+      }
       const db = spaceDbOf(request);
-      const resource = getResource(db, parsed.data.resourceId);
+      const resource = getResource(db, resourceId);
       if (!resource) return reply.code(404).send({ error: "not_found" });
       if (resource.kind !== "balance") return reply.code(400).send({ error: "not_balance" });
       const saved = saveConnection(db, {
         secretsKey,
         spaceId,
         service,
-        ...parsed.data,
+        resourceId,
+        key: secret,
         now: api.pultNow(),
       });
       if (saved === "resource_taken") return reply.code(409).send({ error: "resource_taken" });

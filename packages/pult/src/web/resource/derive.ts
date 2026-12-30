@@ -3,6 +3,7 @@
 import {
   dateLabel,
   dueLabel,
+  formatGigabytes,
   formatMoney,
   formatPercent,
   isReadingFresh,
@@ -189,6 +190,9 @@ export function priceText(resource: Resource, locale: Locale = "ru"): string {
     return money;
   }
   if (resource.kind === "balance" && resource.balance) {
+    if (resource.balance.unit === "GB") {
+      return messages.price.balance(formatGigabytes(resource.balance.amount, locale));
+    }
     return messages.price.balance(
       formatMoney(resource.balance.amount, resource.currency ?? "RUB", locale),
     );

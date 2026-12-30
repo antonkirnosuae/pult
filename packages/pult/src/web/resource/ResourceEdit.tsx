@@ -475,7 +475,8 @@ export function ResourceEditContent({
   const [connectedService, setConnectedService] = useState<ConnectionService | null>(null);
   const connectedServiceRef = useRef<ConnectionService | null>(null);
   const balanceConnected = connectedService !== null;
-  const balanceSpendLocked = connectedService === "timeweb";
+  const balanceSpendLocked =
+    connectedService === "timeweb" || connectedService === "dataimpulse";
   // При подключении/отключении сервиса поля остатка и расхода берут актуальные
   // значения ресурса; базу сравнения тоже сдвигаем, чтобы набранное, но не
   // сохранённое ручное число не ушло как ручной остаток, а после отключения
@@ -487,7 +488,11 @@ export function ResourceEditContent({
     (service: ConnectionService | null, refresh = false) => {
       const previousService = connectedServiceRef.current;
       const changed = previousService !== service;
-      const touchSpend = previousService === "timeweb" || service === "timeweb";
+      const touchSpend =
+        previousService === "timeweb" ||
+        service === "timeweb" ||
+        previousService === "dataimpulse" ||
+        service === "dataimpulse";
       connectedServiceRef.current = service;
       setConnectedService(service);
       if (!changed && !refresh) return;
@@ -1157,7 +1162,9 @@ export function ResourceEditContent({
       {balanceConnected ? (
         <p className="note">
           {balanceSpendLocked
-            ? messages.connections.balanceAndSpendLocked
+            ? connectedService === "dataimpulse"
+              ? messages.connections.volumeLocked
+              : messages.connections.balanceAndSpendLocked
             : !resource?.balance
               ? messages.connections.spendAfterBalance
               : messages.connections.balanceLocked}

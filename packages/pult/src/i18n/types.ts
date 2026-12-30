@@ -502,11 +502,16 @@ export type ResourcesMessages = {
       | "deepgram"
       | "fal"
       | "proxyapi"
-      | "twocaptcha",
+      | "twocaptcha"
+      | "dataimpulse",
       string
     >;
     key: string;
     keyPlaceholder: string;
+    login: string;
+    password: string;
+    credentialsHint: string;
+    credentialsRequired: string;
     connect: string;
     replaceKey: string;
     disconnect: string;
@@ -523,6 +528,7 @@ export type ResourcesMessages = {
     notFound: string;
     balanceLocked: string;
     balanceAndSpendLocked: string;
+    volumeLocked: string;
     spendAfterBalance: string;
     notUpdated: string;
     updatedAt: (when: string) => string;
@@ -535,7 +541,8 @@ export type ResourcesMessages = {
       | "deepgram"
       | "fal"
       | "proxyapi"
-      | "twocaptcha",
+      | "twocaptcha"
+      | "dataimpulse",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

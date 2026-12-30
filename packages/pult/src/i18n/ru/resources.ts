@@ -293,9 +293,15 @@ export const ruResources: ResourcesMessages = {
       fal: "fal.ai",
       proxyapi: "ProxyAPI",
       twocaptcha: "2Captcha",
+      dataimpulse: "DataImpulse",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
+    login: "Логин DataImpulse",
+    password: "Пароль DataImpulse",
+    credentialsHint:
+      "Логин и пароль прокси из кабинета DataImpulse — используются только для запроса остатка трафика.",
+    credentialsRequired: "Введите логин и пароль DataImpulse",
     connect: "Подключить",
     replaceKey: "Заменить ключ",
     disconnect: "Отключить",
@@ -316,6 +322,7 @@ export const ruResources: ResourcesMessages = {
       "Остаток обновляется по API. Расход в день можно указать вручную; чтобы вводить остаток самому, отключите сервис.",
     balanceAndSpendLocked:
       "Остаток и расход в день обновляются по API. Чтобы вводить их вручную, отключите сервис.",
+    volumeLocked: "Остаток трафика в гигабайтах обновляется по API.",
     spendAfterBalance:
       "Расход можно указать после первого обновления остатка",
     notUpdated: "Ещё не обновлялось",
@@ -365,6 +372,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть настройки 2Captcha",
         access:
           "Ключ даёт доступ к аккаунту и тратам. Создайте отдельный ключ и никому его не показывайте.",
+      },
+      dataimpulse: {
+        where: "Логин и пароль прокси берутся в кабинете DataImpulse.",
+        link: "Открыть кабинет DataImpulse",
+        access:
+          "Нужны логин прокси и пароль. Логин можно вставить целиком с хвостом после __ — для API он отбрасывается. Создайте отдельные данные и никому их не показывайте.",
       },
     },
     reasons: {

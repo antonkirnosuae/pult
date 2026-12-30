@@ -27,6 +27,14 @@ export {
   type ParsedTwoCaptchaBalance,
 } from "./twocaptcha.js";
 export {
+  dataImpulseAuthorization,
+  normalizeDataImpulseLogin,
+  parseDataImpulseCredentials,
+  parseDataImpulseStats,
+  type DataImpulseCredentials,
+  type ParsedDataImpulseTraffic,
+} from "./dataimpulse.js";
+export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,
   type LimitsPollResult,

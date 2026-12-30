@@ -36,8 +36,12 @@ export function balanceTermDays(
   return Math.floor(amount / dailySpend + 1e-9);
 }
 
-/** Срок баланса от даты записи (день по Москве) + полные сутки остатка. */
+/**
+ * Срок баланса от даты записи (день по Москве) + полные сутки остатка.
+ * Остаток трафика в гигабайтах — не деньги, прогноз срока по нему не считаем.
+ */
 export function balanceDueDate(balance: Balance): string | null {
+  if (balance.unit === "GB") return null;
   const days = balanceTermDays(balance.amount, balance.dailySpend);
   if (days === null) return null;
   return fromDayNumber(toDayNumber(balance.recordedAt) + days);

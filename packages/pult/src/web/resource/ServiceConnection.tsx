@@ -36,6 +36,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   fal: "https://fal.ai/dashboard/keys",
   proxyapi: "https://console.proxyapi.ru/",
   twocaptcha: "https://2captcha.com/setting",
+  dataimpulse: "https://dataimpulse.com/",
 };
 
 function isService(value: unknown): value is ConnectionService {
@@ -146,6 +147,8 @@ export function ServiceConnectionSection({
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedService, setSelectedService] = useState<ConnectionService>("openrouter");
   const [keyValue, setKeyValue] = useState("");
+  const [loginValue, setLoginValue] = useState("");
+  const [passwordValue, setPasswordValue] = useState("");
   const [busy, setBusy] = useState<"save" | "disconnect" | null>(null);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -211,9 +214,12 @@ export function ServiceConnectionSection({
       setError(null);
       return;
     }
+    const needsCredentials = selectedService === "dataimpulse";
     const key = keyValue.trim();
-    if (!key) {
-      setError(text.keyRequired);
+    const login = loginValue.trim();
+    const password = passwordValue.trim();
+    if (needsCredentials ? !login || !password : !key) {
+      setError(needsCredentials ? text.credentialsRequired : text.keyRequired);
       return;
     }
     busyRef.current = true;
@@ -227,7 +233,9 @@ export function ServiceConnectionSection({
           method: "PUT",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ resourceId, key }),
+          body: JSON.stringify(
+            needsCredentials ? { resourceId, login, password } : { resourceId, key },
+          ),
         },
       );
       if (response.status === 401) return;
@@ -238,6 +246,8 @@ export function ServiceConnectionSection({
       }
       // Ключ больше не нужен в форме и не показывается обратно.
       setKeyValue("");
+      setLoginValue("");
+      setPasswordValue("");
       const saved = normalizeConnection(payload);
       if (!saved) {
         setReloadKey((value) => value + 1);
@@ -284,6 +294,8 @@ export function ServiceConnectionSection({
       }
       setConnections((current) => current.filter((item) => item.service !== service));
       setKeyValue("");
+      setLoginValue("");
+      setPasswordValue("");
       onConnectionChange(null, true);
     } catch {
       setError(text.disconnectNetwork);
@@ -387,29 +399,73 @@ export function ServiceConnectionSection({
         </a>
       </p>
       <p className="note">{serviceInfo.access}</p>
-      <p className="note">{text.keyHint}</p>
 
-      <label>
-        {text.key}
-        <input
-          name="connectionKey"
-          aria-label={text.key}
-          type="password"
-          autoComplete="off"
-          placeholder={text.keyPlaceholder}
-          value={keyValue}
-          disabled={!available || busy !== null}
-          onChange={(event) => setKeyValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            // Enter в поле ключа подключает/заменяет ключ, а не отправляет
-            // форму ресурса целиком.
-            event.preventDefault();
-            event.stopPropagation();
-            void onSaveKey();
-          }}
-        />
-      </label>
+      {selectedService === "dataimpulse" ? (
+        <>
+          <p className="note">{text.credentialsHint}</p>
+          <label>
+            {text.login}
+            <input
+              name="connectionLogin"
+              aria-label={text.login}
+              type="text"
+              autoComplete="off"
+              value={loginValue}
+              disabled={!available || busy !== null}
+              onChange={(event) => setLoginValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                event.stopPropagation();
+                void onSaveKey();
+              }}
+            />
+          </label>
+          <label>
+            {text.password}
+            <input
+              name="connectionPassword"
+              aria-label={text.password}
+              type="password"
+              autoComplete="off"
+              value={passwordValue}
+              disabled={!available || busy !== null}
+              onChange={(event) => setPasswordValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                event.stopPropagation();
+                void onSaveKey();
+              }}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <p className="note">{text.keyHint}</p>
+          <label>
+            {text.key}
+            <input
+              name="connectionKey"
+              aria-label={text.key}
+              type="password"
+              autoComplete="off"
+              placeholder={text.keyPlaceholder}
+              value={keyValue}
+              disabled={!available || busy !== null}
+              onChange={(event) => setKeyValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                // Enter в поле ключа подключает/заменяет ключ, а не отправляет
+                // форму ресурса целиком.
+                event.preventDefault();
+                event.stopPropagation();
+                void onSaveKey();
+              }}
+            />
+          </label>
+        </>
+      )}
 
       <div className="conn-actions">
         <button

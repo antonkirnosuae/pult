@@ -46,6 +46,7 @@ export const connectionServiceSchema = z.enum([
   "fal",
   "proxyapi",
   "twocaptcha",
+  "dataimpulse",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -62,6 +63,7 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   fal: false,
   proxyapi: false,
   twocaptcha: false,
+  dataimpulse: true,
 };
 
 /** Включённые сервисы в порядке схемы — для списка в карточке. */
@@ -92,12 +94,22 @@ export const balanceSourceSchema = z.enum([
   "fal",
   "proxyapi",
   "twocaptcha",
+  "dataimpulse",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 
 /**
+ * Единица неденежного остатка (PULT-66). Отсутствие поля — старые и ручные
+ * балансы в деньгах: их чтение не меняется. `GB` — остаток трафика DataImpulse,
+ * он не входит ни в денежные суммы, ни в конвертацию, ни в прогноз расхода.
+ */
+export const balanceUnitSchema = z.enum(["GB"]);
+export type BalanceUnit = z.infer<typeof balanceUnitSchema>;
+
+/**
  * Остаток и скорость расхода для баланса сервиса. Баланс — прогноз:
  * `amount` денег хватает на `amount / dailySpend` дней от `recordedAt`.
+ * Для неденежного остатка (`unit: "GB"`) прогноз срока не считается.
  */
 export const balanceSchema = z.object({
   amount: z.number().finite().nonnegative(),
@@ -107,6 +119,8 @@ export const balanceSchema = z.object({
   // `timeweb`, `openrouter`, `deepseek` — число пришло опросом API и стареет
   // за сутки; ручное/старое без поля не стареет, срок считается от даты записи.
   source: balanceSourceSchema.optional(),
+  // Нет поля — деньги (старые записи читаются без изменений). `GB` — трафик.
+  unit: balanceUnitSchema.optional(),
 });
 
 export const resourceSchema = z.object({

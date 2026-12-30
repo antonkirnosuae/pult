@@ -22,6 +22,7 @@ import { getResource, upsertResource } from "../resources.repo.js";
 import { parseMasterKey, seal } from "../sealed-box.js";
 import { Spaces } from "../spaces.js";
 import {
+  RECORDED_DATAIMPULSE,
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
@@ -1758,5 +1759,135 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     mode = "bad_response";
     await poller.pollOnce();
     expect(connectionOf(world, world.ownerDb, "openrouter")?.pollReason).toBe("bad_response");
+  });
+
+  it("DataImpulse: Basic с логином до __, байты → ГБ с unit GB, валюта очищена, срока нет", async () => {
+    const world = makeWorld();
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-di", "DataImpulse", {
+        currency: "RUB",
+        paidUntil: "2026-11-21",
+      }),
+    );
+    const loginBase = "proxy-user";
+    const login = `${loginBase}__country-de`;
+    const password = randomKey();
+    connect(
+      world,
+      world.ownerDb,
+      world.ownerSpaceId,
+      "dataimpulse",
+      "owner-di",
+      JSON.stringify({ login, password }),
+    );
+    const seen: Array<{
+      url: string;
+      authorization: string | null;
+      redirect: RequestRedirect | undefined;
+    }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({
+        url: String(input),
+        authorization: new Headers(init?.headers).get("authorization"),
+        redirect: init?.redirect,
+      });
+      return jsonResponse(RECORDED_DATAIMPULSE);
+    });
+    const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(seen).toEqual([
+      {
+        url: "https://gw.dataimpulse.com:777/api/stats",
+        authorization: `Basic ${Buffer.from(`${loginBase}:${password}`).toString("base64")}`,
+        redirect: "error",
+      },
+    ]);
+    expect(seen[0]!.url).not.toContain(loginBase);
+    expect(seen[0]!.url).not.toContain(password);
+    const resource = getResource(world.ownerDb, "owner-di");
+    expect(resource?.currency).toBeNull();
+    expect(resource?.paidUntil).toBeNull();
+    expect(resource?.balance).toEqual({
+      amount: 2.5,
+      dailySpend: null,
+      recordedAt: NOW.toISOString(),
+      source: "dataimpulse",
+      unit: "GB",
+    });
+    expect(connectionOf(world, world.ownerDb, "dataimpulse")).toMatchObject({
+      polledAt: NOW.toISOString(),
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("DataImpulse: status не ok и 401 сохраняют прошлый остаток, причина и журнал без логина и пароля", async () => {
+    const world = makeWorld();
+    const previous = {
+      amount: 42,
+      dailySpend: 7,
+      recordedAt: "2026-11-18T06:00:00.000Z",
+      source: "manual" as const,
+    };
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-di", "DataImpulse", { currency: "RUB", balance: previous }),
+    );
+    const login = "proxy-user__country-de";
+    const password = randomKey();
+    connect(
+      world,
+      world.ownerDb,
+      world.ownerSpaceId,
+      "dataimpulse",
+      "owner-di",
+      JSON.stringify({ login, password }),
+    );
+    let mode: "status" | "unauthorized" = "status";
+    const fetchMock = vi.fn(async () => {
+      if (mode === "unauthorized") {
+        return jsonResponse({ error: `denied ${password} body-secret-marker` }, 401);
+      }
+      return jsonResponse({
+        status: "error",
+        traffic_left: 1024,
+        echo: `${password} body-secret-marker`,
+      });
+    });
+    const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+
+    await poller.pollOnce();
+    expect(connectionOf(world, world.ownerDb, "dataimpulse")?.pollReason).toBe("bad_response");
+    expect(getResource(world.ownerDb, "owner-di")?.balance).toEqual(previous);
+
+    mode = "unauthorized";
+    await poller.pollOnce();
+    const failed = connectionOf(world, world.ownerDb, "dataimpulse");
+    expect(failed?.pollReason).toBe("unauthorized");
+    expect(failed?.pollResult).toContain("401");
+    expect(failed?.pollResult).not.toContain(password);
+    expect(failed?.pollResult).not.toContain("body-secret-marker");
+    expect(getResource(world.ownerDb, "owner-di")?.balance).toEqual(previous);
+    const log = logText(warn);
+    expect(log).not.toContain("proxy-user");
+    expect(log).not.toContain(password);
+    expect(log).not.toContain("body-secret-marker");
+  });
+
+  it("DataImpulse: испорченные сохранённые данные дают key_error и не ходят в сеть", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, balanceResource("owner-di", "DataImpulse"));
+    connect(world, world.ownerDb, world.ownerSpaceId, "dataimpulse", "owner-di", "not-json");
+    const fetchMock = vi.fn(async () => jsonResponse(RECORDED_DATAIMPULSE));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    const failed = connectionOf(world, world.ownerDb, "dataimpulse");
+    expect(failed?.pollReason).toBe("key_error");
+    expect(failed?.pollResult).toContain("DataImpulse");
   });
 });

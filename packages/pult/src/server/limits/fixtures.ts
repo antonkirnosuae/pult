@@ -119,6 +119,12 @@ export const RECORDED_TWOCAPTCHA = {
   balance: 5.12,
 };
 
+// DataImpulse: GET /api/stats (выдуманное число байт: ровно 2,5 ГиБ).
+export const RECORDED_DATAIMPULSE = {
+  status: "ok",
+  traffic_left: 2_684_354_560,
+};
+
 // Timeweb Cloud: GET /api/v1/account/finances.
 export const RECORDED_TIMEWEB = {
   finances: {

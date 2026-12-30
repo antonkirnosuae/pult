@@ -1807,6 +1807,61 @@ describe("правка ресурса", () => {
     });
   });
 
+  it("остаток трафика DataImpulse показан в ГБ, старый денежный баланс — в валюте", () => {
+    const base = fixture();
+    const gb = renderPanel(
+      fixture({
+        resources: [
+          {
+            ...base.resources[0]!,
+            kind: "balance",
+            price: null,
+            paidUntil: null,
+            period: null,
+            currency: "RUB",
+            balance: {
+              amount: 12.34,
+              dailySpend: null,
+              recordedAt: base.now,
+              source: "dataimpulse",
+              unit: "GB",
+            },
+          },
+        ],
+      }),
+    );
+    const gbText = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(gbText).toContain("Остаток 12,34 ГБ");
+    expect(gbText).not.toContain("₽");
+    expect(gbText).toContain("Срок не указан");
+    gb.unmount();
+
+    const money = renderPanel(
+      fixture({
+        resources: [
+          {
+            ...base.resources[0]!,
+            kind: "balance",
+            price: null,
+            paidUntil: null,
+            period: null,
+            currency: "USD",
+            balance: {
+              amount: 12.34,
+              dailySpend: null,
+              recordedAt: base.now,
+              source: "manual",
+            },
+          },
+        ],
+      }),
+    );
+    const moneyText = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(moneyText).toContain("Остаток $12,34");
+    expect(moneyText).not.toContain("Остаток 12,34 ГБ");
+    money.unmount();
+  });
+
   it("ошибка сохранения прокручивается и получает фокус, английский текст сервера — по-русски", async () => {
     const state = fixture();
     let patches = 0;

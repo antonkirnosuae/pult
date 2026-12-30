@@ -37,6 +37,7 @@ export { SILENT_AFTER_MS, silenceReachedAt } from "./silence.js";
 export type { Outage } from "./silence.js";
 export { formatMoney, monthlyTotals, totals } from "./money.js";
 export type { Totals } from "./money.js";
+export { BYTES_PER_GIB, bytesToGigabytes, formatGigabytes } from "./units.js";
 export {
   LOAD_RANGES,
   buildLoadPoints,

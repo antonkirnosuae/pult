@@ -34,6 +34,10 @@ export const SERVICES = {
     baseUrl: "https://api.2captcha.com",
     balanceUrl: "https://api.2captcha.com/getBalance",
   },
+  dataimpulse: {
+    baseUrl: "https://gw.dataimpulse.com:777",
+    balanceUrl: "https://gw.dataimpulse.com:777/api/stats",
+  },
 } as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
 export type ServiceId = ConnectionService;
