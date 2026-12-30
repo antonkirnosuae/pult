@@ -139,6 +139,24 @@ export function patchResourceOutcome(
       delete changes.currency;
       if (changes.balance !== undefined) {
         if (
+          connectedService === "dataimpulse" &&
+          changes.balance !== null &&
+          changes.balance.dailySpend !== (existing.balance?.dailySpend ?? null)
+        ) {
+          // У DataImpulse расход трафика вручную не задаётся: отклоняем
+          // ошибкой, а не тихо отбрасываем введённое число.
+          return {
+            kind: "invalid" as const,
+            error: new z.ZodError([
+              {
+                code: z.ZodIssueCode.custom,
+                path: ["balance", "dailySpend"],
+                message: "Расход DataImpulse обновляется по API — вручную его менять нельзя",
+              },
+            ]),
+          };
+        }
+        if (
           // Timeweb отдаёт расход в ответе API — ручной расход не принимаем.
           connectedService === "timeweb" ||
           existing.balance === null ||

@@ -107,6 +107,7 @@ const dataImpulseLoginSchema = z
   .min(1)
   .max(200)
   .regex(/^[\x21-\x7e]+$/)
+  .refine((value) => !value.includes(":"), { message: "логин не может содержать :" })
   .transform((value) => normalizeDataImpulseLogin(value))
   .refine((value) => value.length > 0, { message: "логин не может быть пустым" });
 const dataImpulseConnectionBodySchema = z

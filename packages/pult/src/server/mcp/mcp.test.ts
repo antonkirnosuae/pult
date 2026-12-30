@@ -1056,6 +1056,60 @@ describe("server/mcp: клиент, инструменты и ключи", () =>
     expect(getResource(world.ownerDb, "bal-gb")?.balance?.unit).toBeUndefined();
   });
 
+  it("pult_save_resource: у подключённого DataImpulse ручной расход отклоняется ошибкой", async () => {
+    const world = setupWorld();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      world.ownerDb,
+      serverResource("bal-di", "DataImpulse", {
+        kind: "balance",
+        period: null,
+        paidUntil: null,
+        balance: {
+          amount: 10,
+          dailySpend: 2,
+          recordedAt,
+          source: "dataimpulse",
+          unit: "GB",
+        },
+      }),
+    );
+    const master = parseMasterKey(randomBytes(32).toString("base64"));
+    if (!master) throw new Error("не удалось разобрать главный ключ");
+    saveConnection(world.ownerDb, {
+      secretsKey: master,
+      spaceId: world.owner.spaceId,
+      service: "dataimpulse",
+      resourceId: "bal-di",
+      key: JSON.stringify({ login: "proxy-user", password: "proxy-pass" }),
+      now: NOW,
+    });
+    const app = await makeApp(world);
+    const token = await createKeyToken(app, "cookie-owner", "write");
+
+    const response = await callTool(app, token, "pult_save_resource", {
+      id: "bal-di",
+      note: "правка через MCP",
+      balance: {
+        amount: 10,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "dataimpulse",
+        unit: "GB",
+      },
+    });
+    expect(response.isError).toBe(true);
+    const after = getResource(world.ownerDb, "bal-di");
+    expect(after?.note ?? null).toBeNull();
+    expect(after?.balance).toEqual({
+      amount: 10,
+      dailySpend: 2,
+      recordedAt,
+      source: "dataimpulse",
+      unit: "GB",
+    });
+  });
+
   it("простой Пульта: pult_summary не объявляет живой сервер упавшим", async () => {
     const world = setupWorld();
     upsertResource(world.ownerDb, serverResource("srv"));

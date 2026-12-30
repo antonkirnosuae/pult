@@ -1540,6 +1540,55 @@ describe("server/alerts правила", () => {
     db.close();
   });
 
+  it("баланс: переход на гигабайты не шлёт ложное «Баланс пополнен»", async () => {
+    const db = openDb(":memory:");
+    const put = (
+      amount: number,
+      recordedAt: string,
+      balanceExtra: Record<string, unknown> = {},
+    ) =>
+      upsertResource(
+        db,
+        resourceSchema.parse({
+          id: "timeweb",
+          kind: "balance",
+          name: "Timeweb",
+          price: null,
+          currency: "RUB",
+          period: null,
+          paidUntil: null,
+          payment: "manual",
+          ownership: "own",
+          balance: {
+            amount,
+            dailySpend: 100,
+            recordedAt,
+            source: "timeweb",
+            ...balanceExtra,
+          },
+        }),
+      );
+    const fetchState = fakeFetch();
+    const runtime = runtimeWith(fetchState.fn);
+    const titles = () => fetchState.accepted.map((payload) => payload.title);
+
+    put(1000, "2026-11-18T09:00:00.000Z");
+    await runAlertTick(db, at("2026-11-18T09:00:00.000Z"), runtime);
+    put(300, "2026-11-18T10:00:00.000Z");
+    await runAlertTick(db, at("2026-11-18T10:00:00.000Z"), runtime);
+    expect(titles()).toEqual(["Пора пополнить баланс"]);
+
+    put(12, "2026-11-18T11:00:00.000Z", {
+      dailySpend: null,
+      source: "dataimpulse",
+      unit: "GB",
+    });
+    const tick = await runAlertTick(db, at("2026-11-18T11:00:00.000Z"), runtime);
+    expect(titles()).toEqual(["Пора пополнить баланс"]);
+    expect(tick.created).toBe(0);
+    db.close();
+  });
+
   it("источник лимитов молчит больше суток: ложного «в норме» нет", async () => {
     const db = openDb(":memory:");
     upsertResource(db, server({ id: "claude", name: "claude" }));

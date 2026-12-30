@@ -649,6 +649,61 @@ describe("server/connections: хранилище ключей сервисов",
       password,
     });
     expect(emptyLogin.statusCode).toBe(400);
+    const colonLogin = await t.call(OWNER, "PUT", "/api/connections/dataimpulse", {
+      resourceId: "owner-balance",
+      login: "proxy:user__country-de",
+      password,
+    });
+    expect(colonLogin.statusCode).toBe(400);
+    expect(colonLogin.body).not.toContain(password);
+  });
+
+  it("у подключённого DataImpulse ручной расход отклоняется PATCH-ем с ошибкой, остаток остаётся", async () => {
+    const t = await setup();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({
+        ...balance("owner-balance"),
+        balance: {
+          amount: 10,
+          dailySpend: 2,
+          recordedAt,
+          source: "dataimpulse",
+          unit: "GB",
+        },
+      }),
+    );
+    expect(
+      (
+        await t.call(OWNER, "PUT", "/api/connections/dataimpulse", {
+          resourceId: "owner-balance",
+          login: `proxy-${randomBytes(6).toString("hex")}__country-de`,
+          password: `pass-${randomBytes(8).toString("hex")}`,
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const response = await t.call(OWNER, "PATCH", "/api/resources/owner-balance", {
+      note: "заметка из карточки",
+      balance: {
+        amount: 42.5,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "validation" });
+    const after = getResource(t.ownerDb, "owner-balance");
+    expect(after?.note ?? null).toBeNull();
+    expect(after?.balance).toEqual({
+      amount: 10,
+      dailySpend: 2,
+      recordedAt,
+      source: "dataimpulse",
+      unit: "GB",
+    });
   });
 
   it("у подключённого Timeweb ручной расход не принимается PATCH-ем: остаток и расход из API остаются", async () => {

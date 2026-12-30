@@ -99,14 +99,6 @@ export function saveConnection(
   return toView(row);
 }
 
-/** Есть ли у ресурса хоть одно подключение сервиса. */
-export function hasConnectionForResource(db: PultDb, resourceId: string): boolean {
-  const row = db.raw
-    .prepare("SELECT 1 AS found FROM connections WHERE resource_id = ? LIMIT 1")
-    .get(resourceId);
-  return row !== undefined;
-}
-
 /** Сервис, подключённый к ресурсу; null — подключения нет. */
 export function connectionServiceForResource(
   db: PultDb,

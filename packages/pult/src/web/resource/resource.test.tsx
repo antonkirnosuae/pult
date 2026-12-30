@@ -1814,7 +1814,6 @@ describe("правка ресурса", () => {
         {
           ...base.resources[0]!,
           kind: "balance",
-          price: null,
           paidUntil: null,
           period: null,
           currency: null,
