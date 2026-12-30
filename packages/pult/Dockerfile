@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # TAS-1360: образ Пульта. Контекст сборки — корень монорепы:
-#   docker build -f packages/pult/Dockerfile -t taskless-pult:pult-v0.1.0 .
+#   docker build -f packages/pult/Dockerfile -t pult:pult-v0.1.0 .
 # И сборка, и запуск — не от root; база живёт в томе /data.
 FROM node:22-bookworm-slim AS base
 ENV CI=true \

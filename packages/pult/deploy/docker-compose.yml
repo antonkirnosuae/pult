@@ -2,7 +2,7 @@ name: pult
 
 services:
   pult:
-    image: ${PULT_IMAGE:-ghcr.io/ilyasmurov/taskless-pult}:${PULT_VERSION:?PULT_VERSION не задан в .env}
+    image: ${PULT_IMAGE:-ghcr.io/ilyasmurov/pult}:${PULT_VERSION:?PULT_VERSION не задан в .env}
     restart: unless-stopped
     init: true
     env_file: .env

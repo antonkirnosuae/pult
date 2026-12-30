@@ -22,13 +22,13 @@ permissions:
 
 jobs:
   release:
-    # Выключатель на время переезда из ilyasmurov/taskless: пока Пульт выпускает
-    # та репа, здесь переменной PULT_RELEASE_ENABLED нет и тег ничего не выкатывает.
+    # Выключатель выпуска: без переменной PULT_RELEASE_ENABLED=true (например,
+    # в форке) тег ничего не выкатывает.
     if: ${{ vars.PULT_RELEASE_ENABLED == 'true' }}
     # Раннеры taskless привязаны к той репе, поэтому машина GitHub.
     runs-on: ubuntu-latest
     env:
-      PULT_IMAGE: ghcr.io/ilyasmurov/taskless-pult
+      PULT_IMAGE: ghcr.io/ilyasmurov/pult
       PULT_TAG: ${{ github.ref_name }}
       PULT_DEPLOY_PATH: ${{ vars.PULT_DIR || '/opt/pult' }}
     steps:

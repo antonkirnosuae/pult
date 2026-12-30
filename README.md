@@ -19,11 +19,6 @@ pnpm dev:web    # веб на :5182
 
 ## Выпуск
 
-Пока Пульт выпускает `ilyasmurov/taskless` тегом `pult-v*`. Здесь выпуск выключен. Чтобы перенести его сюда:
-
-1. Завести переменные `PULT_HOST`, `PULT_USER`, `PULT_DIR` и секрет `PULT_SSH_KEY`.
-2. Дать этой репе право записи в пакет `ghcr.io/ilyasmurov/taskless-pult` (настройки пакета → Manage Actions access).
-3. Убрать `pult-release.yml` и `packages/pult` из taskless.
-4. Поставить переменную `PULT_RELEASE_ENABLED=true` и выпустить тег.
+Тег `pult-v*` на `main` собирает образ `ghcr.io/ilyasmurov/pult` и выкатывает его на сервер. Если новая версия не проходит `/healthz`, `deploy.sh` возвращает прежнюю. Переменная репозитория `PULT_RELEASE_ENABLED=true` включает выпуск, без неё тег ничего не делает.
 
 Подробности — в `packages/pult/deploy/README.md`.

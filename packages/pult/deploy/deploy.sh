@@ -67,7 +67,7 @@ fi
 [ -n "$HEALTH_URL" ] || die "не задан PULT_PUBLIC_URL (или PULT_DOMAIN) — нечем проверить /healthz"
 
 IMAGE_REPO=$(env_value PULT_IMAGE)
-[ -n "$IMAGE_REPO" ] || IMAGE_REPO="ghcr.io/ilyasmurov/taskless-pult"
+[ -n "$IMAGE_REPO" ] || IMAGE_REPO="ghcr.io/ilyasmurov/pult"
 
 # TAS-1372, TAS-1388: набор баз (pult.sqlite владельца, hub.sqlite и
 # spaces/*.sqlite) и последний снимок всего набора лежат в одном томе /data;

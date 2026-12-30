@@ -30,7 +30,7 @@
    `PULT_BACKUP_DIR` (путь на смонтированном хранилище **вне сервера**).
    `PULT_OIDC_CLIENT_SECRET` необязателен: без него Пульт работает как
    публичный клиент с PKCE. `PULT_VERSION` выставляет `deploy.sh`;
-   `PULT_IMAGE` по умолчанию `ghcr.io/ilyasmurov/taskless-pult`.
+   `PULT_IMAGE` по умолчанию `ghcr.io/ilyasmurov/pult`.
 
    Источники лимитов и балансов: `PULT_TEAMCLAUDE_URL`,
    `PULT_TEAMCLAUDE_API_KEY`, `TIMEWEB_CLOUD_TOKEN`. Без
@@ -228,7 +228,7 @@ git push origin pult-v1.2.3
 self-hosted раннере `[self-hosted, deploy]`:
 
 1. собирает `packages/pult/Dockerfile` и пушит образ
-   `ghcr.io/ilyasmurov/taskless-pult:pult-v1.2.3`;
+   `ghcr.io/ilyasmurov/pult:pult-v1.2.3`;
 2. выкладывает `packages/pult/deploy` в `vars.PULT_DIR` (по умолчанию
    `/opt/pult`);
 3. на сервере входит в ghcr.io через `--password-stdin` (токен передаётся в
