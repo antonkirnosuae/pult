@@ -15,6 +15,7 @@ export { parseTimewebFinances, type ParsedTimewebFinances } from "./timeweb.js";
 export { parseOpenRouterCredits, type ParsedOpenRouterCredits } from "./openrouter.js";
 export { parseDeepSeekBalance, type ParsedDeepSeekBalance } from "./deepseek.js";
 export {
+  MAX_DEEPGRAM_PROJECTS,
   parseDeepgramBalances,
   parseDeepgramProjects,
   type ParsedDeepgramBalance,

@@ -3,7 +3,11 @@ import { parseTeamClaudeQuota, TEAMCLAUDE_WINDOWS } from "./teamclaude.js";
 import { parseTimewebFinances } from "./timeweb.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
-import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
+import {
+  MAX_DEEPGRAM_PROJECTS,
+  parseDeepgramBalances,
+  parseDeepgramProjects,
+} from "./deepgram.js";
 import { parseFalCredits } from "./fal.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTwoCaptchaBalance, ServiceKeyError } from "./twocaptcha.js";
@@ -185,14 +189,26 @@ describe("server/limits: записанные ответы", () => {
     }
   });
 
-  it("Deepgram: проекты только буквы/цифры/дефис, пустой список — ошибка", () => {
+  it("Deepgram: проекты только буквы/цифры/дефис, пустой список и сверх предела — ошибка", () => {
     expect(parseDeepgramProjects(RECORDED_DEEPGRAM_PROJECTS)).toEqual([
       "project-1",
       "project-2",
     ]);
+    expect(
+      parseDeepgramProjects({
+        projects: Array.from({ length: MAX_DEEPGRAM_PROJECTS }, (_, index) => ({
+          project_id: `project-${index + 1}`,
+        })),
+      }),
+    ).toHaveLength(MAX_DEEPGRAM_PROJECTS);
     for (const bad of [
       {},
       { projects: [] },
+      {
+        projects: Array.from({ length: MAX_DEEPGRAM_PROJECTS + 1 }, (_, index) => ({
+          project_id: `project-${index + 1}`,
+        })),
+      },
       { projects: [{ project_id: "../other" }] },
       { projects: [{ project_id: "a/b" }] },
       { projects: [{ project_id: "a?b" }] },
@@ -244,18 +260,16 @@ describe("server/limits: записанные ответы", () => {
     }
   });
 
-  it("ProxyAPI: balance в рублях; budget вместо баланса не принимается", () => {
+  it("ProxyAPI: balance в рублях; ответ с budget отвергается всегда, даже рядом с balance", () => {
     expect(parseProxyApiBalance(RECORDED_PROXYAPI)).toEqual({
       amount: 499.3,
-      currency: "RUB",
-    });
-    expect(parseProxyApiBalance({ balance: "12.5", budget: 999 })).toEqual({
-      amount: 12.5,
       currency: "RUB",
     });
     for (const bad of [
       {},
       { budget: 100 },
+      { balance: "12.5", budget: 999 },
+      { balance: 12.5, budget: null },
       { balance: null },
       { balance: "bad" },
       { balance: true },
@@ -267,7 +281,7 @@ describe("server/limits: записанные ответы", () => {
     }
   });
 
-  it("2Captcha: errorId 0 и balance в USD; ненулевой errorId — отказ ключа, без balance — ошибка", () => {
+  it("2Captcha: errorId 0 и balance в USD; отказ ключа только по кодам ключа, остальные — временная ошибка", () => {
     expect(parseTwoCaptchaBalance(RECORDED_TWOCAPTCHA)).toEqual({
       amount: 5.12,
       currency: "USD",
@@ -276,9 +290,24 @@ describe("server/limits: записанные ответы", () => {
       amount: 1.5,
       currency: "USD",
     });
-    expect(() => parseTwoCaptchaBalance({ errorId: 1, errorCode: "ERROR_WRONG_USER_KEY" })).toThrow(
-      ServiceKeyError,
-    );
+    for (const errorCode of ["ERROR_WRONG_USER_KEY", "ERROR_KEY_DOES_NOT_EXIST"]) {
+      expect(() => parseTwoCaptchaBalance({ errorId: 1, errorCode })).toThrow(ServiceKeyError);
+    }
+    for (const body of [
+      { errorId: 1, errorCode: "ERROR_TOO_MANY_REQUESTS" },
+      { errorId: 1, errorCode: "ERROR_ZERO_BALANCE" },
+      { errorId: 1 },
+    ]) {
+      let caught: unknown;
+      try {
+        parseTwoCaptchaBalance(body);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).not.toBeInstanceOf(ServiceKeyError);
+      expect((caught as Error).message).toContain("2Captcha");
+    }
     for (const bad of [
       {},
       { errorId: 0 },

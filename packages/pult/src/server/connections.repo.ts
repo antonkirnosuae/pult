@@ -5,7 +5,7 @@
 import type { ConnectionPollReason } from "../contract/schema.js";
 import type { PultDb } from "./db.js";
 import { seal, unseal } from "./sealed-box.js";
-import type { ServiceId } from "./services.js";
+import { isKnownService, isServiceEnabled, type ServiceId } from "./services.js";
 
 export type ConnectionView = {
   service: ServiceId;
@@ -99,15 +99,25 @@ export function saveConnection(
   return toView(row);
 }
 
-/** Сервис, подключённый к ресурсу; null — подключения нет. */
+/** Сервис, подключённый к ресурсу; null — подключения включённого сервиса нет. */
 export function connectionServiceForResource(
   db: PultDb,
   resourceId: string,
 ): ServiceId | null {
-  const row = db.raw
-    .prepare("SELECT service FROM connections WHERE resource_id = ? LIMIT 1")
-    .get(resourceId) as { service: string } | undefined;
-  return row ? (row.service as ServiceId) : null;
+  const rows = db.raw
+    .prepare("SELECT service FROM connections WHERE resource_id = ?")
+    .all(resourceId) as Array<{ service: string }>;
+  for (const row of rows) {
+    if (isKnownService(row.service) && isServiceEnabled(row.service)) {
+      return row.service;
+    }
+  }
+  return null;
+}
+
+/** Есть ли у ресурса подключение включённого сервиса. */
+export function hasConnectionForResource(db: PultDb, resourceId: string): boolean {
+  return connectionServiceForResource(db, resourceId) !== null;
 }
 
 export function deleteConnection(db: PultDb, service: ServiceId): boolean {

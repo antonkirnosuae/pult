@@ -31,6 +31,7 @@ import {
   RECORDED_PROXYAPI,
   RECORDED_TWOCAPTCHA,
 } from "./fixtures.js";
+import { MAX_DEEPGRAM_PROJECTS } from "./deepgram.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
 
 const OWNER = "owner-sub";
@@ -115,6 +116,19 @@ async function withServiceEnabled<T>(
 ): Promise<T> {
   const previous = connectionServiceEnabled[service];
   connectionServiceEnabled[service] = true;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
+}
+
+async function withServiceDisabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = false;
   try {
     return await fn();
   } finally {
@@ -1059,6 +1073,44 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     });
   });
 
+  it("выключенное подключение Timeweb не опрашивается и не блокирует ключ окружения", async () => {
+    await withServiceDisabled("timeweb", async () => {
+      const world = makeWorld();
+      const recordedAt = "2026-11-18T06:00:00.000Z";
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-tw", "Timeweb Cloud (выключенный)", {
+          currency: "RUB",
+          balance: { amount: 111, dailySpend: 1, recordedAt, source: "manual" },
+        }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "timeweb", "owner-tw", randomKey());
+      const envToken = randomKey();
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        expect(String(input)).toBe("https://api.timeweb.cloud/api/v1/account/finances");
+        expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${envToken}`);
+        return jsonResponse({ finances: { balance: 777, currency: "RUB", hourly_fee: 12 } });
+      });
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        env: { TIMEWEB_CLOUD_TOKEN: envToken },
+      });
+      await poller.pollOnce();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(getResource(world.ownerDb, "owner-tw")?.balance).toEqual({
+        amount: 777,
+        dailySpend: 288,
+        recordedAt: NOW.toISOString(),
+        source: "timeweb",
+      });
+      expect(connectionOf(world, world.ownerDb, "timeweb")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
+    });
+  });
+
   it("Timeweb по личному ключу: без платы в ответе сохраняется прежний расход, настоящий ноль — ноль", async () => {
     const world = makeWorld();
     const recordedAt = "2026-11-18T06:00:00.000Z";
@@ -1153,20 +1205,21 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
   });
 
   it("Deepgram выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
-    const world = makeWorld();
-    upsertResource(world.ownerDb, balanceResource("owner-dg", "Deepgram"));
-    connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", randomKey());
-    const fetchMock = vi.fn(async () => jsonResponse({}));
-    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-    await poller.pollOnce();
+    await withServiceDisabled("deepgram", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-dg", "Deepgram"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({}));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
 
-    expect(connectionServiceEnabled.deepgram).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(getResource(world.ownerDb, "owner-dg")?.balance).toBeUndefined();
-    expect(connectionOf(world, world.ownerDb, "deepgram")).toMatchObject({
-      polledAt: null,
-      pollResult: null,
-      pollReason: null,
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "owner-dg")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "deepgram")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
     });
   });
 
@@ -1266,6 +1319,99 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     });
   });
 
+  it("Deepgram: больше предела проектов — bad_response, балансы не запрашиваются, прошлый остаток остаётся", async () => {
+    await withServiceEnabled("deepgram", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-dg", "Deepgram", { currency: "USD", balance: previous }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", randomKey());
+      const projects = Array.from({ length: MAX_DEEPGRAM_PROJECTS + 1 }, (_, index) => ({
+        project_id: `project-${index + 1}`,
+      }));
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://api.deepgram.com/v1/projects") {
+          return jsonResponse({ projects });
+        }
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(getResource(world.ownerDb, "owner-dg")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "deepgram");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollResult).toContain("много проектов");
+    });
+  });
+
+  it("Deepgram: общий срок на ключ — медленные проекты не получают отдельный таймаут каждый", async () => {
+    await withServiceEnabled("deepgram", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-dg", "Deepgram", { currency: "USD", balance: previous }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", randomKey());
+      const startedAt = Date.now();
+      const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "https://api.deepgram.com/v1/projects") {
+          return Promise.resolve(
+            jsonResponse({
+              projects: [{ project_id: "project-1" }, { project_id: "project-2" }],
+            }),
+          );
+        }
+        if (url === "https://api.deepgram.com/v1/projects/project-1/balances") {
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => {
+              resolve(jsonResponse({ balances: [{ amount: 1, units: "usd" }] }));
+            }, 150);
+          });
+        }
+        if (url === "https://api.deepgram.com/v1/projects/project-2/balances") {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const error = new Error("aborted");
+              error.name = "AbortError";
+              reject(error);
+            });
+          });
+        }
+        return Promise.reject(new Error(`неожиданный запрос ${url}`));
+      });
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        timeoutMs: 200,
+      });
+      await poller.pollOnce();
+      const elapsed = Date.now() - startedAt;
+
+      // Общий бюджет 200мс: первый проект занял ~150мс, второй должен упасть
+      // по остатку (~50мс), а не получить ещё свои 200мс (итого ~350мс).
+      expect(elapsed).toBeLessThan(320);
+      expect(getResource(world.ownerDb, "owner-dg")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "deepgram");
+      expect(failed?.pollReason).toBe("unreachable");
+      expect(failed?.pollResult).toContain("таймаут");
+    });
+  });
+
   it("Deepgram: ответ без balances — ошибка bad_response, прошлый остаток остаётся", async () => {
     await withServiceEnabled("deepgram", async () => {
       const world = makeWorld();
@@ -1298,20 +1444,21 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
   });
 
   it("fal выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
-    const world = makeWorld();
-    upsertResource(world.ownerDb, balanceResource("owner-fal", "fal.ai"));
-    connect(world, world.ownerDb, world.ownerSpaceId, "fal", "owner-fal", randomKey());
-    const fetchMock = vi.fn(async () => jsonResponse({}));
-    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-    await poller.pollOnce();
+    await withServiceDisabled("fal", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-fal", "fal.ai"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "fal", "owner-fal", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({}));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
 
-    expect(connectionServiceEnabled.fal).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(getResource(world.ownerDb, "owner-fal")?.balance).toBeUndefined();
-    expect(connectionOf(world, world.ownerDb, "fal")).toMatchObject({
-      polledAt: null,
-      pollResult: null,
-      pollReason: null,
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "owner-fal")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "fal")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
     });
   });
 
@@ -1420,20 +1567,21 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
   });
 
   it("ProxyAPI выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
-    const world = makeWorld();
-    upsertResource(world.ownerDb, balanceResource("owner-pa", "ProxyAPI"));
-    connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
-    const fetchMock = vi.fn(async () => jsonResponse({}));
-    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-    await poller.pollOnce();
+    await withServiceDisabled("proxyapi", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-pa", "ProxyAPI"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({}));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
 
-    expect(connectionServiceEnabled.proxyapi).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(getResource(world.ownerDb, "owner-pa")?.balance).toBeUndefined();
-    expect(connectionOf(world, world.ownerDb, "proxyapi")).toMatchObject({
-      polledAt: null,
-      pollResult: null,
-      pollReason: null,
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "owner-pa")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "proxyapi")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
     });
   });
 
@@ -1516,7 +1664,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     });
   });
 
-  it("ProxyAPI: ответ только с budget — ошибка bad_response, прошлый остаток остаётся", async () => {
+  it("ProxyAPI: ответ с budget, даже рядом с balance — ошибка bad_response, прошлый остаток остаётся", async () => {
     await withServiceEnabled("proxyapi", async () => {
       const world = makeWorld();
       const previous = {
@@ -1530,32 +1678,39 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
         balanceResource("owner-pa", "ProxyAPI", { currency: "RUB", balance: previous }),
       );
       connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
-      const fetchMock = vi.fn(async () => jsonResponse({ budget: 100 }));
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ budget: 100 }))
+        .mockResolvedValueOnce(jsonResponse({ balance: 12.5, budget: 100 }));
       const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-      await poller.pollOnce();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await poller.pollOnce();
 
-      expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual(previous);
-      const failed = connectionOf(world, world.ownerDb, "proxyapi");
-      expect(failed?.pollReason).toBe("bad_response");
-      expect(failed?.pollResult).toContain("budget");
+        expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual(previous);
+        const failed = connectionOf(world, world.ownerDb, "proxyapi");
+        expect(failed?.pollReason).toBe("bad_response");
+        expect(failed?.pollResult).toContain("budget");
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 
   it("2Captcha выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
-    const world = makeWorld();
-    upsertResource(world.ownerDb, balanceResource("owner-2c", "2Captcha"));
-    connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", randomKey());
-    const fetchMock = vi.fn(async () => jsonResponse({}));
-    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-    await poller.pollOnce();
+    await withServiceDisabled("twocaptcha", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-2c", "2Captcha"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({}));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
 
-    expect(connectionServiceEnabled.twocaptcha).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(getResource(world.ownerDb, "owner-2c")?.balance).toBeUndefined();
-    expect(connectionOf(world, world.ownerDb, "twocaptcha")).toMatchObject({
-      polledAt: null,
-      pollResult: null,
-      pollReason: null,
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "twocaptcha")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
     });
   });
 
@@ -1636,6 +1791,44 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const failed = connectionOf(world, world.ownerDb, "twocaptcha");
       expect(failed?.pollReason).toBe("unauthorized");
       expect(failed?.pollResult).toContain("2Captcha");
+      expect(failed?.pollResult).not.toContain(key);
+      expect(failed?.pollResult).not.toContain("body-secret-marker");
+      const log = logText(warn);
+      expect(log).not.toContain(key);
+      expect(log).not.toContain("body-secret-marker");
+    });
+  });
+
+  it("2Captcha: ненулевой errorId не по коду ключа — временная ошибка bad_response, а не unauthorized", async () => {
+    await withServiceEnabled("twocaptcha", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-2c", "2Captcha", { currency: "USD", balance: previous }),
+      );
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", key);
+      const fetchMock = vi.fn(async () =>
+        jsonResponse({
+          errorId: 1,
+          errorCode: "ERROR_TOO_MANY_REQUESTS",
+          echo: `${key} body-secret-marker`,
+        }),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "twocaptcha");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollReason).not.toBe("unauthorized");
+      expect(failed?.pollResult).toContain("временная ошибка сервиса");
       expect(failed?.pollResult).not.toContain(key);
       expect(failed?.pollResult).not.toContain("body-secret-marker");
       const log = logText(warn);
