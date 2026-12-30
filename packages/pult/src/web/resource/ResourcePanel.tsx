@@ -23,7 +23,7 @@ import {
   type MeterView,
 } from "./derive";
 import { openResourceEditPanel } from "./ResourceEdit";
-import { ConnectSection } from "./connect";
+import { ConnectSection, SubscriptionCollectorSection } from "./connect";
 import { ServerLoadCharts } from "../load/ServerLoad";
 import { useLoadAutoRefresh, useLoadOptional } from "../load/context";
 
@@ -695,6 +695,10 @@ export function ResourcePanelContent({
           onRefresh={() => controller.load()}
           pollIntervalMs={1500}
         />
+      ) : null}
+
+      {resource.kind === "subscription" && resource.ownership !== "other" ? (
+        <SubscriptionCollectorSection key="collector" resourceId={resource.id} />
       ) : null}
 
       {view.holds.length > 0 || resource.note ? (

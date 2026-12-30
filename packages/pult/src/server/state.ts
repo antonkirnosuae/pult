@@ -11,7 +11,12 @@ import type {
 } from "../contract/schema.js";
 import type { PultDb } from "./db.js";
 import { sweepSilence } from "./ingest.js";
-import { applyAutoPayments, listPayments, type Payment } from "./payments.repo.js";
+import {
+  applyAutoPayments,
+  latestPaymentForResource,
+  listPayments,
+  type Payment,
+} from "./payments.repo.js";
 import { listProjects } from "./projects.repo.js";
 import { listResources } from "./resources.repo.js";
 import { getSettingsView, type SettingsView } from "./settings.repo.js";
@@ -89,6 +94,19 @@ export function getState(
     return resource.paidUntil === due ? resource : { ...resource, paidUntil: due };
   });
   const paymentsFrom = new Date(now.getTime() - 62 * DAY_MS).toISOString();
+  const paymentLog = listPayments(db, { from: paymentsFrom });
+  const loggedIds = new Set(paymentLog.map((payment) => payment.id));
+  for (const resource of resources) {
+    const latest = latestPaymentForResource(db, resource.id);
+    if (latest !== null && !loggedIds.has(latest.id)) {
+      paymentLog.push(latest);
+      loggedIds.add(latest.id);
+    }
+  }
+  paymentLog.sort((a, b) => {
+    const diff = Date.parse(a.paidAt) - Date.parse(b.paidAt);
+    return diff !== 0 ? diff : a.id - b.id;
+  });
   // Интерфейсу нужны закрытые происшествия за всё окно хранения (180 дней):
   // блок «Происшествия» и календарь прошлых месяцев. Происшествия под
   // активным условием оставляем и старше, чтобы тревога прислала конец.
@@ -104,7 +122,7 @@ export function getState(
       keepActiveConditionIncidents: true,
     }),
     payments: paymentOccurrences(resources, now),
-    paymentLog: listPayments(db, { from: paymentsFrom }),
+    paymentLog,
     settings: getSettingsView(db),
     outages,
     now: now.toISOString(),

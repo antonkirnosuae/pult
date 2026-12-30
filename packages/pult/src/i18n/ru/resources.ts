@@ -170,6 +170,8 @@ export const ruResources: ResourcesMessages = {
     payment: "Оплата",
     autoCharged: "списывается сама",
     account: "Аккаунт",
+    lastPayment: "Последняя оплата",
+    lastPaymentValue: (date, amount) => `${date}${NBSP}·${NBSP}${amount}`,
   },
   incidentText: {
     silentDays: (n) => `Молчит ${n}${NBSP}${pluralRu(n, "день", "дня", "дней")}`,
@@ -435,5 +437,16 @@ export const ruResources: ResourcesMessages = {
       "Ключ виден один раз: сохраните команду — при повторном открытии она не появится.",
     sectionTitle: "Подключить сервер",
     serverName: "Сервер",
+    subscriptionSectionTitle: "Сборщик оплат",
+    subscriptionNewKeyWarning:
+      "Новый ключ отменяет старый: прежний сборщик перестанет присылать оплаты подписки.",
+    subscriptionHasResourceNote: (warning) =>
+      `Сборщик присылает дату и сумму оплаты подписки. ${warning}`,
+    subscriptionGetKey: "Получить ключ сборщика",
+    subscriptionGetNewKey: "Получить новый ключ сборщика",
+    subscriptionGetKeyFailed: "Не удалось получить ключ сборщика",
+    subscriptionKeyLabel: "Ключ сборщика:",
+    subscriptionKeyOnceNote:
+      "Ключ виден один раз: сохраните его — при повторном открытии он не появится.",
   },
 };

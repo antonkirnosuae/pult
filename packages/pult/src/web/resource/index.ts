@@ -30,6 +30,7 @@ export {
   ConnectSection,
   NEW_KEY_WARNING,
   ServerConnect,
+  SubscriptionCollectorSection,
   apiErrorMessage,
   postJson,
   useServerConnect,

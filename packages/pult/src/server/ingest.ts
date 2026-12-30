@@ -1,13 +1,24 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  addMonthsClamped,
+  dayOfMonth,
+  fitsPaymentDay,
+  fromDayNumber,
+  toDayNumber,
+} from "../contract/dates.js";
+import {
+  currencySchema,
   diskSchema,
+  isoDate,
   isoDateTime,
+  resourceSchema,
   silenceReachedAt,
   SILENT_AFTER_MS,
   type Check,
   type Measurement,
   type Outage,
+  type Resource,
 } from "../contract/index.js";
 import {
   createBuilderKey,
@@ -21,7 +32,12 @@ import { withTransaction, type PultDb } from "./db.js";
 import { findBuilderKeySpace, type HubDb } from "./hub.js";
 import { toUtcIso } from "./iso.js";
 import type { Spaces } from "./spaces.js";
-import { getResource, listResources } from "./resources.repo.js";
+import {
+  latestPaymentForResource,
+  recordPayment,
+  type Payment,
+} from "./payments.repo.js";
+import { getResource, listResources, upsertResource } from "./resources.repo.js";
 import {
   deleteCheck,
   getCheck,
@@ -92,6 +108,16 @@ export const ingestBodySchema = z.object({
 
 export type IngestBody = z.infer<typeof ingestBodySchema>;
 export type IngestCheckResult = z.infer<typeof ingestCheckSchema>;
+
+/** Тело оплаты подписки от сборщика; лишние поля отбрасываются схемой. */
+export const ingestPaymentSchema = z.object({
+  amount: z.number().finite().nonnegative(),
+  currency: currencySchema,
+  paidAt: isoDate,
+  paidUntil: isoDate.optional(),
+});
+
+export type IngestPaymentBody = z.infer<typeof ingestPaymentSchema>;
 
 export function hashBuilderToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -258,6 +284,105 @@ export function closeSilenceIncidents(db: PultDb, resourceId: string, now: Date)
 export type IngestOutcome =
   | { ok: true; measurement: Measurement; checks: Check[] }
   | { ok: false; code: 401 | 403 | 429; error: string };
+
+export type PaymentIngestOutcome =
+  | { ok: true; resource: Resource; payment: Payment; unchanged: boolean }
+  | { ok: false; code: 400 | 401 | 403 | 409 | 429; error: string };
+
+/**
+ * Приём оплаты подписки от сборщика: пишет цену, валюту и последнюю оплату,
+ * срок сдвигает по присланной дате или от даты оплаты на период по правилам
+ * дня оплаты. Старая и будущая оплата отклоняются, повтор той же даты ничего
+ * не меняет; частота ограничена как у `/ingest`.
+ */
+export function ingestPayment(
+  db: PultDb,
+  key: BuilderKey,
+  body: IngestPaymentBody,
+  now: Date,
+): PaymentIngestOutcome {
+  return withTransaction(db.raw, (): PaymentIngestOutcome => {
+    const fresh = findBuilderKeyByTokenHash(db, key.tokenHash);
+    if (!fresh || fresh.revokedAt !== null) {
+      return { ok: false, code: 401, error: "unauthorized" };
+    }
+    const current = getResource(db, fresh.resourceId);
+    if (!current) return { ok: false, code: 401, error: "unauthorized" };
+    if (current.kind !== "subscription") {
+      return { ok: false, code: 403, error: "forbidden_kind" };
+    }
+
+    const paidAtDay = toDayNumber(body.paidAt);
+    if (paidAtDay > toDayNumber(now)) {
+      return { ok: false, code: 400, error: "future_payment" };
+    }
+    const latest = latestPaymentForResource(db, current.id);
+    if (latest) {
+      const latestDay = toDayNumber(latest.paidAt);
+      if (paidAtDay < latestDay) {
+        return { ok: false, code: 409, error: "stale_payment" };
+      }
+      if (paidAtDay === latestDay) {
+        return { ok: true, resource: current, payment: latest, unchanged: true };
+      }
+    }
+    if (fresh.lastSeenAt !== null) {
+      const lastMs = Date.parse(fresh.lastSeenAt);
+      if (
+        Number.isFinite(lastMs) &&
+        now.getTime() - lastMs < INGEST_MIN_INTERVAL_MS
+      ) {
+        return { ok: false, code: 429, error: "too_frequent" };
+      }
+    }
+
+    let nextPaidUntil = current.paidUntil ?? null;
+    let nextPaymentDay = current.paymentDay;
+    let setPaymentDay = false;
+    if (body.paidUntil !== undefined) {
+      nextPaidUntil = body.paidUntil;
+      if (
+        current.paymentDay !== null &&
+        current.paymentDay !== undefined &&
+        !fitsPaymentDay(nextPaidUntil, current.paymentDay)
+      ) {
+        nextPaymentDay = null;
+        setPaymentDay = true;
+      }
+    } else if (current.period === "month" || current.period === "year") {
+      const baseDay = toDayNumber(body.paidAt);
+      const keepAnchor =
+        current.paymentDay !== null &&
+        current.paymentDay !== undefined &&
+        fitsPaymentDay(body.paidAt, current.paymentDay);
+      const anchorDay = keepAnchor ? current.paymentDay! : dayOfMonth(baseDay);
+      const months = current.period === "year" ? 12 : 1;
+      nextPaidUntil = fromDayNumber(addMonthsClamped(baseDay, months, anchorDay));
+      nextPaymentDay = anchorDay;
+      setPaymentDay = true;
+    }
+
+    const next = resourceSchema.parse({
+      ...current,
+      price: body.amount,
+      currency: body.currency,
+      paidUntil: nextPaidUntil,
+      ...(setPaymentDay ? { paymentDay: nextPaymentDay ?? null } : {}),
+    });
+    upsertResource(db, next, now);
+    const payment = recordPayment(db, {
+      resourceId: current.id,
+      paidAt: body.paidAt,
+      fromPaidUntil: current.paidUntil ?? null,
+      toPaidUntil: next.paidUntil ?? body.paidAt,
+      paymentDay: next.paymentDay ?? null,
+      source: "manual",
+      amount: body.amount,
+    });
+    touchBuilderKey(db, fresh.id, toUtcIso(now.toISOString()));
+    return { ok: true, resource: next, payment, unchanged: false };
+  });
+}
 
 export function ingestMeasurement(
   db: PultDb,

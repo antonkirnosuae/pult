@@ -12,7 +12,7 @@ import { fetchWithTimeout } from "../http";
 import { findCreatedResource, type PendingResourceCreate } from "./pendingCreate";
 
 export type CreatedResource = { id?: unknown };
-export type BuilderKeyResponse = { installCommand?: unknown };
+export type BuilderKeyResponse = { installCommand?: unknown; token?: unknown };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -78,11 +78,16 @@ export type ServerConnectOptions = {
   getResources?: () => readonly Resource[] | null;
   /** Перечитать состояние и вернуть ресурсы; null — перечитать не удалось. */
   reloadResources?: () => Promise<readonly Resource[] | null>;
+  /** Серверный сборщик замеров или сборщик оплат подписки. */
+  variant?: "server" | "subscription";
 };
 
 export type ServerConnectState = {
+  variant: "server" | "subscription";
   hasResource: boolean;
   command: string | null;
+  /** Отдельный сырой ключ, если сервер вернул его помимо команды. */
+  keyToken: string | null;
   /** Команда с учётом переключателя «Считать контейнеры». */
   displayCommand: string | null;
   provisioning: boolean;
@@ -103,8 +108,14 @@ export function useServerConnect(
 ): ServerConnectState {
   const locale = useLocale();
   const messages = dictionaries[locale].resources.connect;
+  const variant = options?.variant ?? "server";
+  const newKeyWarning =
+    variant === "subscription" ? messages.subscriptionNewKeyWarning : messages.newKeyWarning;
+  const getCommandFailed =
+    variant === "subscription" ? messages.subscriptionGetKeyFailed : messages.getCommandFailed;
   const [resourceId, setResourceId] = useState(initialResourceId);
   const [command, setCommand] = useState<string | null>(null);
+  const [keyToken, setKeyToken] = useState<string | null>(null);
   const [provisioning, setProvisioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
@@ -163,7 +174,7 @@ export function useServerConnect(
     // предупреждаем и просим подтверждение ДО запроса.
     if (resourceIdRef.current) {
       if (typeof window === "undefined" || typeof window.confirm !== "function") return;
-      if (!window.confirm(messages.newKeyWarning)) return;
+      if (!window.confirm(newKeyWarning)) return;
     }
     runningRef.current = true;
     setProvisioning(true);
@@ -233,21 +244,30 @@ export function useServerConnect(
         undefined,
         locale,
       );
-      if (typeof key?.installCommand !== "string" || key.installCommand.length === 0) {
+      const installCommand =
+        typeof key?.installCommand === "string" && key.installCommand.length > 0
+          ? key.installCommand
+          : null;
+      const token =
+        typeof key?.token === "string" && key.token.length > 0 ? key.token : null;
+      const display = installCommand ?? token;
+      if (display === null) {
         throw new Error("missing install command");
       }
       if (!mountedRef.current) return;
-      setCommand(key.installCommand);
+      setCommand(display);
+      setKeyToken(token !== null && token !== display ? token : null);
       setCopyState("idle");
     } catch (cause: unknown) {
       if (!mountedRef.current) return;
       setCommand(null);
-      setError(apiErrorMessage(cause, messages.getCommandFailed, locale));
+      setKeyToken(null);
+      setError(apiErrorMessage(cause, getCommandFailed, locale));
     } finally {
       runningRef.current = false;
       if (mountedRef.current) setProvisioning(false);
     }
-  }, [locale]);
+  }, [getCommandFailed, locale, newKeyWarning]);
 
   const copy = async () => {
     if (!displayCommand) return;
@@ -263,8 +283,10 @@ export function useServerConnect(
   };
 
   return {
+    variant,
     hasResource: resourceId !== null,
     command,
+    keyToken,
     displayCommand,
     provisioning,
     error,
@@ -300,8 +322,10 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
   const messages = useT().resources.connect;
   const actions = useT().resources.actions;
   const {
+    variant,
     hasResource,
     command,
+    keyToken,
     displayCommand,
     provisioning,
     error,
@@ -309,6 +333,10 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
     provision,
     copy,
   } = connect;
+  const isSubscription = variant === "subscription";
+  const newKeyWarning = isSubscription
+    ? messages.subscriptionNewKeyWarning
+    : messages.newKeyWarning;
   if (error) {
     return (
       <>
@@ -324,7 +352,7 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
           <Icon name="refresh" size={16} />
           {actions.retry}
         </button>
-        <ConnectOptions connect={connect} />
+        {isSubscription ? null : <ConnectOptions connect={connect} />}
       </>
     );
   }
@@ -332,15 +360,21 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
     return (
       <>
         <p className="note">
-          {hasResource
-            ? messages.hasResourceNote(messages.newKeyWarning)
-            : messages.createNote}
+          {isSubscription
+            ? messages.subscriptionHasResourceNote(newKeyWarning)
+            : hasResource
+              ? messages.hasResourceNote(newKeyWarning)
+              : messages.createNote}
         </p>
         <button className="pill main" type="button" onClick={() => void provision()}>
-          <Icon name="server" size={16} />
-          {hasResource ? messages.getNewCommand : messages.getCommand}
+          <Icon name={isSubscription ? "copy" : "server"} size={16} />
+          {isSubscription
+            ? messages.subscriptionGetKey
+            : hasResource
+              ? messages.getNewCommand
+              : messages.getCommand}
         </button>
-        <ConnectOptions connect={connect} />
+        {isSubscription ? null : <ConnectOptions connect={connect} />}
       </>
     );
   }
@@ -368,14 +402,21 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
           {messages.copiedNote}
         </p>
       ) : null}
-      <p className="wait">
-        <i className="pulse" />
-        {messages.waitingServer}
-      </p>
+      {isSubscription && keyToken ? (
+        <p className="note" role="note">
+          {messages.subscriptionKeyLabel} <code>{keyToken}</code>
+        </p>
+      ) : null}
+      {isSubscription ? null : (
+        <p className="wait">
+          <i className="pulse" />
+          {messages.waitingServer}
+        </p>
+      )}
       <p className="note" role="note">
-        {messages.keyOnceNote}
+        {isSubscription ? messages.subscriptionKeyOnceNote : messages.keyOnceNote}
       </p>
-      <ConnectOptions connect={connect} />
+      {isSubscription ? null : <ConnectOptions connect={connect} />}
     </>
   );
 }
@@ -397,6 +438,22 @@ export function ConnectSection({
   return (
     <section className="connect">
       <h3>{messages.sectionTitle}</h3>
+      <ServerConnect connect={connect} />
+    </section>
+  );
+}
+
+/** Ключ сборщика оплат в карточке подписки: показывается один раз, новый отзывает старый. */
+export function SubscriptionCollectorSection({
+  resourceId,
+}: {
+  resourceId: string;
+}) {
+  const messages = useT().resources.connect;
+  const connect = useServerConnect(resourceId, undefined, { variant: "subscription" });
+  return (
+    <section className="connect">
+      <h3>{messages.subscriptionSectionTitle}</h3>
       <ServerConnect connect={connect} />
     </section>
   );

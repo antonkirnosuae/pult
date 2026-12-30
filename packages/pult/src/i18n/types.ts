@@ -393,6 +393,8 @@ export type ResourcesMessages = {
     payment: string;
     autoCharged: string;
     account: string;
+    lastPayment: string;
+    lastPaymentValue: (date: string, amount: string) => string;
   };
   incidentText: {
     silentDays: (n: number) => string;
@@ -581,6 +583,14 @@ export type ResourcesMessages = {
     keyOnceNote: string;
     sectionTitle: string;
     serverName: string;
+    subscriptionSectionTitle: string;
+    subscriptionNewKeyWarning: string;
+    subscriptionHasResourceNote: (warning: string) => string;
+    subscriptionGetKey: string;
+    subscriptionGetNewKey: string;
+    subscriptionGetKeyFailed: string;
+    subscriptionKeyLabel: string;
+    subscriptionKeyOnceNote: string;
   };
 };
 

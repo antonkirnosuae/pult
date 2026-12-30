@@ -108,9 +108,14 @@ export const requireSameOrigin: onRequestHookHandler = async (request, reply) =>
   if (method !== "POST" && method !== "PUT" && method !== "PATCH" && method !== "DELETE") {
     return;
   }
-  // Приём замеров авторизуется ключом сборщика (не сессионной cookie),
-  // поэтому браузерного Origin у него нет.
-  if (request.url === "/ingest" || request.url.startsWith("/ingest?")) {
+  // Приём замеров и оплат авторизуется ключом сборщика (не сессионной
+  // cookie), поэтому браузерного Origin у него нет.
+  if (
+    request.url === "/ingest" ||
+    request.url.startsWith("/ingest?") ||
+    request.url === "/ingest/payment" ||
+    request.url.startsWith("/ingest/payment?")
+  ) {
     return;
   }
   const ownOrigin = new URL(request.server.pultConfig.publicUrl).origin;

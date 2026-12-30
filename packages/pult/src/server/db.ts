@@ -32,7 +32,8 @@ export type Migration = {
  * версия 10 — адрес вебхука, версия 11 — признак подписки на ИИ `is_ai`
  * (nullable: старые записи читаются как null), версия 12 — подключения сервисов
  * (ключ только шифртекстом), версия 13 — код причины последнего опроса
- * подключения (текст для человека переводится по коду).
+ * подключения (текст для человека переводится по коду), версия 14 — сумма
+ * оплаты в журнале (nullable: старые записи читаются как null).
  * Новые миграции только дописываются в конец списка.
  */
 export const MIGRATIONS: readonly Migration[] = [
@@ -276,6 +277,12 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 13,
     sql: `
       ALTER TABLE connections ADD COLUMN poll_reason TEXT;
+    `,
+  },
+  {
+    version: 14,
+    sql: `
+      ALTER TABLE payments ADD COLUMN amount REAL;
     `,
   },
 ];

@@ -168,6 +168,8 @@ export const enResources: ResourcesMessages = {
     payment: "Payment",
     autoCharged: "auto-charged",
     account: "Account",
+    lastPayment: "Last payment",
+    lastPaymentValue: (date, amount) => `${date}${NBSP}·${NBSP}${amount}`,
   },
   incidentText: {
     silentDays: (n) => `Silent ${n}${NBSP}${n === 1 ? "day" : "days"}`,
@@ -431,5 +433,16 @@ export const enResources: ResourcesMessages = {
     keyOnceNote: "The key is shown once: save the command — it will not appear when reopened.",
     sectionTitle: "Connect server",
     serverName: "Server",
+    subscriptionSectionTitle: "Payment collector",
+    subscriptionNewKeyWarning:
+      "A new key revokes the old one: the previous collector will stop sending subscription payments.",
+    subscriptionHasResourceNote: (warning) =>
+      `The collector sends the subscription payment date and amount. ${warning}`,
+    subscriptionGetKey: "Get collector key",
+    subscriptionGetNewKey: "Get new collector key",
+    subscriptionGetKeyFailed: "Could not get the collector key",
+    subscriptionKeyLabel: "Collector key:",
+    subscriptionKeyOnceNote:
+      "The key is shown once: save it — it will not appear when reopened.",
   },
 };

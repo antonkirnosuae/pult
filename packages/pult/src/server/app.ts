@@ -22,6 +22,8 @@ import {
   INGEST_BODY_LIMIT,
   ingestBodySchema,
   ingestMeasurement,
+  ingestPayment,
+  ingestPaymentSchema,
   resolveIngestTarget,
   sweepSilence,
 } from "./ingest.js";
@@ -48,6 +50,8 @@ export {
   hashBuilderToken,
   ingestBodySchema,
   ingestMeasurement,
+  ingestPayment,
+  ingestPaymentSchema,
   issueBuilderKey,
   sweepSilence,
   INGEST_BODY_LIMIT,
@@ -379,6 +383,46 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       }
       if (!result.ok) return reply.code(result.code).send({ error: result.error });
       return reply.code(200).send({ ok: true, measurement: result.measurement });
+    },
+  );
+
+  // Приём оплат подписок от сборщика: тот же ключ, что у /ingest, но только
+  // для ресурса вида subscription. Тело ограничено так же, как у /ingest.
+  app.post(
+    "/ingest/payment",
+    { bodyLimit: INGEST_BODY_LIMIT },
+    async (request, reply) => {
+      const at = now();
+      const token = extractBuilderToken(request.headers);
+      const target = resolveIngestTarget({ hub, spaces, legacyDb: db, token });
+      if (!target.ok) {
+        request.log.error("Не удалось открыть пространство ключа сборщика оплат");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      const ingestDb = target.db;
+      let key;
+      try {
+        key = authenticateBuilderKey(ingestDb, token);
+      } catch (error) {
+        request.log.error({ err: error }, "Не удалось проверить ключ сборщика оплат");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      if (!key) return reply.code(401).send({ error: "unauthorized" });
+      const parsed = ingestPaymentSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "validation", details: parsed.error.flatten() });
+      }
+      let result;
+      try {
+        result = ingestPayment(ingestDb, key, parsed.data, at);
+      } catch (error) {
+        request.log.error({ err: error }, "Не удалось записать оплату в пространство");
+        return reply.code(503).send({ error: "space_unavailable" });
+      }
+      if (!result.ok) return reply.code(result.code).send({ error: result.error });
+      return reply
+        .code(200)
+        .send({ ok: true, resource: result.resource, payment: result.payment, unchanged: result.unchanged });
     },
   );
 

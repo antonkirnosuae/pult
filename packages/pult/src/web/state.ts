@@ -28,6 +28,8 @@ export type PaymentLogEntry = {
   toPaidUntil: string;
   paymentDay: number | null;
   source: "manual" | "auto";
+  /** Сумма оплаты; старые записи до миграции 14 без поля/null. */
+  amount?: number | null;
 };
 
 export type WebhookKind = "taskless" | "custom";

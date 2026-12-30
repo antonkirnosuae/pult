@@ -24,7 +24,7 @@ import {
 } from "../../contract/index";
 import { toDayNumber } from "../../contract/dates";
 import { dictionaries } from "../../i18n/index";
-import type { PultStateResponse } from "../state";
+import type { PaymentLogEntry, PultStateResponse } from "../state";
 import { resolveServerDisks, type ResolvedDisks } from "./disks";
 
 export const NBSP = "\u00a0";
@@ -580,6 +580,22 @@ export function incidentHistoryTitle(incident: Incident, locale: Locale): string
   return incidentTitleFor(incident, locale);
 }
 
+function latestPaymentFor(
+  resourceId: string,
+  paymentLog: readonly PaymentLogEntry[] | undefined,
+): PaymentLogEntry | null {
+  let latest: PaymentLogEntry | null = null;
+  let latestMs = -Infinity;
+  for (const entry of paymentLog ?? []) {
+    if (entry.resourceId !== resourceId) continue;
+    const ms = Date.parse(entry.paidAt);
+    if (!Number.isFinite(ms) || ms < latestMs) continue;
+    latest = entry;
+    latestMs = ms;
+  }
+  return latest;
+}
+
 export function deriveResourceView(
   state: PultStateResponse,
   resourceId: string,
@@ -688,6 +704,26 @@ export function deriveResourceView(
   const resolvedDisks = resolveServerDisks(state.measurements, resource.id, nowMs);
   const metrics = activeServer ? [] : measurementMetrics(measurement, resolvedDisks, locale);
   const facts = factsForResource(resource, measurement, checks, state.now, activeServer, locale);
+  if (resource.kind === "subscription") {
+    const lastPayment = latestPaymentFor(resource.id, state.paymentLog);
+    if (lastPayment) {
+      const date = shortDateLabel(lastPayment.paidAt, state.now, locale);
+      const paymentAmount =
+        typeof lastPayment.amount === "number" && Number.isFinite(lastPayment.amount)
+          ? lastPayment.amount
+          : typeof resource.price === "number" && Number.isFinite(resource.price)
+            ? resource.price
+            : null;
+      const amount =
+        paymentAmount !== null
+          ? formatMoney(paymentAmount, resource.currency ?? "RUB", locale)
+          : null;
+      const value = amount
+        ? messages.facts.lastPaymentValue(date, amount)
+        : date;
+      if (value) facts.push([messages.facts.lastPayment, value]);
+    }
+  }
   const holds = holdsForResource(resource, state.projects);
   let holdsTitle = messages.holds.default;
   if (active) holdsTitle = messages.holds.together;

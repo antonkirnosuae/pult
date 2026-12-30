@@ -15,9 +15,13 @@ export type Payment = {
   toPaidUntil: string;
   paymentDay: number | null;
   source: PaymentSource;
+  /** Сумма оплаты; null — старые записи до миграции 14. */
+  amount: number | null;
 };
 
-export type RecordPaymentInput = Omit<Payment, "id">;
+export type RecordPaymentInput = Omit<Payment, "id" | "amount"> & {
+  amount?: number | null;
+};
 
 export type MarkPaidResult =
   | { ok: true; resource: Resource; payment: Payment }
@@ -33,6 +37,7 @@ type PaymentRow = {
   to_paid_until: string;
   payment_day: number | null;
   source: PaymentSource;
+  amount: number | null;
 };
 
 function rowToPayment(row: PaymentRow): Payment {
@@ -44,15 +49,20 @@ function rowToPayment(row: PaymentRow): Payment {
     toPaidUntil: row.to_paid_until,
     paymentDay: row.payment_day,
     source: row.source,
+    amount: row.amount ?? null,
   };
 }
 
 export function recordPayment(db: PultDb, input: RecordPaymentInput): Payment {
-  const normalized: RecordPaymentInput = { ...input, paidAt: toUtcIso(input.paidAt) };
+  const normalized: RecordPaymentInput & { amount: number | null } = {
+    ...input,
+    paidAt: toUtcIso(input.paidAt),
+    amount: input.amount ?? null,
+  };
   const result = db.raw
     .prepare(
-      `INSERT INTO payments (resource_id, paid_at, from_paid_until, to_paid_until, payment_day, source)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO payments (resource_id, paid_at, from_paid_until, to_paid_until, payment_day, source, amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       normalized.resourceId,
@@ -61,11 +71,28 @@ export function recordPayment(db: PultDb, input: RecordPaymentInput): Payment {
       normalized.toPaidUntil,
       normalized.paymentDay,
       normalized.source,
+      normalized.amount,
     );
   return {
     id: Number(result.lastInsertRowid),
     ...normalized,
   };
+}
+
+/** Последняя принятая оплата ресурса по дате оплаты (и id при равенстве). */
+export function latestPaymentForResource(
+  db: PultDb,
+  resourceId: string,
+): Payment | null {
+  const row = db.raw
+    .prepare(
+      `SELECT * FROM payments
+       WHERE resource_id = ?
+       ORDER BY julianday(paid_at) DESC, id DESC
+       LIMIT 1`,
+    )
+    .get(resourceId) as PaymentRow | undefined;
+  return row ? rowToPayment(row) : null;
 }
 
 export function listPayments(
@@ -130,6 +157,7 @@ export function markResourcePaid(
       toPaidUntil: advanced.paidUntil,
       paymentDay: advanced.paymentDay ?? null,
       source: "manual",
+      amount: current.price ?? null,
     });
     return { ok: true, resource: advanced, payment };
   });
@@ -184,6 +212,7 @@ export function applyAutoPayments(db: PultDb, now: Date): number {
           toPaidUntil: next.paidUntil,
           paymentDay: next.paymentDay ?? null,
           source: "auto",
+          amount: next.price ?? null,
         });
         current = next;
         shifts += 1;

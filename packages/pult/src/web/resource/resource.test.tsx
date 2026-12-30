@@ -2556,3 +2556,64 @@ describe("подписка на ИИ: переключатель «Это ИИ»
     expect("isAi" in posts[0]!).toBe(false);
   });
 });
+
+describe("карточка подписки: последняя оплата и ключ сборщика", () => {
+  it("показывает последнюю оплату и выдаёт ключ сборщика один раз", async () => {
+    const base = resourceFixtureState("server");
+    const state: PultStateResponse = {
+      ...base,
+      resources: [
+        {
+          ...base.resources[0]!,
+          id: "sub",
+          kind: "subscription",
+          name: "Claude Max",
+          price: 1200,
+          currency: "RUB",
+          period: "month",
+          paidUntil: "2026-12-18",
+          hoster: "Подписка",
+          note: "",
+        },
+      ],
+      measurements: [],
+      checks: [],
+      incidents: [],
+      payments: [],
+      paymentLog: [
+        {
+          id: 7,
+          resourceId: "sub",
+          paidAt: "2026-11-18T00:00:00.000Z",
+          fromPaidUntil: "2026-10-15",
+          toPaidUntil: "2026-12-18",
+          paymentDay: 18,
+          source: "manual",
+          amount: 1200,
+        },
+      ],
+    };
+    const command = "curl -fsSL https://pult.example/probe.sh | sh -s -- https://pult.example key-once";
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/resources/sub/builder-key" && init?.method === "POST") {
+        return response(201, { token: "key-once", installCommand: command });
+      }
+      return response(404, { error: "not_found" });
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openResource(getPanels(), controller));
+
+    const text = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(text).toContain("Последняя оплата");
+    expect(text).toContain("18 ноября");
+    expect(text).toContain("1 200 ₽");
+
+    fireEvent.click(screen.getByRole("button", { name: /ключ сборщика/i }));
+    expect(await screen.findByText(command)).toBeTruthy();
+    expect(screen.getByText(/Ключ виден один раз/)).toBeTruthy();
+    expect(controller.getSnapshot().data?.resources[0]?.id).toBe("sub");
+  });
+});
