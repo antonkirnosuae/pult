@@ -53,8 +53,18 @@ describe("server/config", () => {
       oidcClientSecret: "tlsec_secret",
       publicUrl: "http://0.0.0.0:4042",
       inviteContactUrl: null,
+      secretsKey: "",
     });
     expect(defaultConfig({ ...AUTH_ENV, PORT: "4043" }).port).toBe(4043);
+  });
+
+  it("читает PULT_SECRETS_KEY из окружения, пустое значение — хранилище выключено", () => {
+    const master = "A".repeat(43) + "=";
+    expect(defaultConfig({ ...AUTH_ENV, PULT_SECRETS_KEY: ` ${master} ` }).secretsKey).toBe(
+      master,
+    );
+    expect(defaultConfig({ ...AUTH_ENV, PULT_SECRETS_KEY: "   " }).secretsKey).toBe("");
+    expect(defaultConfig({ ...AUTH_ENV }).secretsKey).toBe("");
   });
 
   it("PULT_INVITE_CONTACT_URL принимает только https-адрес, иначе null", () => {

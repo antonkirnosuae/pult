@@ -474,6 +474,7 @@ describe("server/api изоляция второго человека", () => {
     });
     expect(ownerState.statusCode).toBe(200);
     expect(ownerState.json().resources.map((item: { id: string }) => item.id)).toEqual([
+      "owner-balance",
       "owner-srv",
     ]);
     expect(getPersonBySub(hub, FRIEND)?.spaceId).toBe(friend.spaceId);
