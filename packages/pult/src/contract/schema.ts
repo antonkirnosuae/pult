@@ -116,8 +116,9 @@ export const balanceSchema = z.object({
   // `null` — расход неизвестен; ноль — тоже «срока нет» (деления на ноль нет).
   dailySpend: z.number().finite().nonnegative().nullable(),
   recordedAt: isoDateTime,
-  // `timeweb`, `openrouter`, `deepseek` — число пришло опросом API и стареет
-  // за сутки; ручное/старое без поля не стареет, срок считается от даты записи.
+  // `timeweb`, `openrouter`, `deepseek`, `dataimpulse` и остальные сервисы —
+  // число пришло опросом API и стареет за сутки; ручное/старое без поля не
+  // стареет, срок считается от даты записи.
   source: balanceSourceSchema.optional(),
   // Нет поля — деньги (старые записи читаются без изменений). `GB` — трафик.
   unit: balanceUnitSchema.optional(),

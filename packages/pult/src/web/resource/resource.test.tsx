@@ -1807,6 +1807,52 @@ describe("правка ресурса", () => {
     });
   });
 
+  it("ручная правка остатка в ГБ после отключения сохраняет unit GB", async () => {
+    const base = fixture();
+    const state = fixture({
+      resources: [
+        {
+          ...base.resources[0]!,
+          kind: "balance",
+          price: null,
+          paidUntil: null,
+          period: null,
+          currency: "RUB",
+          balance: {
+            amount: 10,
+            dailySpend: null,
+            recordedAt: base.now,
+            source: "dataimpulse",
+            unit: "GB",
+          },
+        },
+      ],
+    });
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [] });
+      }
+      if (input === "/api/resources/firstvds-main" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(500, { error: "boom" });
+      }
+      return response(404, { error: "not_found" });
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openEdit(getPanels(), controller));
+    fireEvent.change(screen.getByLabelText("Баланс: остаток"), {
+      target: { value: "12,5" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({
+      balance: { amount: 12.5, unit: "GB", source: "manual" },
+    });
+  });
+
   it("остаток трафика DataImpulse показан в ГБ, старый денежный баланс — в валюте", () => {
     const base = fixture();
     const gb = renderPanel(
