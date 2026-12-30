@@ -189,7 +189,7 @@ export function ServiceConnectionSection({
   const connection = connections.find((item) => item.resourceId === resourceId) ?? null;
   const resources = controller.getSnapshot().data?.resources ?? [];
   const takenByOther =
-    connection === null
+    connection === null && allowedServices.length > 0
       ? connections.find((item) => {
           if (item.service !== effectiveService || item.resourceId === resourceId) return false;
           const other = resources.find((candidate) => candidate.id === item.resourceId);

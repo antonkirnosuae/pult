@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { withBalanceDue, type Resource } from "../contract/index.js";
-import { projectSchema, resourceSchema } from "../contract/schema.js";
+import {
+  connectionServiceSupportsKind,
+  projectSchema,
+  resourceSchema,
+} from "../contract/schema.js";
 import { defaultConfig } from "./config.js";
 import { openDb, withTransaction, type PultDb } from "./db.js";
 import { slugify } from "./ids.js";
@@ -108,8 +112,11 @@ export function runImport(db: PultDb, rawData: unknown, now: Date = new Date()):
           existingByKey.kind === "subscription"
             ? connectionServiceForResource(db, existingByKey.id)
             : null;
-        if (
+        const expiryConnected =
           connectedService !== null &&
+          connectionServiceSupportsKind(connectedService, "subscription");
+        if (
+          expiryConnected &&
           changes.paidUntil !== undefined &&
           changes.paidUntil !== existingByKey.paidUntil
         ) {
