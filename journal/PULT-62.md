@@ -133,3 +133,14 @@
 - «сохранённый dailySpend не затирается опросом…» → заменил сохранение
   `current.balance?.dailySpend ?? null` на `null` → упал `expected { ...,
   dailySpend: null } to deeply equal { ..., dailySpend: 2 }`.
+
+## Проверки
+
+- `pnpm typecheck` — exit=0 (`tsc -p tsconfig.json --noEmit`).
+- `pnpm test` — 72 файла, 941 тест, exit=0 (`Test Files 72 passed (72) ·
+  Tests 941 passed (941)`), без cache hit.
+- `pnpm test:deploy` — 26 тестов, exit=0 (`# tests 26 · # pass 26 · # fail 0`).
+- `pnpm build` — exit=0 (`tsc -p tsconfig.build.json && vite build`, `✓ built in
+  4.76s`).
+- Ручная сверка с кабинетами OpenRouter/DeepSeek не выполнялась: живых ключей
+  и запросов к сервисам у дрона нет, критерий остаётся `pending`.
