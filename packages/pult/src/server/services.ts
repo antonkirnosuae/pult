@@ -30,6 +30,10 @@ export const SERVICES = {
     baseUrl: "https://api.proxyapi.ru",
     balanceUrl: "https://api.proxyapi.ru/proxyapi/balance",
   },
+  twocaptcha: {
+    baseUrl: "https://api.2captcha.com",
+    balanceUrl: "https://api.2captcha.com/getBalance",
+  },
 } as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
 export type ServiceId = ConnectionService;

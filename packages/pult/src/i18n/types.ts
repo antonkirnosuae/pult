@@ -496,7 +496,13 @@ export type ResourcesMessages = {
     service: string;
     serviceLocked: string;
     serviceOptions: Record<
-      "openrouter" | "deepseek" | "timeweb" | "deepgram" | "fal" | "proxyapi",
+      | "openrouter"
+      | "deepseek"
+      | "timeweb"
+      | "deepgram"
+      | "fal"
+      | "proxyapi"
+      | "twocaptcha",
       string
     >;
     key: string;
@@ -523,7 +529,13 @@ export type ResourcesMessages = {
     lastAttemptAt: (when: string) => string;
     keyHint: string;
     services: Record<
-      "openrouter" | "deepseek" | "timeweb" | "deepgram" | "fal" | "proxyapi",
+      | "openrouter"
+      | "deepseek"
+      | "timeweb"
+      | "deepgram"
+      | "fal"
+      | "proxyapi"
+      | "twocaptcha",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

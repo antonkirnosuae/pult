@@ -35,6 +35,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   deepgram: "https://console.deepgram.com/",
   fal: "https://fal.ai/dashboard/keys",
   proxyapi: "https://console.proxyapi.ru/",
+  twocaptcha: "https://2captcha.com/setting",
 };
 
 function isService(value: unknown): value is ConnectionService {

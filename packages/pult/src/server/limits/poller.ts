@@ -27,6 +27,7 @@ import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
 import { parseTimewebFinances } from "./timeweb.js";
+import { parseTwoCaptchaBalance, ServiceKeyError } from "./twocaptcha.js";
 
 export const LIMITS_POLL_INTERVAL_MS = 10 * 60 * 1000;
 export const MAX_LIMITS_RESPONSE_BYTES = 64 * 1024;
@@ -165,13 +166,20 @@ async function readBodyLimited(response: Response, maxBytes: number): Promise<st
   return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
 }
 
+type FetchJsonOptions = {
+  method?: "GET" | "POST";
+  body?: string;
+  maxBytes?: number;
+};
+
 async function fetchJson(
   fetchImpl: typeof fetch,
   url: string,
   headers: Record<string, string>,
   timeoutMs: number,
-  maxBytes = MAX_LIMITS_RESPONSE_BYTES,
+  options: FetchJsonOptions = {},
 ): Promise<unknown> {
+  const maxBytes = options.maxBytes ?? MAX_LIMITS_RESPONSE_BYTES;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeout = new Promise<never>((_, reject) => {
@@ -185,8 +193,9 @@ async function fetchJson(
     let response: Response;
     try {
       response = await fetchImpl(url, {
-        method: "GET",
+        method: options.method ?? "GET",
         headers,
+        ...(options.body === undefined ? {} : { body: options.body }),
         redirect: "error",
         signal: controller.signal,
       });
@@ -271,6 +280,7 @@ type ParsedConnectionBalance = {
 
 function failureReason(error: unknown): ConnectionPollReason {
   if (error instanceof PollFailure) return error.reason;
+  if (error instanceof ServiceKeyError) return "unauthorized";
   if (error instanceof Error && error.name === "AbortError") return "unreachable";
   // Ошибка разбора ответа: сервис ответил, но ответ не распознан.
   return "bad_response";
@@ -407,6 +417,16 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
             balanceUrlFor("proxyapi"),
             { accept: "application/json", authorization: `Bearer ${key}` },
             timeoutMs,
+          ),
+        );
+      case "twocaptcha":
+        return parseTwoCaptchaBalance(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("twocaptcha"),
+            { accept: "application/json", "content-type": "application/json" },
+            timeoutMs,
+            { method: "POST", body: JSON.stringify({ clientKey: key }) },
           ),
         );
       default: {

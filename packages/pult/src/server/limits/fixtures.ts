@@ -113,6 +113,12 @@ export const RECORDED_PROXYAPI = {
   balance: 499.3,
 };
 
+// 2Captcha: POST /getBalance (выдуманное число).
+export const RECORDED_TWOCAPTCHA = {
+  errorId: 0,
+  balance: 5.12,
+};
+
 // Timeweb Cloud: GET /api/v1/account/finances.
 export const RECORDED_TIMEWEB = {
   finances: {

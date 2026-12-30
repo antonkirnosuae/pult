@@ -289,6 +289,7 @@ export const enResources: ResourcesMessages = {
       deepgram: "Deepgram",
       fal: "fal.ai",
       proxyapi: "ProxyAPI",
+      twocaptcha: "2Captcha",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -355,6 +356,12 @@ export const enResources: ResourcesMessages = {
         link: "Open ProxyAPI dashboard",
         access:
           "The balance read permission is enabled per key — without it the balance cannot be read. The key budget is not the account balance. Create a separate key and never share it.",
+      },
+      twocaptcha: {
+        where: "Create the API key in the 2Captcha account settings.",
+        link: "Open 2Captcha settings",
+        access:
+          "The key grants access to the account and spending. Create a separate key and never share it.",
       },
     },
     reasons: {
