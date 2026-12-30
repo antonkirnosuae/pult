@@ -14,7 +14,7 @@ import {
   hubDbPath,
   openHubDb,
 } from "./hub.js";
-import { upsertResource } from "./resources.repo.js";
+import { getResource, upsertResource } from "./resources.repo.js";
 import { parseMasterKey } from "./sealed-box.js";
 import { createSession } from "./sessions.repo.js";
 import { Spaces } from "./spaces.js";
@@ -111,7 +111,7 @@ async function setup(options: { secretsKey?: string } = {}) {
 
   const call = (
     sub: typeof OWNER | typeof FRIEND,
-    method: "GET" | "PUT" | "DELETE",
+    method: "GET" | "PUT" | "PATCH" | "DELETE",
     url: string,
     payload?: Record<string, unknown>,
   ) =>
@@ -290,6 +290,114 @@ describe("server/connections: хранилище ключей сервисов",
 
     expect((await t.call(OWNER, "DELETE", "/api/resources/owner-balance")).statusCode).toBe(204);
     expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
+  });
+
+  it("сохранение из карточки при подключении не перетирает остаток из API: принимается только расход", async () => {
+    const t = await setup();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({
+        ...balance("owner-balance"),
+        currency: "RUB",
+        balance: { amount: 10, dailySpend: 2, recordedAt, source: "openrouter" },
+      }),
+    );
+    expect(
+      (
+        await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+          resourceId: "owner-balance",
+          key: randomKey(),
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const response = await t.call(OWNER, "PATCH", "/api/resources/owner-balance", {
+      currency: "USD",
+      note: "заметка из карточки",
+      balance: {
+        amount: 42.5,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      currency: "RUB",
+      note: "заметка из карточки",
+      balance: { amount: 10, dailySpend: 5, recordedAt, source: "openrouter" },
+    });
+    const stored = getResource(t.ownerDb, "owner-balance");
+    expect(stored?.currency).toBe("RUB");
+    expect(stored?.balance).toEqual({
+      amount: 10,
+      dailySpend: 5,
+      recordedAt,
+      source: "openrouter",
+    });
+  });
+
+  it("защита остатка не применяется, когда ресурс перестаёт быть балансом", async () => {
+    const t = await setup();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({
+        ...balance("owner-balance"),
+        currency: "RUB",
+        balance: { amount: 10, dailySpend: 2, recordedAt, source: "openrouter" },
+      }),
+    );
+    expect(
+      (
+        await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+          resourceId: "owner-balance",
+          key: randomKey(),
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const response = await t.call(OWNER, "PATCH", "/api/resources/owner-balance", {
+      kind: "server",
+      currency: "USD",
+      balance: {
+        amount: 42,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      kind: "server",
+      currency: "USD",
+      balance: {
+        amount: 42,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+  });
+
+  it("при подключении и пустом остатке сохранение из карточки не создаёт выдуманный баланс", async () => {
+    const t = await setup();
+    await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key: randomKey(),
+    });
+    const response = await t.call(OWNER, "PATCH", "/api/resources/owner-balance", {
+      balance: {
+        amount: 0,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().balance ?? null).toBeNull();
+    expect(getResource(t.ownerDb, "owner-balance")?.balance ?? null).toBeNull();
   });
 
   it("чужое пространство получает 404 и не видит подключений", async () => {

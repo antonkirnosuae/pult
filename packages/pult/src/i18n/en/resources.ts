@@ -309,6 +309,8 @@ export const enResources: ResourcesMessages = {
       "The balance is updated via API. You can still set the daily spend manually; disconnect the service to enter the balance yourself.",
     balanceAndSpendLocked:
       "The balance and daily spend are updated via API. Disconnect the service to enter them manually.",
+    spendAfterBalance:
+      "You can set the daily spend after the balance is updated for the first time.",
     notUpdated: "Not updated yet",
     updatedAt: (when) => `Updated ${when}`,
     lastAttemptAt: (when) => `Last attempt: ${when}`,

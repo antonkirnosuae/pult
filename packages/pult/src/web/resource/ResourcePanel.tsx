@@ -186,6 +186,8 @@ export function ResourcePanelContent({
   const [deleting, setDeleting] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [connectedService, setConnectedService] = useState<string | null>(null);
+  const panelResourceKind = state?.resources.find((item) => item.id === resourceId)?.kind;
 
   // Панель сервера открывается из любого вида: историю нагрузки подпрашиваем
   // сразу, чтобы графики появились и без предварительного захода в «Нагрузку».
@@ -211,6 +213,43 @@ export function ResourcePanelContent({
     },
     [],
   );
+
+  // У подключённого баланса расход в день может вести API (Timeweb) или поле
+  // ждёт первого остатка — тогда кнопку «Указать расход» не предлагаем.
+  useEffect(() => {
+    if (panelResourceKind !== "balance") {
+      setConnectedService(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await controller.request("/api/connections", {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        if (cancelled || !response.ok) return;
+        const payload: unknown = await response.json().catch(() => null);
+        if (cancelled || !payload || typeof payload !== "object") return;
+        const list = (payload as { connections?: unknown }).connections;
+        if (!Array.isArray(list)) return;
+        const own = list.find(
+          (item): item is { resourceId: string; service: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            (item as { resourceId?: unknown }).resourceId === resourceId &&
+            typeof (item as { service?: unknown }).service === "string",
+        );
+        setConnectedService(own?.service ?? null);
+      } catch {
+        // Список подключений недоступен — оставляем прежнее действие.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [controller, panelResourceKind, resourceId]);
 
   if (!state) return <p className="note">{messages.loading}</p>;
   if (removed) return null;
@@ -586,16 +625,26 @@ export function ResourcePanelContent({
           ) : null}
           <div className="btns">
             {cabinet}
-            <button
-              className="pill"
-              type="button"
-              disabled={deleting || busy}
-              onClick={() => (resource.kind === "balance" ? openEdit("balanceDailySpend") : openEdit())}
-            >
-              {resource.kind === "balance"
-                ? messages.actions.setDailySpend
-                : messages.actions.setDueDate}
-            </button>
+            {resource.kind !== "balance" ? (
+              <button
+                className="pill"
+                type="button"
+                disabled={deleting || busy}
+                onClick={() => openEdit()}
+              >
+                {messages.actions.setDueDate}
+              </button>
+            ) : connectedService !== null &&
+              (connectedService === "timeweb" || !resource.balance) ? null : (
+              <button
+                className="pill"
+                type="button"
+                disabled={deleting || busy}
+                onClick={() => openEdit("balanceDailySpend")}
+              >
+                {messages.actions.setDailySpend}
+              </button>
+            )}
             <button
               className="pill"
               type="button"

@@ -1032,6 +1032,99 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     });
   });
 
+  it("Timeweb по личному ключу: без платы в ответе сохраняется прежний расход, настоящий ноль — ноль", async () => {
+    const world = makeWorld();
+    const recordedAt = "2026-11-18T06:00:00.000Z";
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-tw", "Timeweb Cloud", {
+        currency: "RUB",
+        balance: { amount: 200, dailySpend: 42, recordedAt, source: "timeweb" },
+      }),
+    );
+    const key = randomKey();
+    connect(world, world.ownerDb, world.ownerSpaceId, "timeweb", "owner-tw", key);
+
+    let body: Record<string, unknown> = {
+      finances: { balance: 300, currency: "RUB" },
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(body));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+
+    await poller.pollOnce();
+    let resource = getResource(world.ownerDb, "owner-tw");
+    expect(resource?.balance).toEqual({
+      amount: 300,
+      dailySpend: 42,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+
+    body = { finances: { balance: 250, currency: "RUB", hourly_fee: 0, monthly_fee: 0 } };
+    await poller.pollOnce();
+    resource = getResource(world.ownerDb, "owner-tw");
+    expect(resource?.balance).toEqual({
+      amount: 250,
+      dailySpend: 0,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+  });
+
+  it("личный ключ Timeweb, подключённый во время запроса ключа окружения, не даёт перезаписать ресурс", async () => {
+    const world = makeWorld();
+    const recordedAt = "2026-11-18T06:00:00.000Z";
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-tw", "Timeweb Cloud", {
+        currency: "RUB",
+        balance: { amount: 111, dailySpend: 1, recordedAt, source: "manual" },
+      }),
+    );
+    const envToken = randomKey();
+    const personalKey = randomKey();
+    let releaseEnv!: () => void;
+    const envGate = new Promise<void>((resolve) => {
+      releaseEnv = resolve;
+    });
+    let envStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      envStarted = resolve;
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const authorization = new Headers(init?.headers).get("authorization");
+      if (authorization === `Bearer ${envToken}`) {
+        envStarted();
+        await envGate;
+        return jsonResponse({
+          finances: { balance: 999, currency: "RUB", hourly_fee: 24 },
+        });
+      }
+      if (authorization === `Bearer ${personalKey}`) {
+        return jsonResponse({
+          finances: { balance: 4450, currency: "RUB", hourly_fee: 12 },
+        });
+      }
+      throw new Error(`неожиданный ключ ${authorization}`);
+    });
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, {
+      env: { TIMEWEB_CLOUD_TOKEN: envToken },
+    });
+
+    const polling = poller.pollOnce();
+    await started;
+    connect(world, world.ownerDb, world.ownerSpaceId, "timeweb", "owner-tw", personalKey);
+    releaseEnv();
+    await polling;
+
+    expect(getResource(world.ownerDb, "owner-tw")?.balance).toEqual({
+      amount: 111,
+      dailySpend: 1,
+      recordedAt,
+      source: "manual",
+    });
+  });
+
   it("код причины опроса различает ключ, молчание сервиса и нераспознанный ответ", async () => {
     const world = makeWorld();
     upsertResource(world.ownerDb, balanceResource("owner-or", "OpenRouter"));

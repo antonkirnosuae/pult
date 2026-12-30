@@ -1,7 +1,8 @@
 export type ParsedTimewebFinances = {
   balance: number;
   currency: string | null;
-  dailySpend: number;
+  /** null — в ответе нет ни часовой, ни месячной платы; 0 — настоящий ноль. */
+  dailySpend: number | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -31,7 +32,9 @@ function firstFinite(...values: unknown[]): number | null {
  * Разбор записанного ответа `GET /api/v1/account/finances` Timeweb Cloud.
  * Расход в день: часовая плата с учётом скидок (`hourly_fee`), иначе
  * часовая стоимость (`hourly_cost`), иначе месячная / 30. Ноль — законный
- * расход, не ошибка: срока у баланса просто нет.
+ * расход, не ошибка: срока у баланса просто нет. Если платы в ответе нет
+ * вовсе, возвращаем null — прежний расход при опросе по личному ключу не
+ * стирается.
  */
 export function parseTimewebFinances(body: unknown): ParsedTimewebFinances {
   const root = asRecord(body);
@@ -41,7 +44,7 @@ export function parseTimewebFinances(body: unknown): ParsedTimewebFinances {
   if (balanceRaw === null) throw new Error("Timeweb: в finances нет balance");
   const hourly = firstFinite(finances.hourly_fee, finances.hourly_cost);
   const monthly = firstFinite(finances.monthly_fee, finances.monthly_cost);
-  let dailySpend = 0;
+  let dailySpend: number | null = null;
   if (hourly !== null) dailySpend = Math.max(0, hourly) * 24;
   else if (monthly !== null) dailySpend = Math.max(0, monthly) / 30;
   const currency =

@@ -114,6 +114,11 @@ describe("server/limits: записанные ответы", () => {
     });
     expect(zero.dailySpend).toBe(0);
 
+    const missing = parseTimewebFinances({
+      finances: { balance: 500, currency: "RUB" },
+    });
+    expect(missing.dailySpend).toBeNull();
+
     expect(() => parseTimewebFinances({})).toThrow(/finances/);
     expect(() => parseTimewebFinances({ finances: { currency: "RUB" } })).toThrow(/balance/);
   });

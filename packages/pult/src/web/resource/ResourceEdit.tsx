@@ -264,9 +264,24 @@ function buildPayload(
       ? { ...changed, kind: draft.kind, name: draft.name.trim() }
       : changed;
 
+  const currentBalance = current?.balance ?? null;
   const amountChanged = draft.balanceAmount !== initial.balanceAmount;
   const spendChanged = draft.balanceDailySpend !== initial.balanceDailySpend;
   if (!amountChanged && !spendChanged) return { payload, fieldErrors };
+  // Пока сервис подключён, остаток приходит только из API. Если он уже есть,
+  // отправляем свежий остаток с расходом из формы (даже когда карточка была
+  // открыта до первого опроса и поле остатка пустое); до первого опроса
+  // баланс не пишем — выдуманный ноль сразу поднимает тревогу и не устаревает.
+  if (balanceConnected) {
+    if (!currentBalance) return { payload, fieldErrors };
+    const balanceDaily = parseDecimal(draft.balanceDailySpend);
+    if (Number.isNaN(balanceDaily)) {
+      fieldErrors.balanceDailySpend = errors.balanceDailyNumber;
+      return { payload, fieldErrors };
+    }
+    payload.balance = { ...currentBalance, dailySpend: balanceDaily };
+    return { payload, fieldErrors };
+  }
   const balanceAmount = parseDecimal(draft.balanceAmount);
   const balanceDaily = parseDecimal(draft.balanceDailySpend);
   if (Number.isNaN(balanceAmount)) fieldErrors.balanceAmount = errors.balanceAmountNumber;
@@ -275,21 +290,17 @@ function buildPayload(
     payload.balance = null;
     return { payload, fieldErrors };
   }
-  // Если сервис подключён, остаток заблокирован: можно сохранить один расход,
-  // даже когда остатка ещё нет (до первого опроса).
-  const spendOnlyConnected =
-    balanceConnected && !amountChanged && draft.balanceAmount.trim() === "";
-  if (balanceAmount === null && !spendOnlyConnected) {
+  if (balanceAmount === null) {
     fieldErrors.balanceAmount = errors.balanceAmountRequired;
+    return { payload, fieldErrors };
   }
   if (fieldErrors.balanceAmount || fieldErrors.balanceDailySpend) return { payload, fieldErrors };
   // Новый остаток записан сейчас и руками. Сменился только расход — остаток,
   // время и источник берём текущие, а не те, что были при открытии формы.
-  const currentBalance = current?.balance ?? null;
   payload.balance =
     amountChanged || !currentBalance
       ? {
-          amount: balanceAmount ?? 0,
+          amount: balanceAmount,
           dailySpend: balanceDaily,
           recordedAt: nowIso,
           source: "manual",
@@ -394,9 +405,16 @@ type SegmentedProps<T extends string> = {
   value: T | null;
   options: ReadonlyArray<readonly [T, string]>;
   onChange: (value: T) => void;
+  disabled?: boolean;
 };
 
-function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled = false,
+}: SegmentedProps<T>) {
   return (
     <div className="seg" role="group" aria-label={label}>
       {options.map(([optionValue, title]) => (
@@ -404,6 +422,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: Segmen
           key={optionValue}
           type="button"
           aria-pressed={value === optionValue}
+          disabled={disabled}
           onClick={() => onChange(optionValue)}
         >
           {title}
@@ -458,49 +477,63 @@ export function ResourceEditContent({
   // При подключении/отключении сервиса поля остатка и расхода берут актуальные
   // значения ресурса; базу сравнения тоже сдвигаем, чтобы набранное, но не
   // сохранённое ручное число не ушло как ручной остаток, а после отключения
-  // прежнее число снова считалось изменением.
+  // прежнее число снова считалось изменением. Расход из ответа API ведёт
+  // только Timeweb, поэтому ручной расход OpenRouter/DeepSeek при смене
+  // подключения не трогаем (в том числе когда ответ списка подключений
+  // приходит после ввода).
   const handleConnectionChange = useCallback(
-    (service: ConnectionService | null) => {
-      const changed = connectedServiceRef.current !== service;
+    (service: ConnectionService | null, refresh = false) => {
+      const previousService = connectedServiceRef.current;
+      const changed = previousService !== service;
+      const touchSpend = previousService === "timeweb" || service === "timeweb";
       connectedServiceRef.current = service;
       setConnectedService(service);
-      if (!changed) return;
-      const data = controller.getSnapshot().data ?? initialState ?? null;
-      const currentResource = editId
-        ? data?.resources.find((item) => item.id === editId) ?? null
-        : null;
-      const actualAmount = currentResource?.balance
-        ? formatPriceInput(currentResource.balance.amount, locale)
-        : "";
-      const actualSpend =
-        currentResource?.balance && currentResource.balance.dailySpend !== null
-          ? formatPriceInput(currentResource.balance.dailySpend, locale)
+      if (!changed && !refresh) return;
+      const applyResource = (data: PultStateResponse | null) => {
+        const currentResource = editId
+          ? data?.resources.find((item) => item.id === editId) ?? null
+          : null;
+        const actualAmount = currentResource?.balance
+          ? formatPriceInput(currentResource.balance.amount, locale)
           : "";
-      setDraft((currentDraft) =>
-        currentDraft
-          ? {
-              ...currentDraft,
-              balanceAmount: actualAmount,
-              balanceDailySpend: actualSpend,
-            }
-          : currentDraft,
-      );
-      if (initialRef.current) {
-        initialRef.current = {
-          ...initialRef.current,
-          balanceAmount: actualAmount,
-          balanceDailySpend: actualSpend,
-        };
+        const actualSpend =
+          currentResource?.balance && currentResource.balance.dailySpend !== null
+            ? formatPriceInput(currentResource.balance.dailySpend, locale)
+            : "";
+        setDraft((currentDraft) =>
+          currentDraft
+            ? {
+                ...currentDraft,
+                balanceAmount: actualAmount,
+                ...(touchSpend ? { balanceDailySpend: actualSpend } : {}),
+              }
+            : currentDraft,
+        );
+        if (initialRef.current) {
+          initialRef.current = {
+            ...initialRef.current,
+            balanceAmount: actualAmount,
+            ...(touchSpend ? { balanceDailySpend: actualSpend } : {}),
+          };
+        }
+      };
+      // Сразу подставляем текущее значение, чтобы набранное не ушло в
+      // сохранение, а после действия с ключом перечитываем ресурс с сервера.
+      applyResource(controller.getSnapshot().data ?? initialState ?? null);
+      if (refresh) {
+        void controller.load().then(() => {
+          applyResource(controller.getSnapshot().data ?? initialState ?? null);
+        });
       }
-      if (service !== null) {
+      if (service !== null || touchSpend) {
         setFieldErrors((current) => {
-          if (!current.balanceAmount && !current.balanceDailySpend) return current;
-          const {
-            balanceAmount: _removedAmount,
-            balanceDailySpend: _removedSpend,
-            ...rest
-          } = current;
-          return rest;
+          const removeAmount = service !== null && current.balanceAmount;
+          const removeSpend = touchSpend && current.balanceDailySpend;
+          if (!removeAmount && !removeSpend) return current;
+          const next = { ...current };
+          if (removeAmount) delete next.balanceAmount;
+          if (removeSpend) delete next.balanceDailySpend;
+          return next;
         });
       }
     },
@@ -846,6 +879,7 @@ export function ResourceEditContent({
           ["EUR", "€"],
         ] as const}
         onChange={(currency) => update({ currency })}
+        disabled={balanceConnected}
       />
       <FieldError message={fieldErrors.currency} />
 
@@ -1112,7 +1146,7 @@ export function ResourceEditContent({
           aria-label={editMessages.balanceDailySpend}
           inputMode="decimal"
           value={draft.balanceDailySpend}
-          disabled={balanceSpendLocked}
+          disabled={balanceSpendLocked || (balanceConnected && !resource?.balance)}
           onChange={(event) => update({ balanceDailySpend: event.target.value })}
         />
         <FieldError message={fieldErrors.balanceDailySpend} />
@@ -1122,7 +1156,9 @@ export function ResourceEditContent({
         <p className="note">
           {balanceSpendLocked
             ? messages.connections.balanceAndSpendLocked
-            : messages.connections.balanceLocked}
+            : !resource?.balance
+              ? messages.connections.spendAfterBalance
+              : messages.connections.balanceLocked}
         </p>
       ) : null}
 
