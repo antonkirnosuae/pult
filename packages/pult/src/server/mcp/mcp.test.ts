@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Writable } from "node:stream";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,9 @@ import {
 } from "../../contract/index.js";
 import { buildApp, type PultConfig } from "../app.js";
 import { hashSessionKey } from "../auth.js";
+import { saveConnection } from "../connections.repo.js";
 import { openDb, type PultDb } from "../db.js";
+import { parseMasterKey } from "../sealed-box.js";
 import {
   bootstrapOwnerSpace,
   createPerson,
@@ -962,6 +965,55 @@ describe("server/mcp: клиент, инструменты и ключи", () =>
       isAi: "да",
     });
     expect(badType.isError).toBe(true);
+  });
+
+  it("pult_save_resource: у подключённого Timeweb ручной расход отбрасывается, остальное сохраняется", async () => {
+    const world = setupWorld();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      world.ownerDb,
+      serverResource("bal-tw", "Timeweb Cloud", {
+        kind: "balance",
+        currency: "RUB",
+        period: null,
+        paidUntil: null,
+        balance: { amount: 10, dailySpend: 2, recordedAt, source: "timeweb" },
+      }),
+    );
+    const master = parseMasterKey(randomBytes(32).toString("base64"));
+    if (!master) throw new Error("не удалось разобрать главный ключ");
+    saveConnection(world.ownerDb, {
+      secretsKey: master,
+      spaceId: world.owner.spaceId,
+      service: "timeweb",
+      resourceId: "bal-tw",
+      key: `test-${randomBytes(16).toString("hex")}`,
+      now: NOW,
+    });
+    const app = await makeApp(world);
+    const token = await createKeyToken(app, "cookie-owner", "write");
+
+    const response = await callTool(app, token, "pult_save_resource", {
+      id: "bal-tw",
+      note: "правка через MCP",
+      balance: {
+        amount: 42.5,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+    expect(response.isError).toBeFalsy();
+    expect(toolJson<{ resource: Resource }>(response).resource).toMatchObject({
+      note: "правка через MCP",
+      balance: { amount: 10, dailySpend: 2, recordedAt, source: "timeweb" },
+    });
+    expect(getResource(world.ownerDb, "bal-tw")?.balance).toEqual({
+      amount: 10,
+      dailySpend: 2,
+      recordedAt,
+      source: "timeweb",
+    });
   });
 
   it("простой Пульта: pult_summary не объявляет живой сервер упавшим", async () => {

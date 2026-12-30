@@ -8,7 +8,7 @@ import {
   type Resource,
 } from "../contract/index.js";
 import { dictionaries, type Locale } from "../i18n/index.js";
-import { hasConnectionForResource } from "./connections.repo.js";
+import { connectionServiceForResource } from "./connections.repo.js";
 import { transaction, type PultDb } from "./db.js";
 import { bindBuilderKeySpace, unbindBuilderKeySpace, type HubDb } from "./hub.js";
 import { slugify } from "./ids.js";
@@ -106,17 +106,19 @@ export function patchResourceOutcome(
     if (!existing) return { kind: "not_found" as const };
     const { id: _ignored, ...changes } = patch;
     const resultingKind = changes.kind ?? existing.kind;
-    if (
-      existing.kind === "balance" &&
-      resultingKind === "balance" &&
-      hasConnectionForResource(db, id)
-    ) {
+    const connectedService =
+      existing.kind === "balance" && resultingKind === "balance"
+        ? connectionServiceForResource(db, id)
+        : null;
+    if (connectedService !== null) {
       // Пока у ресурса есть подключение, остаток, валюту, источник и время
       // обновления задаёт сервер. Из карточки принимается только расход:
       // старая копия формы не должна перетирать свежие данные опроса.
       delete changes.currency;
       if (changes.balance !== undefined) {
         if (
+          // Timeweb отдаёт расход в ответе API — ручной расход не принимаем.
+          connectedService === "timeweb" ||
           existing.balance === null ||
           existing.balance === undefined ||
           changes.balance === null

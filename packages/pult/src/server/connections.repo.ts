@@ -107,6 +107,17 @@ export function hasConnectionForResource(db: PultDb, resourceId: string): boolea
   return row !== undefined;
 }
 
+/** Сервис, подключённый к ресурсу; null — подключения нет. */
+export function connectionServiceForResource(
+  db: PultDb,
+  resourceId: string,
+): ServiceId | null {
+  const row = db.raw
+    .prepare("SELECT service FROM connections WHERE resource_id = ? LIMIT 1")
+    .get(resourceId) as { service: string } | undefined;
+  return row ? (row.service as ServiceId) : null;
+}
+
 export function deleteConnection(db: PultDb, service: ServiceId): boolean {
   const result = db.raw.prepare("DELETE FROM connections WHERE service = ?").run(service);
   return Number(result.changes) > 0;

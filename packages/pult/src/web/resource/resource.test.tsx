@@ -1685,6 +1685,128 @@ describe("правка ресурса", () => {
     });
   });
 
+  it("кнопка «Указать расход»: Timeweb с остатком и расходом 0 скрыта, OpenRouter с остатком видна", async () => {
+    const base = fixture();
+    const connectionFor = (service: string) => ({
+      service,
+      resourceId: "firstvds-main",
+      updatedAt: base.now,
+      polledAt: base.now,
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    const renderWith = async (
+      service: string,
+      balance: Record<string, unknown>,
+    ) => {
+      const state = fixture({
+        resources: [
+          {
+            ...base.resources[0]!,
+            kind: "balance",
+            price: null,
+            paidUntil: null,
+            period: null,
+            balance: balance as never,
+          },
+        ],
+      });
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/connections") {
+          return response(200, { available: true, connections: [connectionFor(service)] });
+        }
+        if (input === "/api/state") return response(200, state);
+        return response(404, { error: "not_found" });
+      });
+      const view = renderPanel(state, { fetchImpl });
+      expect(await screen.findByRole("button", { name: "Изменить" })).toBeTruthy();
+      await waitFor(() => {
+        expect(fetchImpl.mock.calls.some(([url]) => url === "/api/connections")).toBe(true);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      return view;
+    };
+
+    const timeweb = await renderWith("timeweb", {
+      amount: 10,
+      dailySpend: 0,
+      recordedAt: base.now,
+      source: "timeweb",
+    });
+    expect(screen.queryByRole("button", { name: "Указать расход" })).toBeNull();
+    timeweb.unmount();
+
+    const openrouter = await renderWith("openrouter", {
+      amount: 10,
+      dailySpend: 0,
+      recordedAt: base.now,
+      source: "openrouter",
+    });
+    expect(screen.getByRole("button", { name: "Указать расход" })).toBeTruthy();
+    openrouter.unmount();
+  });
+
+  it("после закрытия формы редактирования карточка перечитывает подключения", async () => {
+    const base = fixture();
+    const state = fixture({
+      resources: [
+        {
+          ...base.resources[0]!,
+          kind: "balance",
+          price: null,
+          paidUntil: null,
+          period: null,
+          balance: null,
+        },
+      ],
+    });
+    let connected = false;
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, {
+          available: true,
+          connections: connected
+            ? [
+                {
+                  service: "timeweb",
+                  resourceId: "firstvds-main",
+                  updatedAt: state.now,
+                  polledAt: state.now,
+                  pollResult: "ok",
+                  pollReason: "ok",
+                },
+              ]
+            : [],
+        });
+      }
+      if (input === "/api/state") return response(200, state);
+      return response(404, { error: "not_found" });
+    });
+    const { controller, getPanels } = renderPanel(state, { fetchImpl });
+    expect(await screen.findByRole("button", { name: "Указать расход" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchImpl.mock.calls.some(([url]) => url === "/api/connections")).toBe(true);
+    });
+
+    act(() => openEdit(getPanels(), controller));
+    expect(await screen.findByRole("combobox", { name: "Сервис" })).toBeTruthy();
+    const callsBeforeClose = fetchImpl.mock.calls.filter(
+      ([url]) => url === "/api/connections",
+    ).length;
+    connected = true;
+    act(() => getPanels().closePanel());
+    await waitFor(() => {
+      const calls = fetchImpl.mock.calls.filter(([url]) => url === "/api/connections").length;
+      expect(calls).toBeGreaterThan(callsBeforeClose);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Указать расход" })).toBeNull();
+    });
+  });
+
   it("ошибка сохранения прокручивается и получает фокус, английский текст сервера — по-русски", async () => {
     const state = fixture();
     let patches = 0;
