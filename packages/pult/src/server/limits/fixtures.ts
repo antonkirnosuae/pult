@@ -85,6 +85,21 @@ export const RECORDED_DEEPSEEK = {
   ],
 };
 
+// Deepgram: GET /v1/projects и GET /v1/projects/{id}/balances (выдуманные числа).
+export const RECORDED_DEEPGRAM_PROJECTS = {
+  projects: [
+    { project_id: "project-1" },
+    { project_id: "project-2" },
+  ],
+};
+
+export const RECORDED_DEEPGRAM_BALANCES = {
+  balances: [
+    { amount: 1.5, units: "usd" },
+    { amount: 2.25, units: "usd" },
+  ],
+};
+
 // Timeweb Cloud: GET /api/v1/account/finances.
 export const RECORDED_TIMEWEB = {
   finances: {

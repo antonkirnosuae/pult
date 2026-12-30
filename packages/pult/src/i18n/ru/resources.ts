@@ -289,6 +289,7 @@ export const ruResources: ResourcesMessages = {
       openrouter: "OpenRouter",
       deepseek: "DeepSeek",
       timeweb: "Timeweb Cloud",
+      deepgram: "Deepgram",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -337,6 +338,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть токены Timeweb Cloud",
         access:
           "Если сервис не даёт выпустить токен только на чтение, токен может давать полный доступ к аккаунту. Создайте отдельный токен и никому его не показывайте.",
+      },
+      deepgram: {
+        where: "Ключ создаётся в консоли Deepgram: Settings → API Keys.",
+        link: "Открыть ключи Deepgram",
+        access:
+          "Нужен ключ с правом чтения биллинга (billing:read, роль Admin): у роли Member баланс не прочитать. Создайте отдельный ключ со сроком действия и никому его не показывайте.",
       },
     },
     reasons: {

@@ -37,9 +37,30 @@ export const resourcePaymentSchema = z.enum(["auto", "manual"]);
 export const resourceOwnershipSchema = z.enum(["own", "other"]);
 export const currencySchema = z.enum(["RUB", "USD", "EUR"]);
 
-/** Сервисы, баланс которых можно подключить по API (PULT-61). */
-export const connectionServiceSchema = z.enum(["openrouter", "deepseek", "timeweb"]);
+/** Сервисы, баланс которых можно подключить по API (PULT-61, PULT-65). */
+export const connectionServiceSchema = z.enum([
+  "openrouter",
+  "deepseek",
+  "timeweb",
+  "deepgram",
+]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
+
+/**
+ * Признак включения сервиса (PULT-65): пока false, сервис не предлагается в
+ * карточке, не принимается API и не опрашивается. Включение сервиса — одна
+ * правка его флага на true после живой проверки.
+ */
+export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
+  openrouter: true,
+  deepseek: true,
+  timeweb: true,
+  deepgram: false,
+};
+
+/** Включённые сервисы в порядке схемы — для списка в карточке. */
+export const enabledConnectionServices: readonly ConnectionService[] =
+  connectionServiceSchema.options.filter((service) => connectionServiceEnabled[service]);
 
 /**
  * Код причины последнего опроса подключения. Текст для человека переводится
@@ -61,6 +82,7 @@ export const balanceSourceSchema = z.enum([
   "timeweb",
   "openrouter",
   "deepseek",
+  "deepgram",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   connectionPollReasonSchema,
-  connectionServiceSchema,
+  enabledConnectionServices,
   type ConnectionPollReason,
   type ConnectionService,
 } from "../../contract/index";
@@ -27,11 +27,12 @@ type ConnectionsResponse = {
   connections: ConnectionView[];
 };
 
-const SERVICE_IDS: readonly ConnectionService[] = connectionServiceSchema.options;
+const SERVICE_IDS: readonly ConnectionService[] = enabledConnectionServices;
 const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   openrouter: "https://openrouter.ai/keys",
   deepseek: "https://platform.deepseek.com/api_keys",
   timeweb: "https://timeweb.cloud/my/api-keys",
+  deepgram: "https://console.deepgram.com/",
 };
 
 function isService(value: unknown): value is ConnectionService {
