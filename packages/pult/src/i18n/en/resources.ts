@@ -273,6 +273,68 @@ export const enResources: ResourcesMessages = {
     editReloadFailed:
       "Changes saved, but data could not be refreshed from the server. Close the editor and try refreshing later.",
   },
+  connections: {
+    title: "Service connection",
+    loading: "Loading connection…",
+    loadFailed: "Could not load the connection.",
+    unavailable:
+      "Key storage is off on the server — the service cannot be connected.",
+    service: "Service",
+    serviceLocked:
+      "A service is already connected. Disconnect it before choosing another.",
+    serviceOptions: {
+      openrouter: "OpenRouter",
+      deepseek: "DeepSeek",
+    },
+    key: "Service key",
+    keyPlaceholder: "Paste the key",
+    connect: "Connect",
+    replaceKey: "Replace key",
+    disconnect: "Disconnect",
+    keyRequired: "Paste the service key",
+    keyInvalid: "The key must contain printable characters without spaces.",
+    saved: "Key saved. The balance will update on the next poll.",
+    saveFailed: "Could not save the key. Please try again.",
+    saveNetwork: "Could not save the key: no connection.",
+    disconnectFailed: "Could not disconnect the service. Please try again.",
+    disconnectNetwork: "Could not disconnect the service: no connection.",
+    resourceTaken:
+      "This balance is already connected to another service. Disconnect it first.",
+    notBalance: "Save the resource as a balance first.",
+    notFound: "Resource not found — it may have already been deleted.",
+    balanceLocked:
+      "The balance is updated via API. Disconnect the service to enter it manually.",
+    notUpdated: "Not updated yet",
+    updatedAt: (when) => `Updated ${when}`,
+    lastAttemptAt: (when) => `Last attempt: ${when}`,
+    keyHint:
+      "Use the API key of this service — it is used only to request the balance.",
+    services: {
+      openrouter: {
+        where: "Create the key in the OpenRouter dashboard: Settings → Keys.",
+        link: "Open OpenRouter keys",
+        access:
+          "OpenRouter does not issue read-only keys: the key grants access to the account and spending. Create a separate key with a limit and never share it.",
+      },
+      deepseek: {
+        where: "Create the key in the DeepSeek dashboard: Platform → API keys.",
+        link: "Open DeepSeek keys",
+        access:
+          "DeepSeek does not issue read-only keys: the key grants access to the account and spending. Create a separate key and never share it.",
+      },
+    },
+    reasons: {
+      unauthorized: "The key was rejected. Check the key and replace it.",
+      unreachable: "The service did not respond. We will try again on the next poll.",
+      bad_response:
+        "The service response could not be recognized. We will try again on the next poll.",
+      key_error: "Could not decrypt the saved key. Replace the key.",
+      resource_invalid:
+        "The resource is no longer a balance — the connection is not updated.",
+      unknown:
+        "Could not update the balance. We will try again on the next poll.",
+    },
+  },
   connect: {
     networkUnavailable: "Network unavailable",
     sessionExpired: "Session expired — sign in again",

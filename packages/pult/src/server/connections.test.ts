@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resourceSchema } from "../contract/index.js";
 import { buildApp, openDb, type PultConfig } from "./app.js";
 import { hashSessionKey } from "./auth.js";
-import { readConnectionKey } from "./connections.repo.js";
+import { readConnectionKey, recordConnectionPoll } from "./connections.repo.js";
 import {
   bootstrapOwnerSpace,
   createPerson,
@@ -164,6 +164,7 @@ describe("server/connections: хранилище ключей сервисов",
       updatedAt: NOW.toISOString(),
       polledAt: null,
       pollResult: null,
+      pollReason: null,
     });
 
     const state = await t.call(OWNER, "GET", "/api/connections");
@@ -189,7 +190,9 @@ describe("server/connections: хранилище ключей сервисов",
 
     expect((await put("owner-balance", first)).statusCode).toBe(200);
     t.ownerDb.raw
-      .prepare("UPDATE connections SET polled_at = ?, poll_result = 'unauthorized'")
+      .prepare(
+        "UPDATE connections SET polled_at = ?, poll_result = 'HTTP 401', poll_reason = 'unauthorized'",
+      )
       .run(NOW.toISOString());
     const replaced = await put("owner-second", second);
     expect(replaced.statusCode).toBe(200);
@@ -197,12 +200,40 @@ describe("server/connections: хранилище ключей сервисов",
       resourceId: "owner-second",
       polledAt: null,
       pollResult: null,
+      pollReason: null,
     });
     expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepseek")).toBe(second);
 
     expect((await t.call(OWNER, "DELETE", "/api/connections/deepseek")).statusCode).toBe(204);
     expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepseek")).toBeNull();
     expect((await t.call(OWNER, "DELETE", "/api/connections/deepseek")).statusCode).toBe(404);
+  });
+
+  it("хранит код причины опроса и отдаёт его в API без ключа", async () => {
+    const t = await setup();
+    const key = randomKey();
+    await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key,
+    });
+    recordConnectionPoll(t.ownerDb, "openrouter", {
+      polledAt: NOW.toISOString(),
+      pollResult: "HTTP 401: ключ не принят",
+      pollReason: "unauthorized",
+    });
+    const listed = await t.call(OWNER, "GET", "/api/connections");
+    expect(listed.statusCode).toBe(200);
+    expect(listed.body).not.toContain(key);
+    expect(listed.json().connections).toEqual([
+      {
+        service: "openrouter",
+        resourceId: "owner-balance",
+        updatedAt: NOW.toISOString(),
+        polledAt: NOW.toISOString(),
+        pollResult: "HTTP 401: ключ не принят",
+        pollReason: "unauthorized",
+      },
+    ]);
   });
 
   it("у баланса один сервис, а с удалением ресурса уходит и ключ", async () => {

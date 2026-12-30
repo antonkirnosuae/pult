@@ -488,6 +488,43 @@ export type ResourcesMessages = {
     createReloadFailed: string;
     editReloadFailed: string;
   };
+  connections: {
+    title: string;
+    loading: string;
+    loadFailed: string;
+    unavailable: string;
+    service: string;
+    serviceLocked: string;
+    serviceOptions: Record<"openrouter" | "deepseek", string>;
+    key: string;
+    keyPlaceholder: string;
+    connect: string;
+    replaceKey: string;
+    disconnect: string;
+    keyRequired: string;
+    keyInvalid: string;
+    saved: string;
+    saveFailed: string;
+    saveNetwork: string;
+    disconnectFailed: string;
+    disconnectNetwork: string;
+    resourceTaken: string;
+    notBalance: string;
+    notFound: string;
+    balanceLocked: string;
+    notUpdated: string;
+    updatedAt: (when: string) => string;
+    lastAttemptAt: (when: string) => string;
+    keyHint: string;
+    services: Record<
+      "openrouter" | "deepseek",
+      { where: string; link: string; access: string }
+    >;
+    reasons: Record<
+      "unauthorized" | "unreachable" | "bad_response" | "key_error" | "resource_invalid" | "unknown",
+      string
+    >;
+  };
   connect: {
     networkUnavailable: string;
     sessionExpired: string;

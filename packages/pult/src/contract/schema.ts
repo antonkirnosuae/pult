@@ -37,6 +37,25 @@ export const resourcePaymentSchema = z.enum(["auto", "manual"]);
 export const resourceOwnershipSchema = z.enum(["own", "other"]);
 export const currencySchema = z.enum(["RUB", "USD", "EUR"]);
 
+/** Сервисы, баланс которых можно подключить по API (PULT-61). */
+export const connectionServiceSchema = z.enum(["openrouter", "deepseek"]);
+export type ConnectionService = z.infer<typeof connectionServiceSchema>;
+
+/**
+ * Код причины последнего опроса подключения. Текст для человека переводится
+ * на стороне интерфейса по коду, а не берётся из сохранённой русской строки.
+ */
+export const connectionPollReasonSchema = z.enum([
+  "ok",
+  "unauthorized",
+  "unreachable",
+  "bad_response",
+  "key_error",
+  "resource_invalid",
+  "unknown",
+]);
+export type ConnectionPollReason = z.infer<typeof connectionPollReasonSchema>;
+
 export const balanceSourceSchema = z.enum([
   "manual",
   "timeweb",

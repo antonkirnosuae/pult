@@ -31,7 +31,8 @@ export type Migration = {
  * версия 9 — индексы для чистки происшествий/тревог и выборки последних 200,
  * версия 10 — адрес вебхука, версия 11 — признак подписки на ИИ `is_ai`
  * (nullable: старые записи читаются как null), версия 12 — подключения сервисов
- * (ключ только шифртекстом).
+ * (ключ только шифртекстом), версия 13 — код причины последнего опроса
+ * подключения (текст для человека переводится по коду).
  * Новые миграции только дописываются в конец списка.
  */
 export const MIGRATIONS: readonly Migration[] = [
@@ -269,6 +270,12 @@ export const MIGRATIONS: readonly Migration[] = [
         polled_at TEXT,
         poll_result TEXT
       );
+    `,
+  },
+  {
+    version: 13,
+    sql: `
+      ALTER TABLE connections ADD COLUMN poll_reason TEXT;
     `,
   },
 ];

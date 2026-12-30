@@ -536,3 +536,8 @@ body{margin:0;background:var(--bg)}
 .colm .next .row .ki{position:absolute!important;left:12px;top:50%;transform:translateY(-50%);margin:0}
 .colm .next .row:not(.week) .nm{position:static}
 .colm .next .row .hit{z-index:0}.colm .next .row .bar{z-index:-1}
+
+.service-connection{border-top:1px solid var(--strip);padding-top:14px;margin-top:16px}
+.service-connection label{display:block;color:var(--mute);width:100%;margin-bottom:12px}
+.service-connection .conn-actions{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px}
+.service-connection a{color:var(--blue-ink)}

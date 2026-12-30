@@ -1,4 +1,9 @@
-import { withBalanceDue, type Currency, type Resource } from "../../contract/index.js";
+import {
+  withBalanceDue,
+  type ConnectionPollReason,
+  type Currency,
+  type Resource,
+} from "../../contract/index.js";
 import {
   listConnections,
   readConnectionKey,
@@ -21,7 +26,7 @@ import { parseTimewebFinances } from "./timeweb.js";
 export const LIMITS_POLL_INTERVAL_MS = 10 * 60 * 1000;
 export const MAX_LIMITS_RESPONSE_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
-const CONNECTION_POLL_OK = "ok";
+const CONNECTION_POLL_OK: ConnectionPollReason = "ok";
 
 export type LimitsSourceState = "disabled" | "ok" | "error";
 
@@ -69,6 +74,17 @@ function intervalFromEnv(env: NodeJS.ProcessEnv): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : LIMITS_POLL_INTERVAL_MS;
 }
 
+/** Сбой опроса с кодом причины для интерфейса и текстом для журнала. */
+class PollFailure extends Error {
+  readonly reason: ConnectionPollReason;
+
+  constructor(reason: ConnectionPollReason, message: string) {
+    super(message);
+    this.name = "PollFailure";
+    this.reason = reason;
+  }
+}
+
 function isAbortError(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -89,6 +105,12 @@ function httpStatusReason(status: number): string {
   return `HTTP ${status}`;
 }
 
+function httpStatusFailure(status: number): PollFailure {
+  const reason: ConnectionPollReason =
+    status === 401 || status === 403 ? "unauthorized" : "unreachable";
+  return new PollFailure(reason, httpStatusReason(status));
+}
+
 async function readBodyLimited(response: Response, maxBytes: number): Promise<string> {
   const declared = response.headers.get("content-length");
   if (declared !== null) {
@@ -99,13 +121,13 @@ async function readBodyLimited(response: Response, maxBytes: number): Promise<st
       } catch {
         // тело уже закрыто или недоступно
       }
-      throw new Error("ответ сервиса слишком большой");
+      throw new PollFailure("bad_response", "ответ сервиса слишком большой");
     }
   }
   if (response.body === null) {
     const text = await response.text();
     if (Buffer.byteLength(text, "utf8") > maxBytes) {
-      throw new Error("ответ сервиса слишком большой");
+      throw new PollFailure("bad_response", "ответ сервиса слишком большой");
     }
     return text;
   }
@@ -124,7 +146,7 @@ async function readBodyLimited(response: Response, maxBytes: number): Promise<st
         } catch {
           // поток уже закрыт
         }
-        throw new Error("ответ сервиса слишком большой");
+        throw new PollFailure("bad_response", "ответ сервиса слишком большой");
       }
       chunks.push(value);
     }
@@ -150,7 +172,7 @@ async function fetchJson(
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error("таймаут"));
+      reject(new PollFailure("unreachable", "таймаут"));
     }, timeoutMs);
     timer.unref?.();
   });
@@ -164,9 +186,13 @@ async function fetchJson(
         signal: controller.signal,
       });
     } catch (error) {
-      if (controller.signal.aborted || isAbortError(error)) throw new Error("таймаут");
-      if (isRedirectFailure(error)) throw new Error("переход на другой адрес запрещён");
-      throw new Error("ошибка сети");
+      if (controller.signal.aborted || isAbortError(error)) {
+        throw new PollFailure("unreachable", "таймаут");
+      }
+      if (isRedirectFailure(error)) {
+        throw new PollFailure("bad_response", "переход на другой адрес запрещён");
+      }
+      throw new PollFailure("unreachable", "ошибка сети");
     }
     if (
       response.type === "opaqueredirect" ||
@@ -174,23 +200,23 @@ async function fetchJson(
       (response.status >= 300 && response.status < 400) ||
       (response.url !== "" && response.url !== url)
     ) {
-      throw new Error("переход на другой адрес запрещён");
+      throw new PollFailure("bad_response", "переход на другой адрес запрещён");
     }
-    if (!response.ok) throw new Error(httpStatusReason(response.status));
+    if (!response.ok) throw httpStatusFailure(response.status);
     let text: string;
     try {
       text = await readBodyLimited(response, maxBytes);
     } catch (error) {
-      if (controller.signal.aborted || isAbortError(error)) throw new Error("таймаут");
-      if (error instanceof Error && error.message === "ответ сервиса слишком большой") {
-        throw error;
+      if (controller.signal.aborted || isAbortError(error)) {
+        throw new PollFailure("unreachable", "таймаут");
       }
-      throw new Error("непонятный ответ сервиса");
+      if (error instanceof PollFailure) throw error;
+      throw new PollFailure("bad_response", "непонятный ответ сервиса");
     }
     try {
       return JSON.parse(text) as unknown;
     } catch {
-      throw new Error("непонятный ответ сервиса");
+      throw new PollFailure("bad_response", "непонятный ответ сервиса");
     }
   })();
   try {
@@ -230,12 +256,15 @@ function errorReason(error: unknown, secret?: string): string {
   return reason.trim() === "" ? "неизвестная ошибка" : reason;
 }
 
-function parseConnectionBalance(service: ServiceId, body: unknown): number {
+function parseConnectionBalance(
+  service: ServiceId,
+  body: unknown,
+): { amount: number; currency: Currency } {
   switch (service) {
     case "openrouter":
-      return parseOpenRouterCredits(body).amount;
+      return parseOpenRouterCredits(body);
     case "deepseek":
-      return parseDeepSeekBalance(body).amount;
+      return parseDeepSeekBalance(body);
     default: {
       const unknownService: never = service;
       throw new Error(`неизвестный сервис: ${String(unknownService)}`);
@@ -243,14 +272,22 @@ function parseConnectionBalance(service: ServiceId, body: unknown): number {
   }
 }
 
+function failureReason(error: unknown): ConnectionPollReason {
+  if (error instanceof PollFailure) return error.reason;
+  if (error instanceof Error && error.name === "AbortError") return "unreachable";
+  // Ошибка разбора ответа: сервис ответил, но ответ не распознан.
+  return "bad_response";
+}
+
 function markConnection(
   db: PultDb,
   service: ServiceId,
   polledAt: string,
+  pollReason: ConnectionPollReason,
   pollResult: string,
 ): void {
   try {
-    recordConnectionPoll(db, service, { polledAt, pollResult });
+    recordConnectionPoll(db, service, { polledAt, pollResult, pollReason });
   } catch {
     // Пространство могло закрыться или база недоступна — остальные подключения
     // всё равно должны опроситься.
@@ -363,42 +400,48 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
   ): Promise<void> {
     const service = connection.service;
     const polledAt = nowDate.toISOString();
-    const fail = (reason: string): void => {
-      markConnection(db, service, polledAt, reason);
+    const fail = (pollReason: ConnectionPollReason, reason: string): void => {
+      markConnection(db, service, polledAt, pollReason, reason);
       logger.warn(`${prefix}${service}: ${reason}; прежний остаток остаётся`);
     };
 
     // До запроса: ресурс могли перевести в server, а подключение осталось.
     const before = getResource(db, connection.resourceId);
     if (!before) {
-      fail("ресурс не найден");
+      fail("resource_invalid", "ресурс не найден");
       return;
     }
     if (before.kind !== "balance") {
-      fail("ресурс больше не является балансом");
+      fail("resource_invalid", "ресурс больше не является балансом");
       return;
     }
     if (secretsKey === null) {
-      fail("не удалось расшифровать ключ: главный ключ не задан");
+      fail("key_error", "не удалось расшифровать ключ: главный ключ не задан");
       return;
     }
     const key = readConnectionKey(db, secretsKey, spaceId, service);
     if (key === null) {
-      fail("не удалось расшифровать ключ: главный ключ изменён или отсутствует");
+      fail("key_error", "не удалось расшифровать ключ: главный ключ изменён или отсутствует");
       return;
     }
 
-    let amount: number;
+    let body: unknown;
     try {
-      const body = await fetchJson(
+      body = await fetchJson(
         fetchImpl,
         balanceUrlFor(service),
         { accept: "application/json", authorization: `Bearer ${key}` },
         timeoutMs,
       );
-      amount = parseConnectionBalance(service, body);
     } catch (error) {
-      fail(errorReason(error, key));
+      fail(failureReason(error), errorReason(error, key));
+      return;
+    }
+    let parsed: { amount: number; currency: Currency };
+    try {
+      parsed = parseConnectionBalance(service, body);
+    } catch (error) {
+      fail("bad_response", errorReason(error, key));
       return;
     }
 
@@ -409,22 +452,24 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         const current = getResource(db, connection.resourceId);
         if (!current) {
           const reason = "ресурс не найден";
-          markConnection(db, service, polledAt, reason);
+          markConnection(db, service, polledAt, "resource_invalid", reason);
           return reason;
         }
         if (current.kind !== "balance") {
           const reason = "ресурс больше не является балансом";
-          markConnection(db, service, polledAt, reason);
+          markConnection(db, service, polledAt, "resource_invalid", reason);
           return reason;
         }
+        // Расход в прежней валюте нельзя считать в валюте сервиса: при смене
+        // валюты сбрасываем его, иначе срок баланса считается неверно.
+        const currencyChanged = current.currency !== parsed.currency;
         const next = withBalanceDue(
           {
             ...current,
-            currency: "USD",
+            currency: parsed.currency,
             balance: {
-              amount,
-              dailySpend:
-                current.currency === "USD" ? (current.balance?.dailySpend ?? null) : null,
+              amount: parsed.amount,
+              dailySpend: currencyChanged ? null : current.balance?.dailySpend ?? null,
               recordedAt: polledAt,
               source: service,
             },
@@ -432,14 +477,14 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           nowDate,
         );
         upsertResource(db, next, nowDate);
-        markConnection(db, service, polledAt, CONNECTION_POLL_OK);
+        markConnection(db, service, polledAt, CONNECTION_POLL_OK, CONNECTION_POLL_OK);
         return null;
       });
       if (skipReason !== null) {
         logger.warn(`${prefix}${service}: ${skipReason}; прежний остаток остаётся`);
       }
     } catch (error) {
-      fail(errorReason(error, key));
+      fail("unknown", errorReason(error, key));
     }
   }
 
