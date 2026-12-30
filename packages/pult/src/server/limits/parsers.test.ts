@@ -3,7 +3,10 @@ import { parseTeamClaudeQuota, TEAMCLAUDE_WINDOWS } from "./teamclaude.js";
 import { parseTimewebFinances } from "./timeweb.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
+import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import {
+  RECORDED_DEEPGRAM_BALANCES,
+  RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
   RECORDED_OPENROUTER,
   RECORDED_TEAMCLAUDE,
@@ -166,6 +169,47 @@ describe("server/limits: записанные ответы", () => {
       { balance_infos: [{ currency: "USD", total_balance: "-1" }] },
     ]) {
       expect(() => parseDeepSeekBalance(bad)).toThrow(/DeepSeek/);
+    }
+  });
+
+  it("Deepgram: проекты только буквы/цифры/дефис, пустой список — ошибка", () => {
+    expect(parseDeepgramProjects(RECORDED_DEEPGRAM_PROJECTS)).toEqual([
+      "project-1",
+      "project-2",
+    ]);
+    for (const bad of [
+      {},
+      { projects: [] },
+      { projects: [{ project_id: "../other" }] },
+      { projects: [{ project_id: "a/b" }] },
+      { projects: [{ project_id: "a?b" }] },
+      { projects: [{ project_id: "" }] },
+      { projects: [{ project_id: 42 }] },
+    ]) {
+      expect(() => parseDeepgramProjects(bad)).toThrow(/Deepgram/);
+    }
+  });
+
+  it("Deepgram: остаток — сумма amount в USD, чужие единицы и пустой список — ошибка", () => {
+    expect(parseDeepgramBalances(RECORDED_DEEPGRAM_BALANCES)).toEqual({
+      amount: 3.75,
+      currency: "USD",
+    });
+    expect(
+      parseDeepgramBalances({ balances: [{ amount: "1.25", units: "USD" }] }),
+    ).toEqual({ amount: 1.25, currency: "USD" });
+    for (const bad of [
+      {},
+      { balances: [] },
+      { balances: [{ amount: 1.5, units: "eur" }] },
+      { balances: [{ amount: 1.5, units: "usd" }, { amount: 1, units: "eur" }] },
+      { balances: [{ amount: "bad", units: "usd" }] },
+      { balances: [{ amount: true, units: "usd" }] },
+      { balances: [{ amount: -1, units: "usd" }] },
+      { balances: [{ units: "usd" }] },
+      { balances: [null] },
+    ]) {
+      expect(() => parseDeepgramBalances(bad)).toThrow(/Deepgram/);
     }
   });
 });

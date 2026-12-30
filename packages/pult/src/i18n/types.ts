@@ -495,7 +495,7 @@ export type ResourcesMessages = {
     unavailable: string;
     service: string;
     serviceLocked: string;
-    serviceOptions: Record<"openrouter" | "deepseek" | "timeweb", string>;
+    serviceOptions: Record<"openrouter" | "deepseek" | "timeweb" | "deepgram", string>;
     key: string;
     keyPlaceholder: string;
     connect: string;
@@ -520,7 +520,7 @@ export type ResourcesMessages = {
     lastAttemptAt: (when: string) => string;
     keyHint: string;
     services: Record<
-      "openrouter" | "deepseek" | "timeweb",
+      "openrouter" | "deepseek" | "timeweb" | "deepgram",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

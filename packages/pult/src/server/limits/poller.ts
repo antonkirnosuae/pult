@@ -15,10 +15,11 @@ import {
 import { withTransaction, type PultDb } from "../db.js";
 import type { HubDb } from "../hub.js";
 import { getResource, listResources, upsertResource } from "../resources.repo.js";
-import { balanceUrlFor, type ServiceId } from "../services.js";
+import { SERVICES, balanceUrlFor, isServiceEnabled, type ServiceId } from "../services.js";
 import { openSpaceTargets } from "../space-jobs.js";
 import type { Spaces } from "../spaces.js";
 import { deleteModelLimitsExcept, upsertModelLimit } from "../telemetry.repo.js";
+import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
 import { readLimitsEnv, type LimitsEnv, type TeamClaudeEnv, type TimewebEnv } from "./env.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
@@ -266,32 +267,6 @@ type ParsedConnectionBalance = {
   dailySpend?: number;
 };
 
-function parseConnectionBalance(
-  service: ServiceId,
-  body: unknown,
-): ParsedConnectionBalance {
-  switch (service) {
-    case "openrouter":
-      return parseOpenRouterCredits(body);
-    case "deepseek":
-      return parseDeepSeekBalance(body);
-    case "timeweb": {
-      const parsed = parseTimewebFinances(body);
-      return {
-        amount: parsed.balance,
-        currency: asCurrency(parsed.currency),
-        // null — платы в ответе нет: опрос по личному ключу сохранит прежний
-        // расход, а настоящий ноль из ответа останется нулём.
-        ...(parsed.dailySpend === null ? {} : { dailySpend: parsed.dailySpend }),
-      };
-    }
-    default: {
-      const unknownService: never = service;
-      throw new Error(`неизвестный сервис: ${String(unknownService)}`);
-    }
-  }
-}
-
 function failureReason(error: unknown): ConnectionPollReason {
   if (error instanceof PollFailure) return error.reason;
   if (error instanceof Error && error.name === "AbortError") return "unreachable";
@@ -349,6 +324,77 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
   const secretsKey = options.secretsKey ?? null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight: Promise<LimitsPollResult> | null = null;
+
+  async function fetchConnectionBalance(
+    service: ServiceId,
+    key: string,
+  ): Promise<ParsedConnectionBalance> {
+    switch (service) {
+      case "openrouter":
+        return parseOpenRouterCredits(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("openrouter"),
+            { accept: "application/json", authorization: `Bearer ${key}` },
+            timeoutMs,
+          ),
+        );
+      case "deepseek":
+        return parseDeepSeekBalance(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("deepseek"),
+            { accept: "application/json", authorization: `Bearer ${key}` },
+            timeoutMs,
+          ),
+        );
+      case "timeweb": {
+        const parsed = parseTimewebFinances(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("timeweb"),
+            { accept: "application/json", authorization: `Bearer ${key}` },
+            timeoutMs,
+          ),
+        );
+        return {
+          amount: parsed.balance,
+          currency: asCurrency(parsed.currency),
+          // null — платы в ответе нет: опрос по личному ключу сохранит прежний
+          // расход, а настоящий ноль из ответа останется нулём.
+          ...(parsed.dailySpend === null ? {} : { dailySpend: parsed.dailySpend }),
+        };
+      }
+      case "deepgram": {
+        const headers = { accept: "application/json", authorization: `Token ${key}` };
+        const projects = parseDeepgramProjects(
+          await fetchJson(
+            fetchImpl,
+            `${SERVICES.deepgram.baseUrl}/v1/projects`,
+            headers,
+            timeoutMs,
+          ),
+        );
+        let amount = 0;
+        for (const projectId of projects) {
+          const balance = parseDeepgramBalances(
+            await fetchJson(
+              fetchImpl,
+              `${SERVICES.deepgram.baseUrl}/v1/projects/${projectId}/balances`,
+              headers,
+              timeoutMs,
+            ),
+          );
+          amount += balance.amount;
+        }
+        return { amount, currency: "USD" };
+      }
+      default: {
+        const unknownService: never = service;
+        throw new Error(`неизвестный сервис: ${String(unknownService)}`);
+      }
+    }
+  }
 
   async function pollTeamClaude(
     db: PultDb,
@@ -478,23 +524,11 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       return;
     }
 
-    let body: unknown;
-    try {
-      body = await fetchJson(
-        fetchImpl,
-        balanceUrlFor(service),
-        { accept: "application/json", authorization: `Bearer ${key}` },
-        timeoutMs,
-      );
-    } catch (error) {
-      fail(failureReason(error), errorReason(error, key));
-      return;
-    }
     let parsed: ParsedConnectionBalance;
     try {
-      parsed = parseConnectionBalance(service, body);
+      parsed = await fetchConnectionBalance(service, key);
     } catch (error) {
-      fail("bad_response", errorReason(error, key));
+      fail(failureReason(error), errorReason(error, key));
       return;
     }
 
@@ -589,7 +623,9 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
   ): Promise<void> {
     let connections: ConnectionView[];
     try {
-      connections = listConnections(db);
+      connections = listConnections(db).filter((connection) =>
+        isServiceEnabled(connection.service),
+      );
     } catch (error) {
       logger.warn(`${prefix}${errorReason(error)}; подключения не прочитаны`);
       return;

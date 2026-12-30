@@ -286,6 +286,7 @@ export const enResources: ResourcesMessages = {
       openrouter: "OpenRouter",
       deepseek: "DeepSeek",
       timeweb: "Timeweb Cloud",
+      deepgram: "Deepgram",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -334,6 +335,12 @@ export const enResources: ResourcesMessages = {
         link: "Open Timeweb Cloud tokens",
         access:
           "If the service does not provide a read-only token, the token may grant full access to the account. Create a separate token and never share it.",
+      },
+      deepgram: {
+        where: "Create the key in the Deepgram console: Settings → API Keys.",
+        link: "Open Deepgram keys",
+        access:
+          "The key needs billing read access (billing:read, the Admin role): the Member role cannot read the balance. Create a separate key with an expiry and never share it.",
       },
     },
     reasons: {

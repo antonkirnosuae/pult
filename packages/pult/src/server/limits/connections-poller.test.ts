@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resourceSchema, type Resource } from "../../contract/index.js";
+import {
+  connectionServiceEnabled,
+  resourceSchema,
+  type ConnectionService,
+  type Resource,
+} from "../../contract/index.js";
 import { deleteConnection, listConnections, saveConnection } from "../connections.repo.js";
 import { openDb, type PultDb } from "../db.js";
 import {
@@ -16,7 +21,12 @@ import {
 import { getResource, upsertResource } from "../resources.repo.js";
 import { parseMasterKey, seal } from "../sealed-box.js";
 import { Spaces } from "../spaces.js";
-import { RECORDED_DEEPSEEK, RECORDED_OPENROUTER } from "./fixtures.js";
+import {
+  RECORDED_DEEPGRAM_BALANCES,
+  RECORDED_DEEPGRAM_PROJECTS,
+  RECORDED_DEEPSEEK,
+  RECORDED_OPENROUTER,
+} from "./fixtures.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
 
 const OWNER = "owner-sub";
@@ -93,7 +103,20 @@ function balanceResource(
   });
 }
 
-type TestService = "openrouter" | "deepseek" | "timeweb";
+type TestService = ConnectionService;
+
+async function withServiceEnabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = true;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
+}
 
 function connect(
   world: World,
@@ -1122,6 +1145,151 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       dailySpend: 1,
       recordedAt,
       source: "manual",
+    });
+  });
+
+  it("Deepgram выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, balanceResource("owner-dg", "Deepgram"));
+    connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", randomKey());
+    const fetchMock = vi.fn(async () => jsonResponse({}));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(connectionServiceEnabled.deepgram).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getResource(world.ownerDb, "owner-dg")?.balance).toBeUndefined();
+    expect(connectionOf(world, world.ownerDb, "deepgram")).toMatchObject({
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+  });
+
+  it("Deepgram включён флагом: проекты и балансы по Token, остаток — сумма, единицы только USD", async () => {
+    await withServiceEnabled("deepgram", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-dg", "Deepgram"));
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", key);
+      const seen: Array<{
+        url: string;
+        authorization: string | null;
+        redirect: RequestRedirect | undefined;
+      }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const authorization = new Headers(init?.headers).get("authorization");
+        seen.push({ url, authorization, redirect: init?.redirect });
+        if (url === "https://api.deepgram.com/v1/projects") {
+          return jsonResponse(RECORDED_DEEPGRAM_PROJECTS);
+        }
+        if (url === "https://api.deepgram.com/v1/projects/project-1/balances") {
+          return jsonResponse(RECORDED_DEEPGRAM_BALANCES);
+        }
+        if (url === "https://api.deepgram.com/v1/projects/project-2/balances") {
+          return jsonResponse({ balances: [{ amount: 1, units: "usd" }] });
+        }
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(seen).toEqual([
+        {
+          url: "https://api.deepgram.com/v1/projects",
+          authorization: `Token ${key}`,
+          redirect: "error",
+        },
+        {
+          url: "https://api.deepgram.com/v1/projects/project-1/balances",
+          authorization: `Token ${key}`,
+          redirect: "error",
+        },
+        {
+          url: "https://api.deepgram.com/v1/projects/project-2/balances",
+          authorization: `Token ${key}`,
+          redirect: "error",
+        },
+      ]);
+      expect(getResource(world.ownerDb, "owner-dg")?.currency).toBe("USD");
+      expect(getResource(world.ownerDb, "owner-dg")?.balance).toEqual({
+        amount: 4.75,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "deepgram",
+      });
+      expect(connectionOf(world, world.ownerDb, "deepgram")).toMatchObject({
+        polledAt: NOW.toISOString(),
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  it("Deepgram: ошибка ключа (401) сохраняет прошлый остаток, причина unauthorized, ключа нет в журнале", async () => {
+    await withServiceEnabled("deepgram", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-dg", "Deepgram", { currency: "USD", balance: previous }),
+      );
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", key);
+      const fetchMock = vi.fn(async () =>
+        jsonResponse({ error: `denied ${key} body-secret-marker` }, 401),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-dg")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "deepgram");
+      expect(failed?.pollReason).toBe("unauthorized");
+      expect(failed?.pollResult).toContain("401");
+      expect(failed?.pollResult).not.toContain(key);
+      expect(failed?.pollResult).not.toContain("body-secret-marker");
+      const log = logText(warn);
+      expect(log).toContain("401");
+      expect(log).not.toContain(key);
+      expect(log).not.toContain("body-secret-marker");
+    });
+  });
+
+  it("Deepgram: ответ без balances — ошибка bad_response, прошлый остаток остаётся", async () => {
+    await withServiceEnabled("deepgram", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-dg", "Deepgram", { currency: "USD", balance: previous }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "deepgram", "owner-dg", randomKey());
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "https://api.deepgram.com/v1/projects") {
+          return jsonResponse({ projects: [{ project_id: "project-1" }] });
+        }
+        return jsonResponse({});
+      });
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-dg")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "deepgram");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollResult).toContain("Deepgram");
     });
   });
 

@@ -15,6 +15,11 @@ export { parseTimewebFinances, type ParsedTimewebFinances } from "./timeweb.js";
 export { parseOpenRouterCredits, type ParsedOpenRouterCredits } from "./openrouter.js";
 export { parseDeepSeekBalance, type ParsedDeepSeekBalance } from "./deepseek.js";
 export {
+  parseDeepgramBalances,
+  parseDeepgramProjects,
+  type ParsedDeepgramBalance,
+} from "./deepgram.js";
+export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,
   type LimitsPollResult,

@@ -3,7 +3,7 @@
  * человек их не вводит и не меняет, иначе доступ можно было бы увести на чужой
  * сервер.
  */
-import type { ConnectionService } from "../contract/schema.js";
+import { connectionServiceEnabled, type ConnectionService } from "../contract/schema.js";
 
 export const SERVICES = {
   openrouter: {
@@ -18,12 +18,25 @@ export const SERVICES = {
     baseUrl: "https://api.timeweb.cloud",
     balanceUrl: "https://api.timeweb.cloud/api/v1/account/finances",
   },
+  deepgram: {
+    baseUrl: "https://api.deepgram.com",
+    balanceUrl: "https://api.deepgram.com/v1/projects",
+  },
 } as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
 export type ServiceId = ConnectionService;
 
+/** Включён ли сервис: выключенный не принимает API и не опрашивается. */
+export function isServiceEnabled(service: ServiceId): boolean {
+  return connectionServiceEnabled[service];
+}
+
+/** Сервис для API: только известный и включённый. */
 export function isServiceId(value: string): value is ServiceId {
-  return Object.hasOwn(SERVICES, value);
+  return (
+    Object.hasOwn(SERVICES, value) &&
+    connectionServiceEnabled[value as ServiceId]
+  );
 }
 
 /** Адрес баланса берётся только из зашитой таблицы, не из данных человека. */

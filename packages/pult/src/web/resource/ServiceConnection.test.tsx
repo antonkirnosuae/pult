@@ -217,6 +217,29 @@ describe("подключение сервиса к балансу", () => {
     expect((screen.getByLabelText("Баланс: расход в день") as HTMLInputElement).disabled).toBe(false);
   });
 
+  it("выключенный сервис не предлагается в карточке", async () => {
+    const state = balanceState();
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections") {
+        return response(200, { available: true, connections: [] });
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    const select = (await screen.findByRole("combobox", {
+      name: "Сервис",
+    })) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      "openrouter",
+      "deepseek",
+      "timeweb",
+    ]);
+    expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+      "Deepgram",
+    );
+  });
+
   it("при подключённом сервисе расход вводится и сохраняется, источник и время остатка не меняются", async () => {
     const recordedAt = "2026-11-18T06:00:00.000Z";
     const state = balanceState({

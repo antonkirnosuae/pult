@@ -516,6 +516,26 @@ describe("server/connections: хранилище ключей сервисов",
     expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
   });
 
+  it("выключенный сервис нельзя подключить через API и он не появляется в списке", async () => {
+    const t = await setup();
+    const key = randomKey();
+    for (const method of ["PUT", "DELETE"] as const) {
+      const response = await t.call(
+        OWNER,
+        method,
+        "/api/connections/deepgram",
+        method === "PUT" ? { resourceId: "owner-balance", key } : undefined,
+      );
+      expect(response.statusCode).toBe(404);
+      expect(response.body).not.toContain(key);
+    }
+    expect((await t.call(OWNER, "GET", "/api/connections")).json()).toEqual({
+      available: true,
+      connections: [],
+    });
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepgram")).toBeNull();
+  });
+
   it("ключ не попадает в журнал и в ответ при сбое записи", async () => {
     const t = await setup();
     const key = randomKey();
