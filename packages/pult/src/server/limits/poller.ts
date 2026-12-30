@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  ANYMODEL_DEFAULT_RATE,
   connectionServiceSupportsKind,
   fitsPaymentDay,
   withBalanceDue,
@@ -28,6 +29,7 @@ import {
 import { openSpaceTargets } from "../space-jobs.js";
 import type { Spaces } from "../spaces.js";
 import { deleteModelLimitsExcept, upsertModelLimit } from "../telemetry.repo.js";
+import { parseAnymodelBalance } from "./anymodel.js";
 import { parseApifyPaidUntil } from "./apify.js";
 import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
@@ -407,6 +409,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
     service: ServiceId,
     key: string,
     resourceKind: Resource["kind"],
+    rate?: number,
   ): Promise<ParsedConnectionBalance> {
     switch (service) {
       case "openrouter":
@@ -556,6 +559,16 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           ),
         };
       }
+      case "anymodel":
+        return parseAnymodelBalance(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("anymodel"),
+            { accept: "application/json", authorization: `Bearer ${key}` },
+            timeoutMs,
+          ),
+          rate ?? ANYMODEL_DEFAULT_RATE,
+        );
       default: {
         const unknownService: never = service;
         throw new Error(`неизвестный сервис: ${String(unknownService)}`);
@@ -695,7 +708,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
 
     let parsed: ParsedConnectionBalance;
     try {
-      parsed = await fetchConnectionBalance(service, key, before.kind);
+      parsed = await fetchConnectionBalance(service, key, before.kind, connection.rate);
     } catch (error) {
       fail(failureReason(error), errorReason(error, key));
       return;
@@ -709,9 +722,10 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         if (
           !currentIdentity ||
           currentIdentity.resourceId !== identity.resourceId ||
-          currentIdentity.secret !== identity.secret
+          currentIdentity.secret !== identity.secret ||
+          currentIdentity.rate !== identity.rate
         ) {
-          // Подключение отключили, заменили ключ или перенесли — молча
+          // Подключение отключили, заменили ключ, курс или перенесли — молча
           // пропускаем устаревший результат.
           return null;
         }

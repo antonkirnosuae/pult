@@ -2,7 +2,7 @@
 // Панель только читает состояние и показывает то, что есть; отсутствующий
 // показатель не превращается в ноль и не занимает строку.
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import type { Check, Locale } from "../../contract/index";
+import { ANYMODEL_DEFAULT_RATE, type Check, type Locale } from "../../contract/index";
 import { dictionaries } from "../../i18n/index";
 import { useLocale, useT } from "../i18n";
 import { Icon } from "../icons";
@@ -11,6 +11,7 @@ import { usePanelsOptional, type PanelOpenOptions, type PanelSpec } from "../pan
 import {
   deriveResourceView,
   formatDuration,
+  formatMoney,
   incidentHistoryTitle,
   needsServerConnect,
   payVerb,
@@ -191,6 +192,7 @@ export function ResourcePanelContent({
   const [removed, setRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [connectedService, setConnectedService] = useState<string | null>(null);
+  const [connectedRate, setConnectedRate] = useState<number | null>(null);
   const [connectionsReloadKey, setConnectionsReloadKey] = useState(0);
   const panels = usePanelsOptional();
   const panelCount = panels?.stack.length ?? 0;
@@ -237,6 +239,7 @@ export function ResourcePanelContent({
   useEffect(() => {
     if (panelResourceKind !== "balance") {
       setConnectedService(null);
+      setConnectedRate(null);
       return;
     }
     let cancelled = false;
@@ -253,13 +256,24 @@ export function ResourcePanelContent({
         const list = (payload as { connections?: unknown }).connections;
         if (!Array.isArray(list)) return;
         const own = list.find(
-          (item): item is { resourceId: string; service: string } =>
+          (item): item is { resourceId: string; service: string; rate?: unknown } =>
             Boolean(item) &&
             typeof item === "object" &&
             (item as { resourceId?: unknown }).resourceId === resourceId &&
             typeof (item as { service?: unknown }).service === "string",
         );
-        setConnectedService(own?.service ?? null);
+        const service = own?.service ?? null;
+        setConnectedService(service);
+        if (service === "anymodel") {
+          const raw = own?.rate;
+          setConnectedRate(
+            typeof raw === "number" && Number.isFinite(raw) && raw > 0
+              ? raw
+              : ANYMODEL_DEFAULT_RATE,
+          );
+        } else {
+          setConnectedRate(null);
+        }
       } catch {
         // Список подключений недоступен — оставляем прежнее действие.
       }
@@ -498,6 +512,12 @@ export function ResourcePanelContent({
       {messages.consoleMissing}
     </p>
   );
+  const balanceConversionNote =
+    resource.kind === "balance" &&
+    connectedService === "anymodel" &&
+    connectedRate !== null
+      ? messages.connections.anymodelNote(formatMoney(connectedRate, "USD", locale))
+      : null;
 
   const loadSection = view.metrics.length > 0 ? (
     <section>
@@ -579,6 +599,11 @@ export function ResourcePanelContent({
             {dueLeft ? <span>{dueLeft}</span> : null}
             {view.priceText ? <span>{view.priceText}</span> : null}
           </p>
+          {balanceConversionNote ? (
+            <p className="note" role="note">
+              {balanceConversionNote}
+            </p>
+          ) : null}
           {view.dueLate ? null : <i className="run" />}
           <div className="btns">
             {cabinet}
@@ -639,6 +664,11 @@ export function ResourcePanelContent({
           {view.priceText ? (
             <p>
               <span>{view.priceText}</span>
+            </p>
+          ) : null}
+          {balanceConversionNote ? (
+            <p className="note" role="note">
+              {balanceConversionNote}
             </p>
           ) : null}
           <div className="btns">

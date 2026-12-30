@@ -3,6 +3,7 @@
  * шифртекстом; в представлении для API его нет.
  */
 import {
+  ANYMODEL_DEFAULT_RATE,
   connectionServiceSupportsKind,
   type ConnectionPollReason,
 } from "../contract/schema.js";
@@ -19,6 +20,8 @@ export type ConnectionView = {
   pollResult: string | null;
   /** Код причины последнего опроса; null — старые записи и ещё не опрашивали. */
   pollReason: ConnectionPollReason | null;
+  /** Курс AnyModel: долларов за 1 млн токенов; у остальных сервисов поля нет. */
+  rate?: number;
 };
 
 type ConnectionRow = {
@@ -28,9 +31,10 @@ type ConnectionRow = {
   polled_at: string | null;
   poll_result: string | null;
   poll_reason: string | null;
+  rate: number | null;
 };
 
-const VIEW_COLUMNS = "service, resource_id, updated_at, polled_at, poll_result, poll_reason";
+const VIEW_COLUMNS = "service, resource_id, updated_at, polled_at, poll_result, poll_reason, rate";
 
 function toView(row: ConnectionRow): ConnectionView {
   return {
@@ -40,7 +44,16 @@ function toView(row: ConnectionRow): ConnectionView {
     polledAt: row.polled_at,
     pollResult: row.poll_result,
     pollReason: row.poll_reason as ConnectionPollReason | null,
+    ...(row.service === "anymodel"
+      ? { rate: row.rate ?? ANYMODEL_DEFAULT_RATE }
+      : {}),
   };
+}
+
+function assertValidRate(rate: number | undefined): void {
+  if (rate !== undefined && (!Number.isFinite(rate) || rate <= 0)) {
+    throw new RangeError("курс должен быть положительным конечным числом");
+  }
 }
 
 export function listConnections(db: PultDb): ConnectionView[] {
@@ -63,11 +76,14 @@ export function saveConnection(
     resourceId: string;
     key: string;
     now: Date;
+    /** Курс AnyModel; у остальных сервисов не используется. */
+    rate?: number;
   },
 ): ConnectionView | "resource_taken" | "service_taken" {
+  assertValidRate(input.rate);
   const existingService = db.raw
-    .prepare("SELECT resource_id FROM connections WHERE service = ?")
-    .get(input.service) as { resource_id: string } | undefined;
+    .prepare("SELECT resource_id, rate FROM connections WHERE service = ?")
+    .get(input.service) as { resource_id: string; rate: number | null } | undefined;
   if (existingService && existingService.resource_id !== input.resourceId) {
     // Сервис уже занят другим живым балансом: молча забирать его нельзя.
     // Если прежний ресурс удалён (или запись осталась от удалённого), перенос
@@ -91,20 +107,47 @@ export function saveConnection(
     { spaceId: input.spaceId, service: input.service },
     input.key,
   );
+  const rate =
+    input.service === "anymodel"
+      ? (input.rate ?? existingService?.rate ?? ANYMODEL_DEFAULT_RATE)
+      : null;
   const row = db.raw
     .prepare(
-      `INSERT INTO connections (service, resource_id, secret, updated_at) VALUES (?, ?, ?, ?)
+      `INSERT INTO connections (service, resource_id, secret, updated_at, rate) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(service) DO UPDATE SET
          resource_id = excluded.resource_id,
          secret = excluded.secret,
          updated_at = excluded.updated_at,
          polled_at = NULL,
          poll_result = NULL,
-         poll_reason = NULL
+         poll_reason = NULL,
+         rate = excluded.rate
        RETURNING ${VIEW_COLUMNS}`,
     )
-    .get(input.service, input.resourceId, sealed, input.now.toISOString()) as ConnectionRow;
+    .get(input.service, input.resourceId, sealed, input.now.toISOString(), rate) as ConnectionRow;
   return toView(row);
+}
+
+/**
+ * Сменить курс AnyModel, не трогая ключ и итог опроса. Обновляется только
+ * подключение этого же ресурса; null — такого подключения нет.
+ */
+export function updateConnectionRate(
+  db: PultDb,
+  service: ServiceId,
+  resourceId: string,
+  rate: number,
+  now: Date,
+): ConnectionView | null {
+  assertValidRate(rate);
+  const row = db.raw
+    .prepare(
+      `UPDATE connections SET rate = ?, updated_at = ?
+       WHERE service = ? AND resource_id = ?
+       RETURNING ${VIEW_COLUMNS}`,
+    )
+    .get(rate, now.toISOString(), service, resourceId) as ConnectionRow | undefined;
+  return row ? toView(row) : null;
 }
 
 /** Сервис, подключённый к ресурсу; null — подключения включённого сервиса нет. */
@@ -137,6 +180,8 @@ export type ConnectionIdentity = {
   resourceId: string;
   /** Шифртекст ключа: по нему видно, что ключ не заменили во время опроса. */
   secret: string;
+  /** Курс AnyModel: по нему видно, что курс не сменили во время опроса. */
+  rate: number | null;
 };
 
 /** Текущее подключение сервиса для сверки перед записью результата опроса. */
@@ -145,9 +190,13 @@ export function readConnectionIdentity(
   service: ServiceId,
 ): ConnectionIdentity | null {
   const row = db.raw
-    .prepare("SELECT resource_id, secret FROM connections WHERE service = ?")
-    .get(service) as { resource_id: string; secret: string } | undefined;
-  return row ? { resourceId: row.resource_id, secret: row.secret } : null;
+    .prepare("SELECT resource_id, secret, rate FROM connections WHERE service = ?")
+    .get(service) as
+    | { resource_id: string; secret: string; rate: number | null }
+    | undefined;
+  return row
+    ? { resourceId: row.resource_id, secret: row.secret, rate: row.rate }
+    : null;
 }
 
 /**
@@ -169,7 +218,7 @@ export function recordConnectionPoll(
   if (input.expected) {
     const result = db.raw
       .prepare(
-        "UPDATE connections SET polled_at = ?, poll_result = ?, poll_reason = ? WHERE service = ? AND resource_id = ? AND secret = ?",
+        "UPDATE connections SET polled_at = ?, poll_result = ?, poll_reason = ? WHERE service = ? AND resource_id = ? AND secret = ? AND rate IS ?",
       )
       .run(
         input.polledAt,
@@ -178,6 +227,7 @@ export function recordConnectionPoll(
         service,
         input.expected.resourceId,
         input.expected.secret,
+        input.expected.rate,
       );
     return Number(result.changes) > 0;
   }

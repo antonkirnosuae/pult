@@ -296,6 +296,7 @@ export const enResources: ResourcesMessages = {
       dataimpulse: "DataImpulse",
       mobileproxy: "MobileProxy.Space",
       apify: "Apify",
+      anymodel: "AnyModel",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -320,6 +321,15 @@ export const enResources: ResourcesMessages = {
       "This service is already connected to another balance. Disconnect it in that balance's card.",
     notBalance: "Save the resource as a balance first.",
     notSupported: "This service does not update the subscription due date.",
+    notUsd: "AnyModel connects only to a USD balance.",
+    rate: "Rate, dollars per 1M tokens",
+    rateSave: "Save rate",
+    rateSaved: "Rate saved. The balance will be recalculated on the next poll.",
+    rateInvalid: "The rate must be a positive number.",
+    rateSaveFailed: "Could not save the rate. Please try again.",
+    rateSaveNetwork: "Could not save the rate: no connection.",
+    anymodelNote: (rate) =>
+      `The amount is converted from AnyModel tokens at ${rate} per 1M tokens.`,
     noServices: "No services are available for this resource kind.",
     notFound: "Resource not found — it may have already been deleted.",
     balanceLocked:
@@ -394,6 +404,12 @@ export const enResources: ResourcesMessages = {
         link: "Open Apify tokens",
         access:
           "Pult only reads the current billing period with the key. The key may grant access to the account — create a separate key and never share it.",
+      },
+      anymodel: {
+        where: "Create the key in the AnyModel dashboard.",
+        link: "Open the AnyModel dashboard",
+        access:
+          "Pult only reads the token balance with the key and converts it to dollars at the rate. The key may grant access to the account — create a separate key and never share it.",
       },
     },
     reasons: {

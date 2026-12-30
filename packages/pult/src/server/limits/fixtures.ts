@@ -168,6 +168,14 @@ export const RECORDED_MOBILPROXY_PROXY = {
   ],
 };
 
+// AnyModel: GET /v1/balance (выдуманные токены и лишние поля-маркеры).
+export const RECORDED_ANYMODEL = {
+  balance: 2_000_000,
+  unlimited: false,
+  plan: "anymodel-extra-marker",
+  email: "anymodel-secret-marker",
+};
+
 // Apify: GET /v2/users/me/limits (выдуманный период и лишние поля-маркеры).
 export const RECORDED_APIFY_LIMITS = {
   data: {

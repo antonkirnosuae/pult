@@ -2719,3 +2719,67 @@ describe("карточка долларового баланса: ключ сб�
     }
   });
 });
+
+describe("карточка баланса AnyModel: пометка о пересчёте с курсом", () => {
+  it("показывает пересчёт из токенов с курсом на ru и en", async () => {
+    const base = fixture();
+    const state = fixture({
+      resources: [
+        {
+          ...base.resources[0]!,
+          id: "firstvds-main",
+          kind: "balance",
+          name: "AnyModel",
+          price: null,
+          currency: "USD",
+          period: null,
+          paidUntil: null,
+          balance: {
+            amount: 0.1,
+            dailySpend: null,
+            recordedAt: base.now,
+            source: "anymodel",
+          },
+        },
+      ],
+    });
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input === "/api/connections") {
+        return response(200, {
+          available: true,
+          connections: [
+            {
+              service: "anymodel",
+              resourceId: "firstvds-main",
+              updatedAt: state.now,
+              polledAt: state.now,
+              pollResult: "ok",
+              pollReason: "ok",
+              rate: 0.05,
+            },
+          ],
+        });
+      }
+      if (input === "/api/state") return response(200, state);
+      return response(404, { error: "not_found" });
+    });
+
+    const ru = renderPanel(state, { fetchImpl, locale: "ru" });
+    expect(
+      await screen.findByText(
+        "Сумма — пересчёт из токенов AnyModel по курсу $0,05 за 1 млн токенов.",
+      ),
+    ).toBeTruthy();
+    const text = (document.body.textContent ?? "").replace(/\u00a0/g, " ");
+    expect(text).toContain("Остаток $0,10");
+    ru.unmount();
+
+    const en = renderPanel(state, { fetchImpl, locale: "en" });
+    expect(
+      await screen.findByText(
+        "The amount is converted from AnyModel tokens at $0.05 per 1M tokens.",
+      ),
+    ).toBeTruthy();
+    en.unmount();
+  });
+});

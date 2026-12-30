@@ -934,4 +934,68 @@ describe("server/connections: хранилище ключей сервисов",
     });
   });
 
+  it("anymodel: только USD-баланс, курс 0.05 по умолчанию, неверный курс отклоняется, курс меняется без ключа", async () => {
+    const t = await setup();
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({ ...balance("usd-balance"), currency: "USD" }),
+    );
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({ ...balance("rub-balance"), currency: "RUB" }),
+    );
+    const key = randomKey();
+    const put = (body: Record<string, unknown>) =>
+      t.call(OWNER, "PUT", "/api/connections/anymodel", body);
+
+    const notUsd = await put({ resourceId: "rub-balance", key });
+    expect(notUsd.statusCode).toBe(400);
+    expect(notUsd.json()).toEqual({ error: "not_usd" });
+    expect(notUsd.body).not.toContain(key);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
+
+    for (const bad of [0, -0.1, "0.1", null, true]) {
+      const response = await put({ resourceId: "usd-balance", key, rate: bad });
+      expect(response.statusCode, String(bad)).toBe(400);
+      expect(response.body).not.toContain(key);
+    }
+    const withoutKey = await put({ resourceId: "usd-balance" });
+    expect(withoutKey.statusCode).toBe(400);
+
+    const saved = await put({ resourceId: "usd-balance", key });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body).not.toContain(key);
+    expect(saved.json()).toMatchObject({
+      service: "anymodel",
+      resourceId: "usd-balance",
+      rate: 0.05,
+    });
+    expect(saved.json()).not.toHaveProperty("key");
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "anymodel")).toBe(key);
+    const bytes = filesContent(t.dir);
+    for (const form of [key, Buffer.from(key).toString("base64"), Buffer.from(key).toString("hex")]) {
+      expect(bytes.includes(form)).toBe(false);
+    }
+
+    for (const bad of [0, -1, "0.1", null, false]) {
+      const response = await put({ resourceId: "usd-balance", rate: bad });
+      expect(response.statusCode, String(bad)).toBe(400);
+      expect(response.body).not.toContain(key);
+    }
+
+    const updated = await put({ resourceId: "usd-balance", rate: 0.1 });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.body).not.toContain(key);
+    expect(updated.json()).toMatchObject({
+      service: "anymodel",
+      resourceId: "usd-balance",
+      rate: 0.1,
+    });
+    expect(updated.json()).not.toHaveProperty("key");
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "anymodel")).toBe(key);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([
+      updated.json(),
+    ]);
+  });
+
 });

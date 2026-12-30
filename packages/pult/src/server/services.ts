@@ -47,6 +47,10 @@ export const SERVICES = {
     baseUrl: "https://api.apify.com",
     expiryUrl: "https://api.apify.com/v2/users/me/limits",
   },
+  anymodel: {
+    baseUrl: "https://anymodel.org",
+    balanceUrl: "https://anymodel.org/v1/balance",
+  },
 } as const satisfies Record<
   ConnectionService,
   { baseUrl: string; balanceUrl?: string; expiryUrl?: string }

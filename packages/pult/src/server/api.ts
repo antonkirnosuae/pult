@@ -12,7 +12,12 @@ import {
   sendTestAlert,
   type AlertKind,
 } from "./alerts.js";
-import { deleteConnection, listConnections, saveConnection } from "./connections.repo.js";
+import {
+  deleteConnection,
+  listConnections,
+  saveConnection,
+  updateConnectionRate,
+} from "./connections.repo.js";
 import { transaction } from "./db.js";
 import { normalizeDataImpulseLogin } from "./limits/dataimpulse.js";
 import { isKnownService, isServiceEnabled, isServiceId } from "./services.js";
@@ -97,6 +102,14 @@ const connectionBodySchema = z
   .object({
     resourceId: z.string().min(1).max(200),
     key: connectionKeySchema,
+  })
+  .strict();
+const connectionRateSchema = z.number().finite().positive();
+const anymodelConnectionBodySchema = z
+  .object({
+    resourceId: z.string().min(1).max(200),
+    key: connectionKeySchema.optional(),
+    rate: connectionRateSchema.optional(),
   })
   .strict();
 
@@ -489,7 +502,8 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
         });
       }
       let resourceId: string;
-      let secret: string;
+      let secret: string | undefined;
+      let rate: number | undefined;
       if (service === "dataimpulse") {
         const parsed = dataImpulseConnectionBodySchema.safeParse(request.body);
         if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
@@ -498,6 +512,25 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
           login: parsed.data.login,
           password: parsed.data.password,
         });
+      } else if (service === "anymodel") {
+        const parsed = anymodelConnectionBodySchema.safeParse(request.body);
+        if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
+        if (parsed.data.key === undefined && parsed.data.rate === undefined) {
+          return validationError(
+            reply,
+            new z.ZodError([
+              {
+                code: z.ZodIssueCode.custom,
+                path: ["key"],
+                message: "Ключ сервиса обязателен",
+              },
+            ]),
+            requestLocale(request),
+          );
+        }
+        resourceId = parsed.data.resourceId;
+        secret = parsed.data.key;
+        rate = parsed.data.rate;
       } else {
         const parsed = connectionBodySchema.safeParse(request.body);
         if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
@@ -512,13 +545,29 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
           .code(400)
           .send({ error: resource.kind === "subscription" ? "not_supported" : "not_balance" });
       }
+      if (service === "anymodel" && resource.currency !== "USD") {
+        return reply.code(400).send({ error: "not_usd" });
+      }
+      if (service === "anymodel" && secret === undefined) {
+        if (rate === undefined) {
+          return reply.code(400).send({ error: "validation" });
+        }
+        const existing = listConnections(db).find((connection) => connection.service === service);
+        if (!existing || existing.resourceId !== resourceId) {
+          return reply.code(400).send({ error: "validation" });
+        }
+        const updated = updateConnectionRate(db, service, resourceId, rate, api.pultNow());
+        if (!updated) return reply.code(400).send({ error: "validation" });
+        return updated;
+      }
       const saved = saveConnection(db, {
         secretsKey,
         spaceId,
         service,
         resourceId,
-        key: secret,
+        key: secret!,
         now: api.pultNow(),
+        ...(rate === undefined ? {} : { rate }),
       });
       if (saved === "resource_taken") return reply.code(409).send({ error: "resource_taken" });
       if (saved === "service_taken") return reply.code(409).send({ error: "service_taken" });

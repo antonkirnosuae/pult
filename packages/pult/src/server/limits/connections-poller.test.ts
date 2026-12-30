@@ -23,6 +23,7 @@ import { parseMasterKey, seal } from "../sealed-box.js";
 import { Spaces } from "../spaces.js";
 import {
   RECORDED_APIFY_LIMITS,
+  RECORDED_ANYMODEL,
   RECORDED_DATAIMPULSE,
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
@@ -149,6 +150,7 @@ function connect(
   resourceId: string,
   key: string,
   master: Buffer = world.master,
+  rate?: number,
 ): void {
   saveConnection(db, {
     secretsKey: master,
@@ -157,6 +159,7 @@ function connect(
     resourceId,
     key,
     now: NOW,
+    ...(rate === undefined ? {} : { rate }),
   });
 }
 
@@ -2622,6 +2625,170 @@ describe("server/limits: apify в подписке", () => {
         item.name,
       ).toBe(item.reason);
       expect(logText(warn), item.name).not.toContain(key);
+    }
+  });
+
+  it("anymodel: 2 млн токенов по умолчанию дают 0.10 USD, при курсе 0.1 — 0.20 USD", async () => {
+    const ANYMODEL_URL = "https://anymodel.org/v1/balance";
+    for (const item of [
+      { name: "по умолчанию", rate: undefined, expected: 0.1 },
+      { name: "курс 0.1", rate: 0.1, expected: 0.2 },
+    ]) {
+      const world = makeWorld();
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-am", "AnyModel", { currency: "USD" }),
+      );
+      const key = randomKey();
+      connect(
+        world,
+        world.ownerDb,
+        world.ownerSpaceId,
+        "anymodel" as TestService,
+        "owner-am",
+        key,
+        world.master,
+        item.rate,
+      );
+      const seen: Array<{
+        url: string;
+        authorization: string | null;
+        redirect: RequestRedirect | undefined;
+      }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        seen.push({
+          url,
+          authorization: new Headers(init?.headers).get("authorization") ?? null,
+          redirect: init?.redirect,
+        });
+        if (url === ANYMODEL_URL) return jsonResponse(RECORDED_ANYMODEL);
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        env: {},
+      });
+
+      await poller.pollOnce();
+
+      const resource = getResource(world.ownerDb, "owner-am");
+      expect(resource?.balance, item.name).toEqual({
+        amount: item.expected,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "anymodel",
+      });
+      expect(resource?.balance?.unit, item.name).toBeUndefined();
+      expect(resource?.currency, item.name).toBe("USD");
+      expect(seen, item.name).toEqual([
+        {
+          url: ANYMODEL_URL,
+          authorization: `Bearer ${key}`,
+          redirect: "error",
+        },
+      ]);
+      expect(connectionOf(world, world.ownerDb, "anymodel" as TestService), item.name).toMatchObject({
+        polledAt: NOW.toISOString(),
+        pollResult: "ok",
+        pollReason: "ok",
+        rate: item.rate ?? 0.05,
+      });
+
+      const dbBytes = worldFilesContent(world);
+      const serialized = JSON.stringify({
+        resource,
+        connection: connectionOf(world, world.ownerDb, "anymodel" as TestService),
+      });
+      const log = logText(warn);
+      for (const marker of [key, "anymodel-extra-marker", "anymodel-secret-marker"]) {
+        expect(dbBytes.includes(marker), `${item.name}: ${marker}`).toBe(false);
+        expect(serialized, `${item.name}: ${marker}`).not.toContain(marker);
+        expect(log, `${item.name}: ${marker}`).not.toContain(marker);
+      }
+    }
+  });
+
+  it("anymodel: unlimited и битый ответ прежние данные не меняют, тело ответа не сохраняется и не пишется в журнал", async () => {
+    const ANYMODEL_URL = "https://anymodel.org/v1/balance";
+    const cases: Array<{ name: string; body: unknown }> = [
+      {
+        name: "unlimited true",
+        body: { balance: 5_000_000, unlimited: true, marker: "anymodel-extra-marker" },
+      },
+      {
+        name: "unlimited не bool",
+        body: { balance: 5_000_000, unlimited: "false", marker: "anymodel-extra-marker" },
+      },
+      {
+        name: "balance строкой",
+        body: { balance: "2000000", unlimited: false, marker: "anymodel-extra-marker" },
+      },
+      {
+        name: "balance отрицательный",
+        body: { balance: -1, unlimited: false, marker: "anymodel-extra-marker" },
+      },
+      {
+        name: "balance отсутствует",
+        body: { unlimited: false, marker: "anymodel-extra-marker" },
+      },
+      {
+        name: "balance null",
+        body: { balance: null, unlimited: false, marker: "anymodel-extra-marker" },
+      },
+      {
+        name: "не объект",
+        body: [{ balance: 5_000_000, marker: "anymodel-extra-marker" }],
+      },
+    ];
+
+    for (const item of cases) {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 3,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-am", "AnyModel", { currency: "USD", balance: previous }),
+      );
+      const key = randomKey();
+      connect(
+        world,
+        world.ownerDb,
+        world.ownerSpaceId,
+        "anymodel" as TestService,
+        "owner-am",
+        key,
+      );
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === ANYMODEL_URL) return jsonResponse(item.body);
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        env: {},
+      });
+
+      await poller.pollOnce();
+
+      const resource = getResource(world.ownerDb, "owner-am");
+      expect(resource?.balance, item.name).toEqual(previous);
+      expect(connectionOf(world, world.ownerDb, "anymodel" as TestService)?.pollReason, item.name).toBe(
+        "bad_response",
+      );
+      const dbBytes = worldFilesContent(world);
+      const serialized = JSON.stringify({
+        resource,
+        connection: connectionOf(world, world.ownerDb, "anymodel" as TestService),
+      });
+      const log = logText(warn);
+      for (const marker of [key, "anymodel-extra-marker"]) {
+        expect(dbBytes.includes(marker), `${item.name}: ${marker}`).toBe(false);
+        expect(serialized, `${item.name}: ${marker}`).not.toContain(marker);
+        expect(log, `${item.name}: ${marker}`).not.toContain(marker);
+      }
     }
   });
 });

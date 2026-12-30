@@ -508,7 +508,8 @@ export type ResourcesMessages = {
       | "twocaptcha"
       | "dataimpulse"
       | "mobileproxy"
-      | "apify",
+      | "apify"
+      | "anymodel",
       string
     >;
     key: string;
@@ -531,6 +532,14 @@ export type ResourcesMessages = {
     serviceTakenByOther: string;
     notBalance: string;
     notSupported: string;
+    notUsd: string;
+    rate: string;
+    rateSave: string;
+    rateSaved: string;
+    rateInvalid: string;
+    rateSaveFailed: string;
+    rateSaveNetwork: string;
+    anymodelNote: (rate: string) => string;
     noServices: string;
     notFound: string;
     balanceLocked: string;
@@ -551,7 +560,8 @@ export type ResourcesMessages = {
       | "twocaptcha"
       | "dataimpulse"
       | "mobileproxy"
-      | "apify",
+      | "apify"
+      | "anymodel",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

@@ -1212,6 +1212,7 @@ export function ResourceEditContent({
         <ServiceConnectionSection
           resourceId={resource.id}
           resourceKind={resource.kind}
+          resourceCurrency={resource.currency}
           controller={controller}
           now={state?.now}
           onConnectionChange={handleConnectionChange}

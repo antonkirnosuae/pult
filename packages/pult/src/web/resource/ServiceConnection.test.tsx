@@ -20,6 +20,7 @@ type ConnectionView = {
   polledAt: string | null;
   pollResult: string | null;
   pollReason: ConnectionPollReason | null;
+  rate?: number;
 };
 
 function response(status: number, body: unknown): Response {
@@ -1467,4 +1468,150 @@ describe("подключение сервиса к подписке", () => {
     });
   });
 
+});
+
+describe("подключение AnyModel: пересчёт из токенов и курс", () => {
+  it("пометка о пересчёте с курсом, смена курса без ключа; ru и en", async () => {
+    const state = balanceState({
+      balance: {
+        amount: 0.1,
+        dailySpend: null,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "anymodel",
+      },
+    });
+    const calls: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+    let current = connection("anymodel" as ConnectionService, {
+      rate: 0.05,
+      polledAt: state.now,
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [current] });
+      }
+      if (input === "/api/connections/anymodel" && method === "PUT") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ method, url: input, body });
+        current = connection("anymodel" as ConnectionService, {
+          rate: Number(body.rate),
+          polledAt: state.now,
+          pollResult: "ok",
+          pollReason: "ok",
+        });
+        return response(200, current);
+      }
+      return response(404, { error: "not_found" });
+    });
+    const ru = setup(state, fetchImpl, "ru");
+    const noteRu = await screen.findByText(
+      "Сумма — пересчёт из токенов AnyModel по курсу $0,05 за 1 млн токенов.",
+    );
+    expect(noteRu).toBeTruthy();
+    const rateInput = screen.getByLabelText("Курс, долларов за 1 млн токенов") as HTMLInputElement;
+    expect(rateInput.value).toBe("0.05");
+
+    fireEvent.change(rateInput, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить курс" }));
+    expect(await screen.findByText("Курс должен быть положительным числом.")).toBeTruthy();
+    expect(calls).toHaveLength(0);
+
+    fireEvent.change(rateInput, { target: { value: "0,1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить курс" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      method: "PUT",
+      url: "/api/connections/anymodel",
+      body: { resourceId: "bal-1", rate: 0.1 },
+    });
+    expect(calls[0]!.body).not.toHaveProperty("key");
+    expect(
+      await screen.findByText(
+        "Сумма — пересчёт из токенов AnyModel по курсу $0,10 за 1 млн токенов.",
+      ),
+    ).toBeTruthy();
+    expect((screen.getByLabelText("Ключ сервиса") as HTMLInputElement).value).toBe("");
+    ru.unmount();
+
+    const en = setup(state, fetchImpl, "en");
+    expect(
+      await screen.findByText(
+        "The amount is converted from AnyModel tokens at $0.10 per 1M tokens.",
+      ),
+    ).toBeTruthy();
+    expect(cyrillicIn(document.body)).toEqual([]);
+    en.unmount();
+  });
+
+  it("подключение anymodel шлёт ключ и курс по умолчанию, поле key очищается и не сохраняется", async () => {
+    const state = balanceState();
+    const key = "test-anymodel-key-123";
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [] });
+      }
+      if (input === "/api/connections/anymodel" && method === "PUT") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ url: input, body });
+        return response(
+          200,
+          connection("anymodel" as ConnectionService, {
+            rate: Number(body.rate),
+            updatedAt: state.now,
+          }),
+        );
+      }
+      return response(404, { error: "not_found" });
+    });
+    const { controller } = setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    const select = screen.getByRole("combobox", { name: "Сервис" }) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toContain("anymodel");
+    fireEvent.change(select, { target: { value: "anymodel" } });
+    expect(
+      screen.getByText(
+        "Сумма — пересчёт из токенов AnyModel по курсу $0,05 за 1 млн токенов.",
+      ),
+    ).toBeTruthy();
+    const rateInput = screen.getByLabelText("Курс, долларов за 1 млн токенов") as HTMLInputElement;
+    expect(rateInput.value).toBe("0.05");
+    const keyInput = screen.getByLabelText("Ключ сервиса") as HTMLInputElement;
+    expect(keyInput.type).toBe("password");
+    expect((screen.getByLabelText("Баланс: остаток") as HTMLInputElement).disabled).toBe(false);
+
+    fireEvent.change(keyInput, { target: { value: key } });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      url: "/api/connections/anymodel",
+      body: { resourceId: "bal-1", key, rate: 0.05 },
+    });
+    await waitFor(() => expect(keyInput.value).toBe(""));
+    expect(document.body.innerHTML).not.toContain(key);
+    expect(JSON.stringify(controller.getSnapshot())).not.toContain(key);
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+    expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
+  });
+
+  it("для рублёвого баланса anymodel не предлагается", async () => {
+    const state = balanceState({ currency: "RUB" });
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections") {
+        return response(200, { available: true, connections: [] });
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    const select = (await screen.findByRole("combobox", {
+      name: "Сервис",
+    })) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).not.toContain("anymodel");
+  });
 });

@@ -33,7 +33,8 @@ export type Migration = {
  * (nullable: старые записи читаются как null), версия 12 — подключения сервисов
  * (ключ только шифртекстом), версия 13 — код причины последнего опроса
  * подключения (текст для человека переводится по коду), версия 14 — сумма
- * оплаты в журнале (nullable: старые записи читаются как null).
+ * оплаты в журнале (nullable: старые записи читаются как null), версия 15 —
+ * курс пересчёта токенов AnyModel в подключении.
  * Новые миграции только дописываются в конец списка.
  */
 export const MIGRATIONS: readonly Migration[] = [
@@ -283,6 +284,12 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 14,
     sql: `
       ALTER TABLE payments ADD COLUMN amount REAL;
+    `,
+  },
+  {
+    version: 15,
+    sql: `
+      ALTER TABLE connections ADD COLUMN rate REAL;
     `,
   },
 ];

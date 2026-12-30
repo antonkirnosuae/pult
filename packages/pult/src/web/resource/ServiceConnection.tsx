@@ -3,13 +3,17 @@
 // состоянии браузера ключ не хранится.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ANYMODEL_DEFAULT_RATE,
   connectionPollReasonSchema,
   connectionServiceEnabled,
   connectionServiceSchema,
+  connectionServiceSupportsCurrency,
   connectionServiceSupportsKind,
   enabledConnectionServicesForKind,
+  formatMoney,
   type ConnectionPollReason,
   type ConnectionService,
+  type Currency,
   type ResourceKind,
 } from "../../contract/index";
 import type { Messages, ResourcesMessages } from "../../i18n/index";
@@ -24,6 +28,7 @@ export type ConnectionView = {
   polledAt: string | null;
   pollResult: string | null;
   pollReason: ConnectionPollReason | null;
+  rate?: number;
 };
 
 type ConnectionsResponse = {
@@ -48,6 +53,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   dataimpulse: "https://dataimpulse.com/",
   mobileproxy: "https://mobileproxy.space/",
   apify: "https://console.apify.com/settings/integrations",
+  anymodel: "https://anymodel.org/",
 };
 
 function isService(value: unknown): value is ConnectionService {
@@ -90,6 +96,13 @@ function normalizeConnection(value: unknown): ConnectionView | null {
       : isPollReason(item.pollReason)
         ? item.pollReason
         : "unknown";
+  let rate: number | undefined;
+  if (item.rate !== undefined && item.rate !== null) {
+    if (typeof item.rate !== "number" || !Number.isFinite(item.rate) || item.rate <= 0) {
+      return null;
+    }
+    rate = item.rate;
+  }
   return {
     service: item.service,
     resourceId: item.resourceId,
@@ -97,6 +110,7 @@ function normalizeConnection(value: unknown): ConnectionView | null {
     polledAt: item.polledAt,
     pollResult: item.pollResult,
     pollReason,
+    ...(rate === undefined ? {} : { rate }),
   };
 }
 
@@ -144,20 +158,30 @@ function saveErrorMessage(
   if (status === 409 && detail === "service_taken") return messages.connections.serviceTakenByOther;
   if (status === 400 && detail === "not_balance") return messages.connections.notBalance;
   if (status === 400 && detail === "not_supported") return messages.connections.notSupported;
+  if (status === 400 && detail === "not_usd") return messages.connections.notUsd;
   if (status === 404) return messages.connections.notFound;
   if (status === 400) return messages.connections.keyInvalid;
   return messages.connections.saveFailed;
 }
 
+function parseRate(value: string): number | null {
+  const normalized = value.replace(/[\s\u00a0]/g, "").replace(",", ".");
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(normalized)) return null;
+  const number = Number(normalized);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
 export function ServiceConnectionSection({
   resourceId,
   resourceKind = "balance",
+  resourceCurrency,
   controller,
   now,
   onConnectionChange,
 }: {
   resourceId: string;
   resourceKind?: ResourceKind;
+  resourceCurrency?: Currency | null;
   controller: PultStateController;
   now: string | undefined;
   onConnectionChange: (service: ConnectionService | null, refresh?: boolean) => void;
@@ -172,6 +196,10 @@ export function ServiceConnectionSection({
   const [reloadKey, setReloadKey] = useState(0);
   const allowedServices = enabledConnectionServicesForKind(
     resourceKind === "subscription" ? "subscription" : "balance",
+  ).filter(
+    (service) =>
+      resourceCurrency === undefined ||
+      connectionServiceSupportsCurrency(service, resourceCurrency),
   );
   const [selectedService, setSelectedService] = useState<ConnectionService>(
     () => allowedServices[0] ?? "openrouter",
@@ -182,7 +210,8 @@ export function ServiceConnectionSection({
   const [keyValue, setKeyValue] = useState("");
   const [loginValue, setLoginValue] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
-  const [busy, setBusy] = useState<"save" | "disconnect" | null>(null);
+  const [rateValue, setRateValue] = useState(String(ANYMODEL_DEFAULT_RATE));
+  const [busy, setBusy] = useState<"save" | "disconnect" | "rate" | null>(null);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -240,6 +269,11 @@ export function ServiceConnectionSection({
     if (connection) setSelectedService(connection.service);
   }, [connection?.service]);
 
+  useEffect(() => {
+    if (effectiveService !== "anymodel") return;
+    setRateValue(String(connection?.rate ?? ANYMODEL_DEFAULT_RATE));
+  }, [effectiveService, connection?.service, connection?.rate]);
+
   const onSaveKey = async () => {
     if (busyRef.current) return;
     if (takenByOther) {
@@ -255,6 +289,15 @@ export function ServiceConnectionSection({
       setError(needsCredentials ? text.credentialsRequired : text.keyRequired);
       return;
     }
+    let rate: number | undefined;
+    if (effectiveService === "anymodel") {
+      const parsedRate = parseRate(rateValue);
+      if (parsedRate === null) {
+        setError(text.rateInvalid);
+        return;
+      }
+      rate = parsedRate;
+    }
     busyRef.current = true;
     setBusy("save");
     setError(null);
@@ -267,7 +310,9 @@ export function ServiceConnectionSection({
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(
-            needsCredentials ? { resourceId, login, password } : { resourceId, key },
+            needsCredentials
+              ? { resourceId, login, password }
+              : { resourceId, key, ...(rate === undefined ? {} : { rate }) },
           ),
         },
       );
@@ -298,6 +343,57 @@ export function ServiceConnectionSection({
       onConnectionChange(saved.service, true);
     } catch {
       setError(text.saveNetwork);
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const onSaveRate = async () => {
+    if (!connection || busyRef.current) return;
+    const parsedRate = parseRate(rateValue);
+    if (parsedRate === null) {
+      setError(text.rateInvalid);
+      return;
+    }
+    busyRef.current = true;
+    setBusy("rate");
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await controller.request(
+        `/api/connections/${encodeURIComponent(connection.service)}`,
+        {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ resourceId, rate: parsedRate }),
+        },
+      );
+      if (response.status === 401) return;
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(
+          response.status === 400 ? text.rateInvalid : text.rateSaveFailed,
+        );
+        return;
+      }
+      const saved = normalizeConnection(payload);
+      if (!saved) {
+        setReloadKey((value) => value + 1);
+        setError(text.rateSaveFailed);
+        return;
+      }
+      setConnections((current) => [
+        ...current.filter(
+          (item) => item.service !== saved.service && item.resourceId !== saved.resourceId,
+        ),
+        saved,
+      ]);
+      setNotice(text.rateSaved);
+      onConnectionChange(saved.service);
+    } catch {
+      setError(text.rateSaveNetwork);
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -435,6 +531,36 @@ export function ServiceConnectionSection({
       </p>
       <p className="note">{serviceInfo.access}</p>
 
+      {effectiveService === "anymodel" ? (
+        <>
+          <p className="note" role="note">
+            {text.anymodelNote(
+              formatMoney(connection?.rate ?? ANYMODEL_DEFAULT_RATE, "USD", locale),
+            )}
+          </p>
+          <label>
+            {text.rate}
+            <input
+              name="connectionRate"
+              aria-label={text.rate}
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              value={rateValue}
+              disabled={!available || busy !== null}
+              onChange={(event) => setRateValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (connection) void onSaveRate();
+                else void onSaveKey();
+              }}
+            />
+          </label>
+        </>
+      ) : null}
+
       {effectiveService === "dataimpulse" ? (
         <>
           <p className="note">{text.credentialsHint}</p>
@@ -514,6 +640,17 @@ export function ServiceConnectionSection({
         >
           {connection ? text.replaceKey : text.connect}
         </button>
+        {connection && effectiveService === "anymodel" ? (
+          <button
+            className="pill"
+            type="button"
+            disabled={!available || busy !== null || takenByOther !== null}
+            aria-busy={busy === "rate"}
+            onClick={() => void onSaveRate()}
+          >
+            {text.rateSave}
+          </button>
+        ) : null}
         {connection ? (
           <button
             className="pill"

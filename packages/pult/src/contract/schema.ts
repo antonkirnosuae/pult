@@ -49,6 +49,7 @@ export const connectionServiceSchema = z.enum([
   "dataimpulse",
   "mobileproxy",
   "apify",
+  "anymodel",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -68,7 +69,11 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   dataimpulse: true,
   mobileproxy: false,
   apify: false,
+  anymodel: true,
 };
+
+/** Курс AnyModel по умолчанию: долларов за 1 млн токенов баланса. */
+export const ANYMODEL_DEFAULT_RATE = 0.05;
 
 /** Виды ресурсов, к которым можно подключить сервис. */
 export const connectionServiceResourceKinds: Record<
@@ -85,7 +90,16 @@ export const connectionServiceResourceKinds: Record<
   dataimpulse: ["balance"],
   mobileproxy: ["balance", "subscription"],
   apify: ["subscription"],
+  anymodel: ["balance"],
 };
+
+/** Сервис принимает ресурс с этой валютой (AnyModel — только USD). */
+export function connectionServiceSupportsCurrency(
+  service: ConnectionService,
+  currency: string | null | undefined,
+): boolean {
+  return service !== "anymodel" || currency === "USD";
+}
 
 /** Поддерживает ли сервис подключение к ресурсу этого вида. */
 export function connectionServiceSupportsKind(
@@ -136,6 +150,7 @@ export const balanceSourceSchema = z.enum([
   "dataimpulse",
   "mobileproxy",
   "xai",
+  "anymodel",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 
