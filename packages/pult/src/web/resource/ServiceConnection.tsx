@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   connectionPollReasonSchema,
-  enabledConnectionServices,
+  connectionServiceEnabled,
+  connectionServiceSchema,
   type ConnectionPollReason,
   type ConnectionService,
 } from "../../contract/index";
@@ -27,7 +28,12 @@ type ConnectionsResponse = {
   connections: ConnectionView[];
 };
 
-const SERVICE_IDS: readonly ConnectionService[] = enabledConnectionServices;
+function enabledServices(): readonly ConnectionService[] {
+  return connectionServiceSchema.options.filter(
+    (service) => connectionServiceEnabled[service],
+  );
+}
+
 const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   openrouter: "https://openrouter.ai/keys",
   deepseek: "https://platform.deepseek.com/api_keys",
@@ -37,7 +43,10 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
 };
 
 function isService(value: unknown): value is ConnectionService {
-  return typeof value === "string" && (SERVICE_IDS as readonly string[]).includes(value);
+  return (
+    typeof value === "string" &&
+    (enabledServices() as readonly string[]).includes(value)
+  );
 }
 
 function isNullableString(value: unknown): value is string | null {
@@ -91,6 +100,14 @@ function parseConnectionsResponse(value: unknown): ConnectionsResponse | null {
   }
   const connections: ConnectionView[] = [];
   for (const raw of payload.connections) {
+    // Сервер мог прислать сохранённое подключение выключенного сервиса или
+    // сервиса, которого этот веб ещё не знает: пропускаем запись, а не
+    // отвергаем весь список подключений.
+    const service =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>).service
+        : undefined;
+    if (!isService(service)) continue;
     const item = normalizeConnection(raw);
     if (!item) return null;
     connections.push(item);
@@ -320,6 +337,7 @@ export function ServiceConnectionSection({
     );
   }
 
+  const serviceIds = enabledServices();
   const serviceInfo = text.services[selectedService];
   const reason: ConnectionPollReason = connection ? effectiveReason(connection) : "ok";
   const when = connection?.polledAt
@@ -344,7 +362,7 @@ export function ServiceConnectionSection({
           disabled={connection !== null || !available}
           onChange={(event) => setSelectedService(event.target.value as ConnectionService)}
         >
-          {SERVICE_IDS.map((service) => (
+          {serviceIds.map((service) => (
             <option key={service} value={service}>
               {text.serviceOptions[service]}
             </option>
