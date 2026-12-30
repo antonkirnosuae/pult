@@ -231,8 +231,16 @@ function errorReason(error: unknown, secret?: string): string {
 }
 
 function parseConnectionBalance(service: ServiceId, body: unknown): number {
-  if (service === "openrouter") return parseOpenRouterCredits(body).amount;
-  return parseDeepSeekBalance(body).amount;
+  switch (service) {
+    case "openrouter":
+      return parseOpenRouterCredits(body).amount;
+    case "deepseek":
+      return parseDeepSeekBalance(body).amount;
+    default: {
+      const unknownService: never = service;
+      throw new Error(`неизвестный сервис: ${String(unknownService)}`);
+    }
+  }
 }
 
 function markConnection(
@@ -447,15 +455,19 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       logger.warn(`${prefix}${errorReason(error)}; подключения не прочитаны`);
       return;
     }
-    await Promise.all(
-      connections.map((connection) =>
-        pollConnection(db, spaceId, connection, nowDate, prefix).catch((error: unknown) => {
-          logger.warn(
-            `${prefix}${connection.service}: ${errorReason(error)}; прежний остаток остаётся`,
-          );
-        }),
-      ),
-    );
+    try {
+      await Promise.all(
+        connections.map((connection) =>
+          pollConnection(db, spaceId, connection, nowDate, prefix).catch((error: unknown) => {
+            logger.warn(
+              `${prefix}${connection.service}: ${errorReason(error)}; прежний остаток остаётся`,
+            );
+          }),
+        ),
+      );
+    } catch (error) {
+      logger.warn(`${prefix}${errorReason(error)}; подключения не опрошены`);
+    }
   }
 
   async function pollDb(
