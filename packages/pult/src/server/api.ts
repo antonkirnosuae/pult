@@ -14,7 +14,7 @@ import {
 } from "./alerts.js";
 import { deleteConnection, listConnections, saveConnection } from "./connections.repo.js";
 import { transaction } from "./db.js";
-import { isServiceId } from "./services.js";
+import { isKnownService, isServiceEnabled, isServiceId } from "./services.js";
 import { getPersonBySub } from "./hub.js";
 import {
   alertLocale,
@@ -446,7 +446,11 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
   // MCP их нет намеренно — ключ остался бы в переписке с ИИ.
   api.get("/api/connections", async (request) => ({
     available: api.pultSecretsKey !== null,
-    connections: listConnections(spaceDbOf(request)),
+    // Подключение выключенного сервиса могло остаться в базе — наружу оно
+    // не отдаётся, пока сервис не включён.
+    connections: listConnections(spaceDbOf(request)).filter((connection) =>
+      isServiceEnabled(connection.service),
+    ),
   }));
 
   api.put<{ Params: { service: string } }>(
@@ -487,7 +491,9 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
     "/api/connections/:service",
     async (request, reply) => {
       const { service } = request.params;
-      if (!isServiceId(service) || !deleteConnection(spaceDbOf(request), service)) {
+      // Удалить сохранённое подключение можно и у выключенного сервиса:
+      // иначе старый ключ нельзя было бы стереть без включения флага.
+      if (!isKnownService(service) || !deleteConnection(spaceDbOf(request), service)) {
         return reply.code(404).send({ error: "not_found" });
       }
       return reply.code(204).send();
