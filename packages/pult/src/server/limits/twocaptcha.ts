@@ -3,13 +3,19 @@ export type ParsedTwoCaptchaBalance = {
   currency: "USD";
 };
 
-/** Сервис ответил 200, но отклонил ключ (например, 2Captcha errorId != 0). */
+/** Сервис ответил 200, но отклонил ключ (например, 2Captcha errorCode ключа). */
 export class ServiceKeyError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ServiceKeyError";
   }
 }
+
+/** Коды 2Captcha, которые означают именно неверный или несуществующий ключ. */
+const KEY_ERROR_CODES: ReadonlySet<string> = new Set([
+  "ERROR_WRONG_USER_KEY",
+  "ERROR_KEY_DOES_NOT_EXIST",
+]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -31,8 +37,9 @@ function finiteNonNegative(value: unknown): number | null {
 
 /**
  * Разбор записанного ответа `POST /getBalance` 2Captcha: `errorId: 0` и
- * `balance`. Ненулевой `errorId` — отказ ключа (ошибка авторизации), а не
- * «нет баланса»; без числа `balance` — ошибка источника, не ноль.
+ * `balance`. Ненулевой `errorId` — отказ ключа только для кодов ошибки ключа
+ * (`errorCode`), остальные коды — временная ошибка сервиса, а не «ключ не
+ * подошёл»; без числа `balance` — ошибка источника, не ноль.
  */
 export function parseTwoCaptchaBalance(body: unknown): ParsedTwoCaptchaBalance {
   const root = asRecord(body);
@@ -41,7 +48,15 @@ export function parseTwoCaptchaBalance(body: unknown): ParsedTwoCaptchaBalance {
     throw new Error("2Captcha: в ответе нет errorId");
   }
   if (root.errorId !== 0) {
-    throw new ServiceKeyError("2Captcha: сервис отклонил ключ (errorId не 0)");
+    const errorCode = typeof root.errorCode === "string" ? root.errorCode : null;
+    if (errorCode !== null && KEY_ERROR_CODES.has(errorCode)) {
+      throw new ServiceKeyError(`2Captcha: сервис отклонил ключ (${errorCode})`);
+    }
+    throw new Error(
+      `2Captcha: временная ошибка сервиса (errorId ${root.errorId}${
+        errorCode === null ? "" : `, ${errorCode}`
+      })`,
+    );
   }
   const amount = finiteNonNegative(root.balance);
   if (amount === null) throw new Error("2Captcha: в ответе нет числа balance");

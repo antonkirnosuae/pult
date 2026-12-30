@@ -274,7 +274,7 @@ describe("server/limits: записанные ответы", () => {
     }
   });
 
-  it("2Captcha: errorId 0 и balance в USD; ненулевой errorId — отказ ключа, без balance — ошибка", () => {
+  it("2Captcha: errorId 0 и balance в USD; отказ ключа только по кодам ключа, остальные — временная ошибка", () => {
     expect(parseTwoCaptchaBalance(RECORDED_TWOCAPTCHA)).toEqual({
       amount: 5.12,
       currency: "USD",
@@ -283,9 +283,24 @@ describe("server/limits: записанные ответы", () => {
       amount: 1.5,
       currency: "USD",
     });
-    expect(() => parseTwoCaptchaBalance({ errorId: 1, errorCode: "ERROR_WRONG_USER_KEY" })).toThrow(
-      ServiceKeyError,
-    );
+    for (const errorCode of ["ERROR_WRONG_USER_KEY", "ERROR_KEY_DOES_NOT_EXIST"]) {
+      expect(() => parseTwoCaptchaBalance({ errorId: 1, errorCode })).toThrow(ServiceKeyError);
+    }
+    for (const body of [
+      { errorId: 1, errorCode: "ERROR_TOO_MANY_REQUESTS" },
+      { errorId: 1, errorCode: "ERROR_ZERO_BALANCE" },
+      { errorId: 1 },
+    ]) {
+      let caught: unknown;
+      try {
+        parseTwoCaptchaBalance(body);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).not.toBeInstanceOf(ServiceKeyError);
+      expect((caught as Error).message).toContain("2Captcha");
+    }
     for (const bad of [
       {},
       { errorId: 0 },
