@@ -457,23 +457,46 @@ export function ResourceEditContent({
   // сохранённое ручное число не ушло как ручной остаток, а после отключения
   // прежнее число снова считалось изменением.
   const handleConnectionChange = useCallback(
-    (connected: boolean) => {
+    (connected: boolean, refresh = false) => {
       const changed = balanceConnectedRef.current !== connected;
       balanceConnectedRef.current = connected;
       setBalanceConnected(connected);
-      if (!changed) return;
-      const data = controller.getSnapshot().data ?? initialState ?? null;
-      const currentResource = editId
-        ? data?.resources.find((item) => item.id === editId) ?? null
-        : null;
-      const actualAmount = currentResource?.balance
-        ? formatPriceInput(currentResource.balance.amount, locale)
-        : "";
-      setDraft((currentDraft) =>
-        currentDraft ? { ...currentDraft, balanceAmount: actualAmount } : currentDraft,
-      );
-      if (initialRef.current) {
-        initialRef.current = { ...initialRef.current, balanceAmount: actualAmount };
+      if (!changed && !refresh) return;
+      const applyResource = (data: PultStateResponse | null) => {
+        const currentResource = editId
+          ? data?.resources.find((item) => item.id === editId) ?? null
+          : null;
+        const actualAmount = currentResource?.balance
+          ? formatPriceInput(currentResource.balance.amount, locale)
+          : "";
+        const actualSpend =
+          currentResource?.balance && currentResource.balance.dailySpend !== null
+            ? formatPriceInput(currentResource.balance.dailySpend, locale)
+            : "";
+        setDraft((currentDraft) =>
+          currentDraft
+            ? {
+                ...currentDraft,
+                balanceAmount: actualAmount,
+                ...(refresh ? { balanceDailySpend: actualSpend } : {}),
+              }
+            : currentDraft,
+        );
+        if (initialRef.current) {
+          initialRef.current = {
+            ...initialRef.current,
+            balanceAmount: actualAmount,
+            ...(refresh ? { balanceDailySpend: actualSpend } : {}),
+          };
+        }
+      };
+      // Сразу подставляем текущее значение, чтобы набранное не ушло в
+      // сохранение, а после действия с ключом перечитываем ресурс с сервера.
+      applyResource(controller.getSnapshot().data ?? initialState ?? null);
+      if (refresh) {
+        void controller.load().then(() => {
+          applyResource(controller.getSnapshot().data ?? initialState ?? null);
+        });
       }
       if (connected) {
         setFieldErrors((current) => {
