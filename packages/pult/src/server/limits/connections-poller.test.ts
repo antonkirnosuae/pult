@@ -1565,20 +1565,21 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
   });
 
   it("ProxyAPI выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
-    const world = makeWorld();
-    upsertResource(world.ownerDb, balanceResource("owner-pa", "ProxyAPI"));
-    connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
-    const fetchMock = vi.fn(async () => jsonResponse({}));
-    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-    await poller.pollOnce();
+    await withServiceDisabled("proxyapi", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-pa", "ProxyAPI"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({}));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
 
-    expect(connectionServiceEnabled.proxyapi).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(getResource(world.ownerDb, "owner-pa")?.balance).toBeUndefined();
-    expect(connectionOf(world, world.ownerDb, "proxyapi")).toMatchObject({
-      polledAt: null,
-      pollResult: null,
-      pollReason: null,
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "owner-pa")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "proxyapi")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
     });
   });
 
@@ -1661,7 +1662,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     });
   });
 
-  it("ProxyAPI: ответ только с budget — ошибка bad_response, прошлый остаток остаётся", async () => {
+  it("ProxyAPI: ответ с budget, даже рядом с balance — ошибка bad_response, прошлый остаток остаётся", async () => {
     await withServiceEnabled("proxyapi", async () => {
       const world = makeWorld();
       const previous = {
@@ -1675,14 +1676,20 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
         balanceResource("owner-pa", "ProxyAPI", { currency: "RUB", balance: previous }),
       );
       connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
-      const fetchMock = vi.fn(async () => jsonResponse({ budget: 100 }));
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ budget: 100 }))
+        .mockResolvedValueOnce(jsonResponse({ balance: 12.5, budget: 100 }));
       const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-      await poller.pollOnce();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await poller.pollOnce();
 
-      expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual(previous);
-      const failed = connectionOf(world, world.ownerDb, "proxyapi");
-      expect(failed?.pollReason).toBe("bad_response");
-      expect(failed?.pollResult).toContain("budget");
+        expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual(previous);
+        const failed = connectionOf(world, world.ownerDb, "proxyapi");
+        expect(failed?.pollReason).toBe("bad_response");
+        expect(failed?.pollResult).toContain("budget");
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 

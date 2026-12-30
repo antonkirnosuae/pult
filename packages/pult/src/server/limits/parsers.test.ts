@@ -251,18 +251,16 @@ describe("server/limits: записанные ответы", () => {
     }
   });
 
-  it("ProxyAPI: balance в рублях; budget вместо баланса не принимается", () => {
+  it("ProxyAPI: balance в рублях; ответ с budget отвергается всегда, даже рядом с balance", () => {
     expect(parseProxyApiBalance(RECORDED_PROXYAPI)).toEqual({
       amount: 499.3,
-      currency: "RUB",
-    });
-    expect(parseProxyApiBalance({ balance: "12.5", budget: 999 })).toEqual({
-      amount: 12.5,
       currency: "RUB",
     });
     for (const bad of [
       {},
       { budget: 100 },
+      { balance: "12.5", budget: 999 },
+      { balance: 12.5, budget: null },
       { balance: null },
       { balance: "bad" },
       { balance: true },

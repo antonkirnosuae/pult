@@ -24,15 +24,15 @@ function finiteNonNegative(value: unknown): number | null {
 /**
  * Разбор записанного ответа `GET /proxyapi/balance` ProxyAPI: `balance` —
  * остаток счёта в рублях. Поле `budget` — остаток бюджета ключа, а не счёта:
- * его не принимаем вместо `balance` (нет `balance` — ошибка, не ноль).
+ * ответ с ним не принимаем никогда, даже если рядом есть `balance`.
  */
 export function parseProxyApiBalance(body: unknown): ParsedProxyApiBalance {
   const root = asRecord(body);
   if (!root) throw new Error("ProxyAPI: в ответе нет объекта");
+  if (Object.hasOwn(root, "budget")) {
+    throw new Error("ProxyAPI: в ответе есть budget — это не баланс счёта");
+  }
   if (!Object.hasOwn(root, "balance") || root.balance === undefined) {
-    if (Object.hasOwn(root, "budget")) {
-      throw new Error("ProxyAPI: в ответе только budget, это не баланс счёта");
-    }
     throw new Error("ProxyAPI: в ответе нет balance");
   }
   const amount = finiteNonNegative(root.balance);

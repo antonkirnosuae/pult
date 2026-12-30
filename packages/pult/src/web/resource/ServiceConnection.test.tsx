@@ -285,6 +285,31 @@ describe("подключение сервиса к балансу", () => {
     });
   });
 
+  it("ProxyAPI выключен флагом: не предлагается в карточке", async () => {
+    await withServiceDisabled("proxyapi", async () => {
+      const state = balanceState();
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, { available: true, connections: [] });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      const select = (await screen.findByRole("combobox", {
+        name: "Сервис",
+      })) as HTMLSelectElement;
+      const enabled = connectionServiceSchema.options.filter(
+        (service) => connectionServiceEnabled[service],
+      );
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
+      expect(enabled).not.toContain("proxyapi");
+      expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+        "ProxyAPI",
+      );
+    });
+  });
+
   it("сохранённое подключение выключенного сервиса не отвергает весь список в вебе", async () => {
     await withServiceDisabled("deepgram", async () => {
       const state = balanceState();
