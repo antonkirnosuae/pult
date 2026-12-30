@@ -306,6 +306,9 @@ function buildPayload(
           dailySpend: balanceDaily,
           recordedAt: nowIso,
           source: "manual",
+          // Ручная правка остатка трафика остаётся в гигабайтах, а не
+          // превращается в денежный баланс после отключения сервиса.
+          ...(currentBalance?.unit === "GB" ? { unit: currentBalance.unit } : {}),
         }
       : { ...currentBalance, dailySpend: balanceDaily };
   return { payload, fieldErrors };
