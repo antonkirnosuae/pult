@@ -599,6 +599,58 @@ describe("server/connections: хранилище ключей сервисов",
     }
   });
 
+  it("DataImpulse: логин и пароль шифруются, логин обрезается по __ и наружу не отдаётся", async () => {
+    const t = await setup();
+    const loginBase = `proxy-${randomBytes(8).toString("hex")}`;
+    const login = `${loginBase}__country-de`;
+    const password = `pass-${randomBytes(8).toString("hex")}`;
+
+    const saved = await t.call(OWNER, "PUT", "/api/connections/dataimpulse", {
+      resourceId: "owner-balance",
+      login,
+      password,
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body).not.toContain(loginBase);
+    expect(saved.body).not.toContain(password);
+    expect(saved.json()).toEqual({
+      service: "dataimpulse",
+      resourceId: "owner-balance",
+      updatedAt: NOW.toISOString(),
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "dataimpulse")).toBe(
+      JSON.stringify({ login: loginBase, password }),
+    );
+    expect((await t.call(OWNER, "GET", "/api/state")).body).not.toContain(password);
+    expect((await t.call(OWNER, "GET", "/api/connections")).body).not.toContain(password);
+    const bytes = filesContent(t.dir);
+    for (const secret of [
+      loginBase,
+      password,
+      Buffer.from(password).toString("base64"),
+      Buffer.from(password).toString("hex"),
+    ]) {
+      expect(bytes.includes(secret), secret).toBe(false);
+    }
+    expect(t.log()).not.toContain(password);
+
+    const keyOnly = await t.call(OWNER, "PUT", "/api/connections/dataimpulse", {
+      resourceId: "owner-balance",
+      key: randomKey(),
+    });
+    expect(keyOnly.statusCode).toBe(400);
+    expect(keyOnly.body).not.toContain(password);
+    const emptyLogin = await t.call(OWNER, "PUT", "/api/connections/dataimpulse", {
+      resourceId: "owner-balance",
+      login: "__only-tail",
+      password,
+    });
+    expect(emptyLogin.statusCode).toBe(400);
+  });
+
   it("у подключённого Timeweb ручной расход не принимается PATCH-ем: остаток и расход из API остаются", async () => {
     const t = await setup();
     const recordedAt = "2026-11-18T09:00:00.000Z";

@@ -649,7 +649,9 @@ export function ResourcePanelContent({
                 {messages.actions.setDueDate}
               </button>
             ) : connectedService !== null &&
-              (connectedService === "timeweb" || !resource.balance) ? null : (
+              (connectedService === "timeweb" ||
+                connectedService === "dataimpulse" ||
+                !resource.balance) ? null : resource.balance?.unit === "GB" ? null : (
               <button
                 className="pill"
                 type="button"

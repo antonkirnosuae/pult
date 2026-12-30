@@ -23,6 +23,11 @@ import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
 import { parseFalCredits } from "./fal.js";
 import { readLimitsEnv, type LimitsEnv, type TeamClaudeEnv, type TimewebEnv } from "./env.js";
+import {
+  dataImpulseAuthorization,
+  parseDataImpulseCredentials,
+  parseDataImpulseStats,
+} from "./dataimpulse.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
@@ -276,6 +281,8 @@ type ParsedConnectionBalance = {
   currency: Currency | null;
   /** Расход в день из ответа сервиса; undefined — сервис его не отдаёт. */
   dailySpend?: number;
+  /** `GB` — остаток трафика, а не деньги (PULT-66). */
+  unit?: "GB";
 };
 
 function failureReason(error: unknown): ConnectionPollReason {
@@ -429,6 +436,31 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
             { method: "POST", body: JSON.stringify({ clientKey: key }) },
           ),
         );
+      case "dataimpulse": {
+        const credentials = parseDataImpulseCredentials(key);
+        if (!credentials) {
+          throw new PollFailure(
+            "key_error",
+            "не удалось разобрать логин и пароль DataImpulse",
+          );
+        }
+        const parsed = parseDataImpulseStats(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("dataimpulse"),
+            {
+              accept: "application/json",
+              authorization: dataImpulseAuthorization(credentials),
+            },
+            timeoutMs,
+          ),
+        );
+        return {
+          amount: parsed.amountGb,
+          currency: null,
+          unit: "GB",
+        };
+      }
       default: {
         const unknownService: never = service;
         throw new Error(`неизвестный сервис: ${String(unknownService)}`);
@@ -615,6 +647,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         // сбрасываем его. Если валюта раньше была неизвестна (null), прежний
         // расход не стираем.
         const parsedCurrency = parsed.currency;
+        const isGigabytes = parsed.unit === "GB";
         const currencyChanged =
           parsedCurrency !== null &&
           current.currency !== null &&
@@ -628,12 +661,17 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         const next = withBalanceDue(
           {
             ...current,
-            ...(parsedCurrency !== null ? { currency: parsedCurrency } : {}),
+            ...(isGigabytes
+              ? { currency: null }
+              : parsedCurrency !== null
+                ? { currency: parsedCurrency }
+                : {}),
             balance: {
               amount: parsed.amount,
-              dailySpend,
+              dailySpend: isGigabytes ? null : dailySpend,
               recordedAt: polledAt,
               source: service,
+              ...(isGigabytes ? { unit: "GB" as const } : {}),
             },
           },
           nowDate,

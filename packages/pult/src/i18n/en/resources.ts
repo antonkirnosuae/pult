@@ -290,9 +290,15 @@ export const enResources: ResourcesMessages = {
       fal: "fal.ai",
       proxyapi: "ProxyAPI",
       twocaptcha: "2Captcha",
+      dataimpulse: "DataImpulse",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
+    login: "DataImpulse login",
+    password: "DataImpulse password",
+    credentialsHint:
+      "Proxy login and password from the DataImpulse dashboard — used only to request the remaining traffic.",
+    credentialsRequired: "Enter the DataImpulse login and password",
     connect: "Connect",
     replaceKey: "Replace key",
     disconnect: "Disconnect",
@@ -313,6 +319,7 @@ export const enResources: ResourcesMessages = {
       "The balance is updated via API. You can still set the daily spend manually; disconnect the service to enter the balance yourself.",
     balanceAndSpendLocked:
       "The balance and daily spend are updated via API. Disconnect the service to enter them manually.",
+    volumeLocked: "The traffic balance in GB is updated via API.",
     spendAfterBalance:
       "You can set the daily spend after the balance is updated for the first time.",
     notUpdated: "Not updated yet",
@@ -362,6 +369,12 @@ export const enResources: ResourcesMessages = {
         link: "Open 2Captcha settings",
         access:
           "The key grants access to the account and spending. Create a separate key and never share it.",
+      },
+      dataimpulse: {
+        where: "Find the proxy login and password in the DataImpulse dashboard.",
+        link: "Open the DataImpulse dashboard",
+        access:
+          "Enter the proxy login and password. You can paste the full login with the part after __ — it is stripped for the API. Create separate credentials and never share them.",
       },
     },
     reasons: {

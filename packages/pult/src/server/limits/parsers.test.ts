@@ -8,6 +8,13 @@ import { parseFalCredits } from "./fal.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTwoCaptchaBalance, ServiceKeyError } from "./twocaptcha.js";
 import {
+  dataImpulseAuthorization,
+  normalizeDataImpulseLogin,
+  parseDataImpulseCredentials,
+  parseDataImpulseStats,
+} from "./dataimpulse.js";
+import {
+  RECORDED_DATAIMPULSE,
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
@@ -282,6 +289,61 @@ describe("server/limits: записанные ответы", () => {
       null,
     ]) {
       expect(() => parseTwoCaptchaBalance(bad)).toThrow(/2Captcha/);
+    }
+  });
+
+  it("DataImpulse: статус ok и traffic_left в байтах → гигабайты с двумя знаками; ошибки и отрицательный остаток", () => {
+    expect(parseDataImpulseStats(RECORDED_DATAIMPULSE)).toEqual({ amountGb: 2.5 });
+    expect(parseDataImpulseStats({ status: "ok", traffic_left: 1_073_741_824 })).toEqual({
+      amountGb: 1,
+    });
+    expect(parseDataImpulseStats({ status: "ok", traffic_left: "1073741824" })).toEqual({
+      amountGb: 1,
+    });
+    expect(parseDataImpulseStats({ status: "ok", traffic_left: 0 })).toEqual({ amountGb: 0 });
+    expect(parseDataImpulseStats({ status: "ok", traffic_left: 5_000_000_000 })).toEqual({
+      amountGb: 4.66,
+    });
+    for (const bad of [
+      null,
+      [],
+      {},
+      { status: "error", traffic_left: 1024 },
+      { status: "OK", traffic_left: 1024 },
+      { status: "ok" },
+      { status: "ok", traffic_left: null },
+      { status: "ok", traffic_left: -1 },
+      { status: "ok", traffic_left: "bad" },
+      { status: "ok", traffic_left: true },
+      { status: "ok", traffic_left: Number.NaN },
+      { status: "ok", traffic_left: Number.POSITIVE_INFINITY },
+    ]) {
+      expect(() => parseDataImpulseStats(bad)).toThrow(/DataImpulse/);
+    }
+  });
+
+  it("DataImpulse: логин обрезается по __ и уходит в Basic вместе с паролем; битые сохранённые данные не разбираются", () => {
+    expect(normalizeDataImpulseLogin(" proxy-user__country-de ")).toBe("proxy-user");
+    expect(normalizeDataImpulseLogin("proxy-user")).toBe("proxy-user");
+    expect(normalizeDataImpulseLogin("__only-tail")).toBe("");
+    expect(
+      parseDataImpulseCredentials(
+        JSON.stringify({ login: " proxy-user__country-de ", password: "p:a" }),
+      ),
+    ).toEqual({ login: "proxy-user", password: "p:a" });
+    expect(
+      dataImpulseAuthorization({ login: "proxy-user__country-de", password: "p:a" }),
+    ).toBe(`Basic ${Buffer.from("proxy-user:p:a").toString("base64")}`);
+    for (const bad of [
+      "not-json",
+      "null",
+      "[]",
+      "{}",
+      JSON.stringify({ login: "proxy", password: "" }),
+      JSON.stringify({ login: "__only-tail", password: "p" }),
+      JSON.stringify({ login: 1, password: "p" }),
+    ]) {
+      expect(parseDataImpulseCredentials(bad), bad).toBeNull();
     }
   });
 });

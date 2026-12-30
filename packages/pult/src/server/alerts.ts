@@ -833,7 +833,8 @@ function computeConditions(
   // Баланс: его срок плавает, поэтому это беда с началом и концом, а не дата.
   for (const resource of state.resources) {
     const balance = isRecordedBalance(resource) ? resource.balance : null;
-    if (!balance) continue;
+    // Остаток трафика в гигабайтах — не деньги: денежных тревог по нему нет.
+    if (!balance || balance.unit === "GB") continue;
     const key = `payment:balance:${resource.id}`;
     const active = activeByKey.get(key);
     if (!isBalanceFresh(balance, now)) {

@@ -1124,6 +1124,73 @@ describe("подключение сервиса к балансу", () => {
     });
   });
 
+  it("DataImpulse: поля логина и пароля вместо ключа; после сохранения очищены, секретов нет в состоянии", async () => {
+    const state = balanceState({ currency: null, balance: null });
+    const credentials = {
+      login: "proxy-user__country-de",
+      password: "super-secret-password",
+    };
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [] });
+      }
+      if (input === "/api/connections/dataimpulse" && method === "PUT") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ method, url: input, body });
+        return response(
+          200,
+          connection("dataimpulse", {
+            updatedAt: state.now,
+            polledAt: state.now,
+            pollResult: "ok",
+            pollReason: "ok",
+          }),
+        );
+      }
+      return response(404, { error: "not_found" });
+    });
+    const { controller } = setup(state, fetchImpl);
+
+    expect(await screen.findByRole("combobox", { name: "Сервис" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Сервис" }), {
+      target: { value: "dataimpulse" },
+    });
+    expect(screen.getByRole("link", { name: "Открыть кабинет DataImpulse" }).getAttribute("href")).toBe(
+      "https://dataimpulse.com/",
+    );
+    expect(screen.queryByLabelText("Ключ сервиса")).toBeNull();
+    const login = screen.getByLabelText("Логин DataImpulse") as HTMLInputElement;
+    const password = screen.getByLabelText("Пароль DataImpulse") as HTMLInputElement;
+    expect(password.type).toBe("password");
+
+    fireEvent.change(login, { target: { value: "   " } });
+    fireEvent.change(password, { target: { value: credentials.password } });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Введите логин и пароль DataImpulse",
+      );
+    });
+    expect(calls).toHaveLength(0);
+
+    fireEvent.change(login, { target: { value: credentials.login } });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      method: "PUT",
+      url: "/api/connections/dataimpulse",
+      body: { resourceId: "bal-1", ...credentials },
+    });
+    await waitFor(() => expect(login.value).toBe(""));
+    expect(password.value).toBe("");
+    expect(document.body.innerHTML).not.toContain(credentials.password);
+    expect(JSON.stringify(controller.getSnapshot())).not.toContain(credentials.password);
+    expect(JSON.stringify(localStorage)).not.toContain(credentials.password);
+  });
+
   it("валюта заблокирована только у вида «баланс»; у подключённого баланса до первого опроса валюта не требуется", async () => {
     const state = balanceState({ price: 100, currency: null, balance: null });
     const connected = connection("openrouter", {
