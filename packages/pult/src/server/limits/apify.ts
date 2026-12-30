@@ -23,16 +23,7 @@ export function parseApifyPaidUntil(body: unknown): string {
   if (typeof endAt !== "string") {
     throw new Error("Apify: в monthlyUsageCycle нет строки endAt");
   }
-  let date: string;
-  if (isoDate.safeParse(endAt).success) {
-    date = endAt;
-  } else if (isoDateTime.safeParse(endAt).success) {
-    date = endAt.slice(0, 10);
-  } else {
-    throw new Error("Apify: endAt не ISO 8601");
-  }
-  if (!isoDate.safeParse(date).success) {
-    throw new Error("Apify: endAt не корректная дата");
-  }
-  return date;
+  if (isoDate.safeParse(endAt).success) return endAt;
+  if (isoDateTime.safeParse(endAt).success) return endAt.slice(0, 10);
+  throw new Error("Apify: endAt не ISO 8601");
 }
