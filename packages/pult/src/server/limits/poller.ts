@@ -21,6 +21,7 @@ import type { Spaces } from "../spaces.js";
 import { deleteModelLimitsExcept, upsertModelLimit } from "../telemetry.repo.js";
 import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
+import { parseFalCredits } from "./fal.js";
 import { readLimitsEnv, type LimitsEnv, type TeamClaudeEnv, type TimewebEnv } from "./env.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
@@ -389,6 +390,15 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         }
         return { amount, currency: "USD" };
       }
+      case "fal":
+        return parseFalCredits(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("fal"),
+            { accept: "application/json", authorization: `Key ${key}` },
+            timeoutMs,
+          ),
+        );
       default: {
         const unknownService: never = service;
         throw new Error(`неизвестный сервис: ${String(unknownService)}`);

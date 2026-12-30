@@ -290,6 +290,7 @@ export const ruResources: ResourcesMessages = {
       deepseek: "DeepSeek",
       timeweb: "Timeweb Cloud",
       deepgram: "Deepgram",
+      fal: "fal.ai",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -344,6 +345,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть ключи Deepgram",
         access:
           "Нужен ключ с правом чтения биллинга (billing:read, роль Admin): у роли Member баланс не прочитать. Создайте отдельный ключ со сроком действия и никому его не показывайте.",
+      },
+      fal: {
+        where: "Ключ создаётся в кабинете fal: Dashboard → Keys.",
+        link: "Открыть ключи fal",
+        access:
+          "Ключу нужно отдельное право billing:usage:read — без него сервис не отдаёт баланс. Создайте отдельный ключ и никому его не показывайте.",
       },
     },
     reasons: {

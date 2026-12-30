@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { resourceSchema } from "../contract/index.js";
+import {
+  connectionServiceEnabled,
+  connectionServiceSchema,
+  resourceSchema,
+} from "../contract/index.js";
 import { buildApp, openDb, type PultConfig } from "./app.js";
 import { hashSessionKey } from "./auth.js";
 import { readConnectionKey, recordConnectionPoll } from "./connections.repo.js";
@@ -516,24 +520,30 @@ describe("server/connections: хранилище ключей сервисов",
     expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
   });
 
-  it("выключенный сервис нельзя подключить через API и он не появляется в списке", async () => {
+  it("выключенные сервисы нельзя подключить через API и они не появляются в списке", async () => {
     const t = await setup();
     const key = randomKey();
-    for (const method of ["PUT", "DELETE"] as const) {
-      const response = await t.call(
-        OWNER,
-        method,
-        "/api/connections/deepgram",
-        method === "PUT" ? { resourceId: "owner-balance", key } : undefined,
-      );
-      expect(response.statusCode).toBe(404);
-      expect(response.body).not.toContain(key);
+    const disabled = connectionServiceSchema.options.filter(
+      (service) => !connectionServiceEnabled[service],
+    );
+    expect(disabled.length).toBeGreaterThan(0);
+    for (const service of disabled) {
+      for (const method of ["PUT", "DELETE"] as const) {
+        const response = await t.call(
+          OWNER,
+          method,
+          `/api/connections/${service}`,
+          method === "PUT" ? { resourceId: "owner-balance", key } : undefined,
+        );
+        expect(response.statusCode).toBe(404);
+        expect(response.body).not.toContain(key);
+      }
+      expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, service)).toBeNull();
     }
     expect((await t.call(OWNER, "GET", "/api/connections")).json()).toEqual({
       available: true,
       connections: [],
     });
-    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepgram")).toBeNull();
   });
 
   it("ключ не попадает в журнал и в ответ при сбое записи", async () => {

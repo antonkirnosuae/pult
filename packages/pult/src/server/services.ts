@@ -22,6 +22,10 @@ export const SERVICES = {
     baseUrl: "https://api.deepgram.com",
     balanceUrl: "https://api.deepgram.com/v1/projects",
   },
+  fal: {
+    baseUrl: "https://api.fal.ai",
+    balanceUrl: "https://api.fal.ai/v1/account/billing?expand=credits",
+  },
 } as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
 export type ServiceId = ConnectionService;

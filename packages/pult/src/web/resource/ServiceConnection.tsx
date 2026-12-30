@@ -33,6 +33,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   deepseek: "https://platform.deepseek.com/api_keys",
   timeweb: "https://timeweb.cloud/my/api-keys",
   deepgram: "https://console.deepgram.com/",
+  fal: "https://fal.ai/dashboard/keys",
 };
 
 function isService(value: unknown): value is ConnectionService {

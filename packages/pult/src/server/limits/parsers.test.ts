@@ -4,10 +4,12 @@ import { parseTimewebFinances } from "./timeweb.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
 import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
+import { parseFalCredits } from "./fal.js";
 import {
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
+  RECORDED_FAL,
   RECORDED_OPENROUTER,
   RECORDED_TEAMCLAUDE,
   RECORDED_TIMEWEB,
@@ -210,6 +212,24 @@ describe("server/limits: записанные ответы", () => {
       { balances: [null] },
     ]) {
       expect(() => parseDeepgramBalances(bad)).toThrow(/Deepgram/);
+    }
+  });
+
+  it("fal: credits.current_balance в USD; нет credits или другая валюта — ошибка", () => {
+    expect(parseFalCredits(RECORDED_FAL)).toEqual({ amount: 9.5, currency: "USD" });
+    expect(
+      parseFalCredits({ credits: { current_balance: "3.25", currency: "usd" } }),
+    ).toEqual({ amount: 3.25, currency: "USD" });
+    for (const bad of [
+      {},
+      { username: "test" },
+      { credits: { current_balance: 9.5 } },
+      { credits: { current_balance: 9.5, currency: "EUR" } },
+      { credits: { current_balance: "bad", currency: "USD" } },
+      { credits: { current_balance: true, currency: "USD" } },
+      { credits: { current_balance: -1, currency: "USD" } },
+    ]) {
+      expect(() => parseFalCredits(bad)).toThrow(/Fal/);
     }
   });
 });

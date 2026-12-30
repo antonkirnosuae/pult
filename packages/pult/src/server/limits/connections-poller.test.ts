@@ -25,6 +25,7 @@ import {
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
+  RECORDED_FAL,
   RECORDED_OPENROUTER,
 } from "./fixtures.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
@@ -1290,6 +1291,128 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const failed = connectionOf(world, world.ownerDb, "deepgram");
       expect(failed?.pollReason).toBe("bad_response");
       expect(failed?.pollResult).toContain("Deepgram");
+    });
+  });
+
+  it("fal выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, balanceResource("owner-fal", "fal.ai"));
+    connect(world, world.ownerDb, world.ownerSpaceId, "fal", "owner-fal", randomKey());
+    const fetchMock = vi.fn(async () => jsonResponse({}));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(connectionServiceEnabled.fal).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getResource(world.ownerDb, "owner-fal")?.balance).toBeUndefined();
+    expect(connectionOf(world, world.ownerDb, "fal")).toMatchObject({
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+  });
+
+  it("fal включён флагом: Authorization Key, expand=credits, остаток USD в ресурс", async () => {
+    await withServiceEnabled("fal", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-fal", "fal.ai"));
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "fal", "owner-fal", key);
+      const seen: Array<{
+        url: string;
+        authorization: string | null;
+        redirect: RequestRedirect | undefined;
+      }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        seen.push({
+          url: String(input),
+          authorization: new Headers(init?.headers).get("authorization"),
+          redirect: init?.redirect,
+        });
+        return jsonResponse(RECORDED_FAL);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(seen).toEqual([
+        {
+          url: "https://api.fal.ai/v1/account/billing?expand=credits",
+          authorization: `Key ${key}`,
+          redirect: "error",
+        },
+      ]);
+      expect(getResource(world.ownerDb, "owner-fal")?.currency).toBe("USD");
+      expect(getResource(world.ownerDb, "owner-fal")?.balance).toEqual({
+        amount: 9.5,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "fal",
+      });
+      expect(connectionOf(world, world.ownerDb, "fal")).toMatchObject({
+        polledAt: NOW.toISOString(),
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  it("fal: ошибка ключа (401) сохраняет прошлый остаток, причина unauthorized, ключа нет в журнале", async () => {
+    await withServiceEnabled("fal", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-fal", "fal.ai", { currency: "USD", balance: previous }),
+      );
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "fal", "owner-fal", key);
+      const fetchMock = vi.fn(async () =>
+        jsonResponse({ error: `denied ${key} body-secret-marker` }, 401),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-fal")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "fal");
+      expect(failed?.pollReason).toBe("unauthorized");
+      expect(failed?.pollResult).toContain("401");
+      expect(failed?.pollResult).not.toContain(key);
+      expect(failed?.pollResult).not.toContain("body-secret-marker");
+      const log = logText(warn);
+      expect(log).toContain("401");
+      expect(log).not.toContain(key);
+      expect(log).not.toContain("body-secret-marker");
+    });
+  });
+
+  it("fal: ответ без credits — ошибка bad_response, прошлый остаток остаётся", async () => {
+    await withServiceEnabled("fal", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-fal", "fal.ai", { currency: "USD", balance: previous }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "fal", "owner-fal", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({ username: "test" }));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-fal")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "fal");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollResult).toContain("billing:usage:read");
     });
   });
 
