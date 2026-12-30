@@ -1026,7 +1026,7 @@ describe("probe/pult-probe.sh", () => {
       config: { version: "0.1.0", webDir: join(tmpdir(), "pult-probe-no-web"), ...AUTH },
     });
     try {
-      for (const file of ["pult-probe.sh", "pult-probe.service", "pult-probe.timer", "pult-payments.sh"]) {
+      for (const file of ["pult-probe.sh", "pult-probe.service", "pult-probe.timer", "pult-payments.sh", "pult-balance.sh"]) {
         const response = await app.inject({ method: "GET", url: `/probe/${file}` });
         expect(response.statusCode).toBe(200);
         expect(response.body).toBe(readFileSync(join(probeDir, file), "utf8"));

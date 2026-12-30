@@ -444,5 +444,10 @@ export const enResources: ResourcesMessages = {
     subscriptionKeyLabel: "Collector key:",
     subscriptionKeyOnceNote:
       "The key is shown once: save it — it will not appear when reopened.",
+    balanceSectionTitle: "Balance collector",
+    balanceNewKeyWarning:
+      "A new key revokes the old one: the previous collector will stop sending the balance.",
+    balanceHasResourceNote: (warning) =>
+      `The collector sends the balance from a measurement file. ${warning}`,
   },
 };

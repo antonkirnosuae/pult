@@ -114,7 +114,9 @@ export const requireSameOrigin: onRequestHookHandler = async (request, reply) =>
     request.url === "/ingest" ||
     request.url.startsWith("/ingest?") ||
     request.url === "/ingest/payment" ||
-    request.url.startsWith("/ingest/payment?")
+    request.url.startsWith("/ingest/payment?") ||
+    request.url === "/ingest/balance" ||
+    request.url.startsWith("/ingest/balance?")
   ) {
     return;
   }

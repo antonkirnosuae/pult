@@ -135,6 +135,7 @@ export const balanceSourceSchema = z.enum([
   "twocaptcha",
   "dataimpulse",
   "mobileproxy",
+  "xai",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 

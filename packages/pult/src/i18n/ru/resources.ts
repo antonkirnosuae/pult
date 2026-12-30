@@ -448,5 +448,10 @@ export const ruResources: ResourcesMessages = {
     subscriptionKeyLabel: "Ключ сборщика:",
     subscriptionKeyOnceNote:
       "Ключ виден один раз: сохраните его — при повторном открытии он не появится.",
+    balanceSectionTitle: "Сборщик остатка",
+    balanceNewKeyWarning:
+      "Новый ключ отменяет старый: прежний сборщик перестанет присылать остаток.",
+    balanceHasResourceNote: (warning) =>
+      `Сборщик присылает остаток счёта из файла замера. ${warning}`,
   },
 };

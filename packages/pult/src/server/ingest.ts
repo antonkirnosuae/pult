@@ -15,6 +15,7 @@ import {
   resourceSchema,
   silenceReachedAt,
   SILENT_AFTER_MS,
+  withBalanceDue,
   type Check,
   type Measurement,
   type Outage,
@@ -118,6 +119,17 @@ export const ingestPaymentSchema = z.object({
 });
 
 export type IngestPaymentBody = z.infer<typeof ingestPaymentSchema>;
+
+/**
+ * Остаток на счёте от сборщика, который читает готовый файл замера.
+ * Лишние поля файла сюда не попадают: схема их отбрасывает.
+ */
+export const ingestBalanceSchema = z.object({
+  balance: z.number().finite().nonnegative(),
+  measuredAt: isoDateTime,
+});
+
+export type IngestBalanceBody = z.infer<typeof ingestBalanceSchema>;
 
 export function hashBuilderToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -288,6 +300,81 @@ export type IngestOutcome =
 export type PaymentIngestOutcome =
   | { ok: true; resource: Resource; payment: Payment; unchanged: boolean }
   | { ok: false; code: 400 | 401 | 403 | 409 | 429; error: string };
+
+export type BalanceIngestOutcome =
+  | { ok: true; resource: Resource; unchanged: boolean }
+  | { ok: false; code: 400 | 401 | 403 | 409 | 429; error: string };
+
+/**
+ * Приём остатка от сборщика: ключ привязан к ресурсу вида balance с валютой
+ * USD и без неденежной единицы. Будущее время замера заменяется временем
+ * сервера, более старый замер не затирает записанный. Обновление устроено как
+ * опрос подключения: сохраняет ручной расход, пересчитывает прогноз срока.
+ */
+export function ingestBalance(
+  db: PultDb,
+  key: BuilderKey,
+  body: IngestBalanceBody,
+  now: Date,
+): BalanceIngestOutcome {
+  return withTransaction(db.raw, (): BalanceIngestOutcome => {
+    const fresh = findBuilderKeyByTokenHash(db, key.tokenHash);
+    if (!fresh || fresh.revokedAt !== null) {
+      return { ok: false, code: 401, error: "unauthorized" };
+    }
+    const current = getResource(db, fresh.resourceId);
+    if (!current) return { ok: false, code: 401, error: "unauthorized" };
+    if (current.kind !== "balance") {
+      return { ok: false, code: 403, error: "forbidden_kind" };
+    }
+    if (current.currency !== "USD") {
+      return { ok: false, code: 403, error: "forbidden_currency" };
+    }
+    if (current.balance?.unit !== undefined) {
+      return { ok: false, code: 403, error: "forbidden_unit" };
+    }
+
+    const serverIso = toUtcIso(now.toISOString());
+    const serverMs = now.getTime();
+    const incomingMs = Date.parse(body.measuredAt);
+    const measuredAt = incomingMs > serverMs ? serverIso : toUtcIso(body.measuredAt);
+    const recordedAt = current.balance?.recordedAt;
+    if (recordedAt !== undefined) {
+      const recordedMs = Date.parse(recordedAt);
+      if (Number.isFinite(recordedMs)) {
+        if (incomingMs < recordedMs) {
+          return { ok: false, code: 409, error: "stale_balance" };
+        }
+        if (incomingMs === recordedMs) {
+          return { ok: true, resource: current, unchanged: true };
+        }
+      }
+    }
+    if (fresh.lastSeenAt !== null) {
+      const lastMs = Date.parse(fresh.lastSeenAt);
+      if (Number.isFinite(lastMs) && serverMs - lastMs < INGEST_MIN_INTERVAL_MS) {
+        return { ok: false, code: 429, error: "too_frequent" };
+      }
+    }
+
+    const next = withBalanceDue(
+      resourceSchema.parse({
+        ...current,
+        currency: "USD",
+        balance: {
+          amount: body.balance,
+          dailySpend: current.balance?.dailySpend ?? null,
+          recordedAt: measuredAt,
+          source: "xai",
+        },
+      }),
+      now,
+    );
+    upsertResource(db, next, now);
+    touchBuilderKey(db, fresh.id, serverIso);
+    return { ok: true, resource: next, unchanged: false };
+  });
+}
 
 /**
  * Приём оплаты подписки от сборщика: пишет цену, валюту и последнюю оплату,

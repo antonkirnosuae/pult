@@ -78,12 +78,12 @@ export type ServerConnectOptions = {
   getResources?: () => readonly Resource[] | null;
   /** Перечитать состояние и вернуть ресурсы; null — перечитать не удалось. */
   reloadResources?: () => Promise<readonly Resource[] | null>;
-  /** Серверный сборщик замеров или сборщик оплат подписки. */
-  variant?: "server" | "subscription";
+  /** Серверный сборщик замеров, сборщик оплат подписки или остатка баланса. */
+  variant?: "server" | "subscription" | "balance";
 };
 
 export type ServerConnectState = {
-  variant: "server" | "subscription";
+  variant: "server" | "subscription" | "balance";
   hasResource: boolean;
   command: string | null;
   /** Отдельный сырой ключ, если сервер вернул его помимо команды. */
@@ -110,9 +110,13 @@ export function useServerConnect(
   const messages = dictionaries[locale].resources.connect;
   const variant = options?.variant ?? "server";
   const newKeyWarning =
-    variant === "subscription" ? messages.subscriptionNewKeyWarning : messages.newKeyWarning;
+    variant === "subscription"
+      ? messages.subscriptionNewKeyWarning
+      : variant === "balance"
+        ? messages.balanceNewKeyWarning
+        : messages.newKeyWarning;
   const getCommandFailed =
-    variant === "subscription" ? messages.subscriptionGetKeyFailed : messages.getCommandFailed;
+    variant === "server" ? messages.getCommandFailed : messages.subscriptionGetKeyFailed;
   const [resourceId, setResourceId] = useState(initialResourceId);
   const [command, setCommand] = useState<string | null>(null);
   const [keyToken, setKeyToken] = useState<string | null>(null);
@@ -250,7 +254,10 @@ export function useServerConnect(
           : null;
       const token =
         typeof key?.token === "string" && key.token.length > 0 ? key.token : null;
-      const display = installCommand ?? token;
+      // Сборщику остатка нужен сам ключ: команда установки серверного
+      // сборщика ему не подходит.
+      const display =
+        variant === "balance" ? token ?? installCommand : installCommand ?? token;
       if (display === null) {
         throw new Error("missing install command");
       }
@@ -334,9 +341,13 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
     copy,
   } = connect;
   const isSubscription = variant === "subscription";
-  const newKeyWarning = isSubscription
-    ? messages.subscriptionNewKeyWarning
-    : messages.newKeyWarning;
+  const isBalance = variant === "balance";
+  const isCollector = isSubscription || isBalance;
+  const newKeyWarning = isBalance
+    ? messages.balanceNewKeyWarning
+    : isSubscription
+      ? messages.subscriptionNewKeyWarning
+      : messages.newKeyWarning;
   if (error) {
     return (
       <>
@@ -352,7 +363,7 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
           <Icon name="refresh" size={16} />
           {actions.retry}
         </button>
-        {isSubscription ? null : <ConnectOptions connect={connect} />}
+        {isCollector ? null : <ConnectOptions connect={connect} />}
       </>
     );
   }
@@ -360,21 +371,23 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
     return (
       <>
         <p className="note">
-          {isSubscription
-            ? messages.subscriptionHasResourceNote(newKeyWarning)
-            : hasResource
-              ? messages.hasResourceNote(newKeyWarning)
-              : messages.createNote}
+          {isBalance
+            ? messages.balanceHasResourceNote(newKeyWarning)
+            : isSubscription
+              ? messages.subscriptionHasResourceNote(newKeyWarning)
+              : hasResource
+                ? messages.hasResourceNote(newKeyWarning)
+                : messages.createNote}
         </p>
         <button className="pill main" type="button" onClick={() => void provision()}>
-          <Icon name={isSubscription ? "copy" : "server"} size={16} />
-          {isSubscription
+          <Icon name={isCollector ? "copy" : "server"} size={16} />
+          {isCollector
             ? messages.subscriptionGetKey
             : hasResource
               ? messages.getNewCommand
               : messages.getCommand}
         </button>
-        {isSubscription ? null : <ConnectOptions connect={connect} />}
+        {isCollector ? null : <ConnectOptions connect={connect} />}
       </>
     );
   }
@@ -402,21 +415,21 @@ export function ServerConnect({ connect }: { connect: ServerConnectState }) {
           {messages.copiedNote}
         </p>
       ) : null}
-      {isSubscription && keyToken ? (
+      {isCollector && keyToken ? (
         <p className="note" role="note">
           {messages.subscriptionKeyLabel} <code>{keyToken}</code>
         </p>
       ) : null}
-      {isSubscription ? null : (
+      {isCollector ? null : (
         <p className="wait">
           <i className="pulse" />
           {messages.waitingServer}
         </p>
       )}
       <p className="note" role="note">
-        {isSubscription ? messages.subscriptionKeyOnceNote : messages.keyOnceNote}
+        {isCollector ? messages.subscriptionKeyOnceNote : messages.keyOnceNote}
       </p>
-      {isSubscription ? null : <ConnectOptions connect={connect} />}
+      {isCollector ? null : <ConnectOptions connect={connect} />}
     </>
   );
 }
@@ -454,6 +467,22 @@ export function SubscriptionCollectorSection({
   return (
     <section className="connect">
       <h3>{messages.subscriptionSectionTitle}</h3>
+      <ServerConnect connect={connect} />
+    </section>
+  );
+}
+
+/** Ключ сборщика остатка в карточке долларового баланса. */
+export function BalanceCollectorSection({
+  resourceId,
+}: {
+  resourceId: string;
+}) {
+  const messages = useT().resources.connect;
+  const connect = useServerConnect(resourceId, undefined, { variant: "balance" });
+  return (
+    <section className="connect">
+      <h3>{messages.balanceSectionTitle}</h3>
       <ServerConnect connect={connect} />
     </section>
   );

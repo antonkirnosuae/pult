@@ -591,6 +591,9 @@ export type ResourcesMessages = {
     subscriptionGetKeyFailed: string;
     subscriptionKeyLabel: string;
     subscriptionKeyOnceNote: string;
+    balanceSectionTitle: string;
+    balanceNewKeyWarning: string;
+    balanceHasResourceNote: (warning: string) => string;
   };
 };
 

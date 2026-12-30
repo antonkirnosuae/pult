@@ -20,6 +20,8 @@ import {
   extractBuilderToken,
   hashBuilderToken,
   INGEST_BODY_LIMIT,
+  ingestBalance,
+  ingestBalanceSchema,
   ingestBodySchema,
   ingestMeasurement,
   ingestPayment,
@@ -48,6 +50,8 @@ export { apiPlugin } from "./api.js";
 export {
   authenticateBuilderKey,
   hashBuilderToken,
+  ingestBalance,
+  ingestBalanceSchema,
   ingestBodySchema,
   ingestMeasurement,
   ingestPayment,
@@ -341,6 +345,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       file: "pult-payments.sh",
       type: "text/x-shellscript; charset=utf-8",
     },
+    {
+      route: "/probe/pult-balance.sh",
+      file: "pult-balance.sh",
+      type: "text/x-shellscript; charset=utf-8",
+    },
   ];
   for (const { route, file, type } of probeRoutes) {
     app.get(route, async (_request, reply) => {
@@ -428,6 +437,46 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       return reply
         .code(200)
         .send({ ok: true, resource: result.resource, payment: result.payment, unchanged: result.unchanged });
+    },
+  );
+
+  // Приём остатка баланса от сборщика готового файла замера: тот же ключ,
+  // что у /ingest, только для ресурса вида balance в долларах без единицы GB.
+  app.post(
+    "/ingest/balance",
+    { bodyLimit: INGEST_BODY_LIMIT },
+    async (request, reply) => {
+      const at = now();
+      const token = extractBuilderToken(request.headers);
+      const target = resolveIngestTarget({ hub, spaces, legacyDb: db, token });
+      if (!target.ok) {
+        request.log.error("Не удалось открыть пространство ключа сборщика баланса");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      const ingestDb = target.db;
+      let key;
+      try {
+        key = authenticateBuilderKey(ingestDb, token);
+      } catch (error) {
+        request.log.error({ err: error }, "Не удалось проверить ключ сборщика баланса");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      if (!key) return reply.code(401).send({ error: "unauthorized" });
+      const parsed = ingestBalanceSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "validation", details: parsed.error.flatten() });
+      }
+      let result;
+      try {
+        result = ingestBalance(ingestDb, key, parsed.data, at);
+      } catch (error) {
+        request.log.error({ err: error }, "Не удалось записать остаток в пространство");
+        return reply.code(503).send({ error: "space_unavailable" });
+      }
+      if (!result.ok) return reply.code(result.code).send({ error: result.error });
+      return reply
+        .code(200)
+        .send({ ok: true, resource: result.resource, unchanged: result.unchanged });
     },
   );
 

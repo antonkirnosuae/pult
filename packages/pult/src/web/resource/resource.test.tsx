@@ -2617,3 +2617,105 @@ describe("карточка подписки: последняя оплата и 
     expect(controller.getSnapshot().data?.resources[0]?.id).toBe("sub");
   });
 });
+
+describe("карточка долларового баланса: ключ сборщика остатка", () => {
+  it("выдаёт ключ сборщика и показывает именно ключ, а не команду сервера", async () => {
+    const base = resourceFixtureState("server");
+    const state: PultStateResponse = {
+      ...base,
+      resources: [
+        {
+          ...base.resources[0]!,
+          id: "bal",
+          kind: "balance",
+          name: "xAI API",
+          price: null,
+          currency: "USD",
+          period: null,
+          paidUntil: null,
+          hoster: "xAI",
+          note: "",
+          balance: {
+            amount: 12.5,
+            dailySpend: null,
+            recordedAt: "2026-11-18T09:00:00.000Z",
+            source: "xai",
+          },
+        },
+      ],
+      measurements: [],
+      checks: [],
+      incidents: [],
+      payments: [],
+      paymentLog: [],
+    };
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/resources/bal/builder-key" && init?.method === "POST") {
+        return response(201, {
+          token: "balance-key-once",
+          installCommand: "curl -fsSL https://pult.example/probe.sh | sh",
+        });
+      }
+      return response(404, { error: "not_found" });
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openResource(getPanels(), controller));
+
+    expect(screen.getByText("Сборщик остатка")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /ключ сборщика/i }));
+    expect(await screen.findByText("balance-key-once")).toBeTruthy();
+    expect(document.body.textContent ?? "").not.toContain("probe.sh");
+    expect(screen.getByText(/Ключ виден один раз/)).toBeTruthy();
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/resources/bal/builder-key",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("у рублёвого баланса и у баланса в ГБ ключа сборщика остатка нет", async () => {
+    const base = resourceFixtureState("server");
+    for (const overrides of [
+      { currency: "RUB" as const },
+      {
+        currency: "USD" as const,
+        balance: {
+          amount: 5,
+          dailySpend: null,
+          recordedAt: "2026-11-18T09:00:00.000Z",
+          source: "manual" as const,
+          unit: "GB" as const,
+        },
+      },
+    ]) {
+      cleanup();
+      const state: PultStateResponse = {
+        ...base,
+        resources: [
+          {
+            ...base.resources[0]!,
+            id: "bal",
+            kind: "balance",
+            name: "Баланс",
+            price: null,
+            period: null,
+            paidUntil: null,
+            note: "",
+            ...overrides,
+          },
+        ],
+        measurements: [],
+        checks: [],
+        incidents: [],
+        payments: [],
+        paymentLog: [],
+      };
+      const fetchImpl = vi.fn(async () => response(200, state));
+      const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+      act(() => openResource(getPanels(), controller));
+      expect(screen.queryByText("Сборщик остатка")).toBeNull();
+    }
+  });
+});

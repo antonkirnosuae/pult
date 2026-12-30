@@ -23,7 +23,11 @@ import {
   type MeterView,
 } from "./derive";
 import { openResourceEditPanel } from "./ResourceEdit";
-import { ConnectSection, SubscriptionCollectorSection } from "./connect";
+import {
+  BalanceCollectorSection,
+  ConnectSection,
+  SubscriptionCollectorSection,
+} from "./connect";
 import { ServerLoadCharts } from "../load/ServerLoad";
 import { useLoadAutoRefresh, useLoadOptional } from "../load/context";
 
@@ -699,6 +703,13 @@ export function ResourcePanelContent({
 
       {resource.kind === "subscription" && resource.ownership !== "other" ? (
         <SubscriptionCollectorSection key="collector" resourceId={resource.id} />
+      ) : null}
+
+      {resource.kind === "balance" &&
+      resource.ownership !== "other" &&
+      resource.currency === "USD" &&
+      resource.balance?.unit !== "GB" ? (
+        <BalanceCollectorSection key="balance-collector" resourceId={resource.id} />
       ) : null}
 
       {view.holds.length > 0 || resource.note ? (
