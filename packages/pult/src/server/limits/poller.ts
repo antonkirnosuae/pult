@@ -423,7 +423,8 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
             currency: "USD",
             balance: {
               amount,
-              dailySpend: current.balance?.dailySpend ?? null,
+              dailySpend:
+                current.currency === "USD" ? (current.balance?.dailySpend ?? null) : null,
               recordedAt: polledAt,
               source: service,
             },

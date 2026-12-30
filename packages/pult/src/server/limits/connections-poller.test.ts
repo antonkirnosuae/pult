@@ -584,11 +584,12 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     expect(logText(warn)).not.toContain(dsKey);
   });
 
-  it("сохранённый dailySpend не затирается опросом, а новый баланс получает null", async () => {
+  it("сохранённый dailySpend в USD не затирается опросом, а новый баланс получает null", async () => {
     const world = makeWorld();
     upsertResource(
       world.ownerDb,
       balanceResource("owner-or", "OpenRouter", {
+        currency: "USD",
         balance: {
           amount: 5,
           dailySpend: 2,
@@ -621,6 +622,63 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       dailySpend: null,
       recordedAt: NOW.toISOString(),
       source: "deepseek",
+    });
+  });
+
+  it("при смене валюты на USD прежний dailySpend сбрасывается (рубли и пустая валюта)", async () => {
+    const world = makeWorld();
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-or", "OpenRouter", {
+        currency: "RUB",
+        balance: {
+          amount: 500,
+          dailySpend: 100,
+          recordedAt: "2026-11-18T06:00:00.000Z",
+          source: "manual",
+        },
+      }),
+    );
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-ds", "DeepSeek", {
+        balance: {
+          amount: 100,
+          dailySpend: 50,
+          recordedAt: "2026-11-18T06:00:00.000Z",
+          source: "manual",
+        },
+      }),
+    );
+    connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", randomKey());
+    connect(world, world.ownerDb, world.ownerSpaceId, "deepseek", "owner-ds", randomKey());
+
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://openrouter.ai/api/v1/credits") return jsonResponse(RECORDED_OPENROUTER);
+      if (url === "https://api.deepseek.com/user/balance") return jsonResponse(RECORDED_DEEPSEEK);
+      throw new Error(`неожиданный запрос ${url}`);
+    });
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(getResource(world.ownerDb, "owner-or")).toMatchObject({
+      currency: "USD",
+      balance: {
+        amount: 6.75,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "openrouter",
+      },
+    });
+    expect(getResource(world.ownerDb, "owner-ds")).toMatchObject({
+      currency: "USD",
+      balance: {
+        amount: 8,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "deepseek",
+      },
     });
   });
 });
