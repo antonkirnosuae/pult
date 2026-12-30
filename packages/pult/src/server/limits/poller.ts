@@ -258,15 +258,31 @@ function errorReason(error: unknown, secret?: string): string {
   return reason.trim() === "" ? "неизвестная ошибка" : reason;
 }
 
+type ParsedConnectionBalance = {
+  amount: number;
+  /** null — в ответе валюта не распознана, валюту ресурса не меняем. */
+  currency: Currency | null;
+  /** Расход в день из ответа сервиса; undefined — сервис его не отдаёт. */
+  dailySpend?: number;
+};
+
 function parseConnectionBalance(
   service: ServiceId,
   body: unknown,
-): { amount: number; currency: Currency } {
+): ParsedConnectionBalance {
   switch (service) {
     case "openrouter":
       return parseOpenRouterCredits(body);
     case "deepseek":
       return parseDeepSeekBalance(body);
+    case "timeweb": {
+      const parsed = parseTimewebFinances(body);
+      return {
+        amount: parsed.balance,
+        currency: asCurrency(parsed.currency),
+        dailySpend: parsed.dailySpend,
+      };
+    }
     default: {
       const unknownService: never = service;
       throw new Error(`неизвестный сервис: ${String(unknownService)}`);
@@ -386,7 +402,14 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
     const recordedAt = nowDate.toISOString();
     const currency = asCurrency(finances.currency);
     withTransaction(db.raw, () => {
-      const resources = listResources(db).filter(isTimewebBalanceResource);
+      // Личное подключение главнее ключа владельца: ресурс с собственным
+      // ключом обновляет опрос подключения, а ключ окружения его не трогает.
+      const connected = new Set(
+        listConnections(db).map((connection) => connection.resourceId),
+      );
+      const resources = listResources(db).filter(
+        (resource) => isTimewebBalanceResource(resource) && !connected.has(resource.id),
+      );
       for (const resource of resources) {
         const next = withBalanceDue(
           {
@@ -464,7 +487,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       fail(failureReason(error), errorReason(error, key));
       return;
     }
-    let parsed: { amount: number; currency: Currency };
+    let parsed: ParsedConnectionBalance;
     try {
       parsed = parseConnectionBalance(service, body);
     } catch (error) {
@@ -509,18 +532,29 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           });
           return reason;
         }
-        // Расход в прежней валюте нельзя считать в валюте сервиса: при смене
-        // одной известной валюты на другую сбрасываем его. Если валюта раньше
-        // была неизвестна (null), прежний расход не стираем.
+        // Расход из ответа сервиса (Timeweb) пишем как есть; для сервисов без
+        // расхода в ответе сохраняем ручной. Расход в прежней валюте нельзя
+        // считать в валюте сервиса: при смене одной известной валюты на другую
+        // сбрасываем его. Если валюта раньше была неизвестна (null), прежний
+        // расход не стираем.
+        const parsedCurrency = parsed.currency;
         const currencyChanged =
-          current.currency !== null && current.currency !== parsed.currency;
+          parsedCurrency !== null &&
+          current.currency !== null &&
+          current.currency !== parsedCurrency;
+        const dailySpend =
+          parsed.dailySpend !== undefined
+            ? parsed.dailySpend
+            : currencyChanged
+              ? null
+              : current.balance?.dailySpend ?? null;
         const next = withBalanceDue(
           {
             ...current,
-            currency: parsed.currency,
+            ...(parsedCurrency !== null ? { currency: parsedCurrency } : {}),
             balance: {
               amount: parsed.amount,
-              dailySpend: currencyChanged ? null : current.balance?.dailySpend ?? null,
+              dailySpend,
               recordedAt: polledAt,
               source: service,
             },

@@ -14,6 +14,10 @@ export const SERVICES = {
     baseUrl: "https://api.deepseek.com",
     balanceUrl: "https://api.deepseek.com/user/balance",
   },
+  timeweb: {
+    baseUrl: "https://api.timeweb.cloud",
+    balanceUrl: "https://api.timeweb.cloud/api/v1/account/finances",
+  },
 } as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
 export type ServiceId = ConnectionService;

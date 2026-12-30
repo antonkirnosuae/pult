@@ -14,6 +14,7 @@ import {
   isAiSubscription,
   moscowDateParts,
   resourceOwnershipSchema,
+  type ConnectionService,
   type Currency,
   type Locale,
   type Resource,
@@ -450,17 +451,19 @@ export function ResourceEditContent({
   const initialRef = useRef<Draft | null>(draft);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
-  const [balanceConnected, setBalanceConnected] = useState(false);
-  const balanceConnectedRef = useRef(false);
-  // При подключении/отключении сервиса поле остатка берёт актуальное значение
-  // ресурса; базу сравнения для остатка тоже сдвигаем, чтобы набранное, но не
+  const [connectedService, setConnectedService] = useState<ConnectionService | null>(null);
+  const connectedServiceRef = useRef<ConnectionService | null>(null);
+  const balanceConnected = connectedService !== null;
+  const balanceSpendLocked = connectedService === "timeweb";
+  // При подключении/отключении сервиса поля остатка и расхода берут актуальные
+  // значения ресурса; базу сравнения тоже сдвигаем, чтобы набранное, но не
   // сохранённое ручное число не ушло как ручной остаток, а после отключения
   // прежнее число снова считалось изменением.
   const handleConnectionChange = useCallback(
-    (connected: boolean) => {
-      const changed = balanceConnectedRef.current !== connected;
-      balanceConnectedRef.current = connected;
-      setBalanceConnected(connected);
+    (service: ConnectionService | null) => {
+      const changed = connectedServiceRef.current !== service;
+      connectedServiceRef.current = service;
+      setConnectedService(service);
       if (!changed) return;
       const data = controller.getSnapshot().data ?? initialState ?? null;
       const currentResource = editId
@@ -469,16 +472,34 @@ export function ResourceEditContent({
       const actualAmount = currentResource?.balance
         ? formatPriceInput(currentResource.balance.amount, locale)
         : "";
+      const actualSpend =
+        currentResource?.balance && currentResource.balance.dailySpend !== null
+          ? formatPriceInput(currentResource.balance.dailySpend, locale)
+          : "";
       setDraft((currentDraft) =>
-        currentDraft ? { ...currentDraft, balanceAmount: actualAmount } : currentDraft,
+        currentDraft
+          ? {
+              ...currentDraft,
+              balanceAmount: actualAmount,
+              balanceDailySpend: actualSpend,
+            }
+          : currentDraft,
       );
       if (initialRef.current) {
-        initialRef.current = { ...initialRef.current, balanceAmount: actualAmount };
+        initialRef.current = {
+          ...initialRef.current,
+          balanceAmount: actualAmount,
+          balanceDailySpend: actualSpend,
+        };
       }
-      if (connected) {
+      if (service !== null) {
         setFieldErrors((current) => {
-          if (!current.balanceAmount) return current;
-          const { balanceAmount: _removed, ...rest } = current;
+          if (!current.balanceAmount && !current.balanceDailySpend) return current;
+          const {
+            balanceAmount: _removedAmount,
+            balanceDailySpend: _removedSpend,
+            ...rest
+          } = current;
           return rest;
         });
       }
@@ -1091,13 +1112,18 @@ export function ResourceEditContent({
           aria-label={editMessages.balanceDailySpend}
           inputMode="decimal"
           value={draft.balanceDailySpend}
+          disabled={balanceSpendLocked}
           onChange={(event) => update({ balanceDailySpend: event.target.value })}
         />
         <FieldError message={fieldErrors.balanceDailySpend} />
       </label>
 
       {balanceConnected ? (
-        <p className="note">{messages.connections.balanceLocked}</p>
+        <p className="note">
+          {balanceSpendLocked
+            ? messages.connections.balanceAndSpendLocked
+            : messages.connections.balanceLocked}
+        </p>
       ) : null}
 
       {!isCreate && resource?.balance && state ? (
