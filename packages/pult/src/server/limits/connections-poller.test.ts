@@ -1695,20 +1695,21 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
   });
 
   it("2Captcha выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
-    const world = makeWorld();
-    upsertResource(world.ownerDb, balanceResource("owner-2c", "2Captcha"));
-    connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", randomKey());
-    const fetchMock = vi.fn(async () => jsonResponse({}));
-    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
-    await poller.pollOnce();
+    await withServiceDisabled("twocaptcha", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-2c", "2Captcha"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({}));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
 
-    expect(connectionServiceEnabled.twocaptcha).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(getResource(world.ownerDb, "owner-2c")?.balance).toBeUndefined();
-    expect(connectionOf(world, world.ownerDb, "twocaptcha")).toMatchObject({
-      polledAt: null,
-      pollResult: null,
-      pollReason: null,
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "twocaptcha")).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
     });
   });
 
@@ -1789,6 +1790,44 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const failed = connectionOf(world, world.ownerDb, "twocaptcha");
       expect(failed?.pollReason).toBe("unauthorized");
       expect(failed?.pollResult).toContain("2Captcha");
+      expect(failed?.pollResult).not.toContain(key);
+      expect(failed?.pollResult).not.toContain("body-secret-marker");
+      const log = logText(warn);
+      expect(log).not.toContain(key);
+      expect(log).not.toContain("body-secret-marker");
+    });
+  });
+
+  it("2Captcha: ненулевой errorId не по коду ключа — временная ошибка bad_response, а не unauthorized", async () => {
+    await withServiceEnabled("twocaptcha", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-2c", "2Captcha", { currency: "USD", balance: previous }),
+      );
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", key);
+      const fetchMock = vi.fn(async () =>
+        jsonResponse({
+          errorId: 1,
+          errorCode: "ERROR_TOO_MANY_REQUESTS",
+          echo: `${key} body-secret-marker`,
+        }),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "twocaptcha");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollReason).not.toBe("unauthorized");
+      expect(failed?.pollResult).toContain("временная ошибка сервиса");
       expect(failed?.pollResult).not.toContain(key);
       expect(failed?.pollResult).not.toContain("body-secret-marker");
       const log = logText(warn);
