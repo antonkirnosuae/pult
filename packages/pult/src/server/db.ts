@@ -30,7 +30,8 @@ export type Migration = {
  * и объём/остаток диска в замере, версия 8 — список всех дисков сервера (JSON),
  * версия 9 — индексы для чистки происшествий/тревог и выборки последних 200,
  * версия 10 — адрес вебхука, версия 11 — признак подписки на ИИ `is_ai`
- * (nullable: старые записи читаются как null).
+ * (nullable: старые записи читаются как null), версия 12 — подключения сервисов
+ * (ключ только шифртекстом).
  * Новые миграции только дописываются в конец списка.
  */
 export const MIGRATIONS: readonly Migration[] = [
@@ -255,6 +256,19 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 11,
     sql: `
       ALTER TABLE resources ADD COLUMN is_ai INTEGER;
+    `,
+  },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE connections (
+        service TEXT PRIMARY KEY,
+        resource_id TEXT NOT NULL UNIQUE REFERENCES resources(id) ON DELETE CASCADE,
+        secret TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        polled_at TEXT,
+        poll_result TEXT
+      );
     `,
   },
 ];

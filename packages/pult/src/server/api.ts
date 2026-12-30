@@ -12,7 +12,9 @@ import {
   sendTestAlert,
   type AlertKind,
 } from "./alerts.js";
+import { deleteConnection, listConnections, saveConnection } from "./connections.repo.js";
 import { transaction } from "./db.js";
+import { isServiceId } from "./services.js";
 import { getPersonBySub } from "./hub.js";
 import {
   alertLocale,
@@ -38,7 +40,7 @@ import {
 } from "./inputs.js";
 import { markResourcePaid } from "./payments.repo.js";
 import { deleteProject, getProject, listProjects } from "./projects.repo.js";
-import { deleteResource, removeProjectFromResources } from "./resources.repo.js";
+import { deleteResource, getResource, removeProjectFromResources } from "./resources.repo.js";
 import {
   createMcpKey,
   listMcpKeys,
@@ -82,6 +84,19 @@ const inviteCreateSchema = z.preprocess(
     label: z.string().trim().max(INVITE_LABEL_MAX_LENGTH).optional(),
   }),
 );
+
+/** Ключ сервиса: только печатные символы без пробелов — он уйдёт в заголовок. */
+const connectionBodySchema = z
+  .object({
+    resourceId: z.string().min(1).max(200),
+    key: z
+      .string()
+      .trim()
+      .min(1)
+      .max(512)
+      .regex(/^[\x21-\x7e]+$/),
+  })
+  .strict();
 
 function requestLocale(request: FastifyRequest): Locale {
   return localeFromAcceptLanguage(request.headers["accept-language"]);
@@ -424,6 +439,57 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
       });
       if (!issued) return reply.code(404).send({ error: "not_found" });
       return reply.code(201).header("cache-control", "no-store").send(issued);
+    },
+  );
+
+  // Ключи сервисов (PULT-61): принимаем и удаляем, обратно не отдаём. Через
+  // MCP их нет намеренно — ключ остался бы в переписке с ИИ.
+  api.get("/api/connections", async (request) => ({
+    available: api.pultSecretsKey !== null,
+    connections: listConnections(spaceDbOf(request)),
+  }));
+
+  api.put<{ Params: { service: string } }>(
+    "/api/connections/:service",
+    async (request, reply) => {
+      const { service } = request.params;
+      const spaceId = spaceIdOf(request);
+      if (!isServiceId(service) || spaceId === null) {
+        return reply.code(404).send({ error: "not_found" });
+      }
+      const secretsKey = api.pultSecretsKey;
+      if (secretsKey === null) {
+        return reply.code(503).send({
+          error: "secrets_unavailable",
+          message: dictionaries[requestLocale(request)].errors.secretsUnavailable,
+        });
+      }
+      const parsed = connectionBodySchema.safeParse(request.body);
+      if (!parsed.success) return validationError(reply, parsed.error, requestLocale(request));
+      const db = spaceDbOf(request);
+      const resource = getResource(db, parsed.data.resourceId);
+      if (!resource) return reply.code(404).send({ error: "not_found" });
+      if (resource.kind !== "balance") return reply.code(400).send({ error: "not_balance" });
+      const saved = saveConnection(db, {
+        secretsKey,
+        spaceId,
+        service,
+        ...parsed.data,
+        now: api.pultNow(),
+      });
+      if (saved === "resource_taken") return reply.code(409).send({ error: "resource_taken" });
+      return saved;
+    },
+  );
+
+  api.delete<{ Params: { service: string } }>(
+    "/api/connections/:service",
+    async (request, reply) => {
+      const { service } = request.params;
+      if (!isServiceId(service) || !deleteConnection(spaceDbOf(request), service)) {
+        return reply.code(404).send({ error: "not_found" });
+      }
+      return reply.code(204).send();
     },
   );
 

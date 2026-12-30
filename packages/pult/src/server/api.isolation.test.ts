@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,6 +119,25 @@ describe("server/api изоляция второго человека", () => {
       }),
     );
     upsertProject(ownerDb, { id: "owner-proj", name: "Проект владельца", order: 1 });
+    upsertResource(
+      ownerDb,
+      resourceSchema.parse({
+        id: "owner-balance",
+        kind: "balance",
+        name: "Баланс владельца",
+        price: null,
+        currency: null,
+        period: "month",
+        paidUntil: null,
+        payment: "manual",
+        ownership: "own",
+      }),
+    );
+    ownerDb.raw
+      .prepare(
+        "INSERT INTO connections (service, resource_id, secret, updated_at) VALUES ('openrouter', 'owner-balance', 'owner-ciphertext', ?)",
+      )
+      .run(NOW.toISOString());
     insertMeasurement(ownerDb, {
       id: "owner-m",
       resourceId: "owner-srv",
@@ -202,7 +222,7 @@ describe("server/api изоляция второго человека", () => {
       db: ownerDb,
       hub,
       spaces,
-      config: AUTH,
+      config: { ...AUTH, secretsKey: randomBytes(32).toString("base64") },
       now: () => NOW,
     });
     await app.ready();
@@ -379,6 +399,31 @@ describe("server/api изоляция второго человека", () => {
         expect(response.statusCode).toBe(403);
         expect(response.json()).toEqual({ error: "forbidden" });
         expect(listAlerts(ownerDb).map((alert) => alert.eventKey)).toEqual(["owner-alert"]);
+      },
+      "GET /api/connections": async () => {
+        const response = await inject("GET", "/api/connections");
+        expect(response.statusCode).toBe(200);
+        expect(response.json().connections).toEqual([]);
+        expect(response.body).not.toContain("owner-balance");
+      },
+      "PUT /api/connections/:service": async () => {
+        const response = await inject("PUT", "/api/connections/openrouter", {
+          resourceId: "owner-balance",
+          key: `test-${randomBytes(16).toString("hex")}`,
+        });
+        expect(response.statusCode).toBe(404);
+        const row = ownerDb.raw.prepare("SELECT secret FROM connections").get() as {
+          secret: string;
+        };
+        expect(row.secret).toBe("owner-ciphertext");
+      },
+      "DELETE /api/connections/:service": async () => {
+        const response = await inject("DELETE", "/api/connections/openrouter");
+        expect(response.statusCode).toBe(404);
+        const count = ownerDb.raw.prepare("SELECT COUNT(*) AS c FROM connections").get() as {
+          c: number;
+        };
+        expect(Number(count.c)).toBe(1);
       },
       "GET /api/projects": async () => {
         const response = await inject("GET", "/api/projects");

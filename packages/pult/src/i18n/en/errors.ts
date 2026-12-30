@@ -19,6 +19,8 @@ export const enErrors: ErrorsMessages = {
   noSuchDate: "no such date in the calendar",
   invalidTimeOffset: "invalid time offset",
   webhookUrlInvalid: "Webhook address must be an http(s) URL",
+  secretsUnavailable:
+    "Key storage is off: the server has no PULT_SECRETS_KEY master key.",
 
   limitResources: (max) =>
     `Limit reached: no more than ${max} resources per space. Change an existing resource or delete an unnecessary one.`,

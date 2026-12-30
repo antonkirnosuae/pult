@@ -13,6 +13,8 @@ declare module "fastify" {
     pultHub: HubDb;
     pultSpaces: Spaces;
     pultConfig: PultConfig;
+    /** Разобранный главный ключ; null — хранение ключей сервисов выключено. */
+    pultSecretsKey: Buffer | null;
     pultNow: () => Date;
     pultGetSession: SessionLookup;
     pultAlerts: AlertRuntime;

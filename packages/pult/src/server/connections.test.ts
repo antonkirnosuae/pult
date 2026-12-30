@@ -1,0 +1,370 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Writable } from "node:stream";
+import { afterEach, describe, expect, it } from "vitest";
+import { resourceSchema } from "../contract/index.js";
+import { buildApp, openDb, type PultConfig } from "./app.js";
+import { hashSessionKey } from "./auth.js";
+import { readConnectionKey } from "./connections.repo.js";
+import {
+  bootstrapOwnerSpace,
+  createPerson,
+  hubDbPath,
+  openHubDb,
+} from "./hub.js";
+import { upsertResource } from "./resources.repo.js";
+import { parseMasterKey } from "./sealed-box.js";
+import { createSession } from "./sessions.repo.js";
+import { Spaces } from "./spaces.js";
+
+const OWNER = "owner-sub";
+const FRIEND = "friend-sub";
+const ORIGIN = "http://127.0.0.1:3030";
+const NOW = new Date("2026-11-18T10:00:00.000Z");
+
+const closers: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+/** Выдуманные значения, свои на каждый запуск: настоящих ключей в тестах нет. */
+const randomKey = (): string => `test-${randomBytes(24).toString("hex")}`;
+const randomMasterKey = (): string => randomBytes(32).toString("base64");
+
+function balance(id: string, kind: "balance" | "server" = "balance") {
+  return resourceSchema.parse({
+    id,
+    kind,
+    name: id,
+    price: null,
+    currency: null,
+    period: "month",
+    paidUntil: null,
+    payment: "manual",
+    ownership: "own",
+  });
+}
+
+async function setup(options: { secretsKey?: string } = {}) {
+  const secretsKey = options.secretsKey ?? randomMasterKey();
+  const dir = mkdtempSync(join(tmpdir(), "pult-connections-"));
+  closers.push(() => rmSync(dir, { recursive: true, force: true }));
+  const legacyPath = join(dir, "pult.sqlite");
+  const ownerDb = openDb(legacyPath);
+  const hub = openHubDb(hubDbPath(legacyPath));
+  const boot = bootstrapOwnerSpace({ hub, legacyDb: ownerDb, ownerSub: OWNER, now: NOW });
+  const friend = createPerson(hub, { sub: FRIEND, name: "Друг", createdAt: NOW.toISOString() });
+  const spaces = new Spaces({
+    baseDir: dir,
+    legacy: { spaceId: boot.person.spaceId, dbPath: legacyPath },
+  });
+  const friendDb = spaces.open(friend.spaceId);
+  upsertResource(ownerDb, balance("owner-balance"));
+  upsertResource(ownerDb, balance("owner-second"));
+  upsertResource(ownerDb, balance("owner-server", "server"));
+  upsertResource(friendDb, balance("friend-balance"));
+
+  const sessionKeys = { [OWNER]: "owner-session", [FRIEND]: "friend-session" };
+  for (const [sub, key] of Object.entries(sessionKeys)) {
+    createSession(hub, {
+      id: hashSessionKey(key),
+      sub,
+      name: sub,
+      createdAt: new Date(NOW.getTime() - 60_000).toISOString(),
+      expiresAt: new Date(NOW.getTime() + 60_000).toISOString(),
+    });
+  }
+
+  let log = "";
+  const stream = new Writable({
+    write(chunk, _encoding, done) {
+      log += String(chunk);
+      done();
+    },
+  });
+  const config: Partial<PultConfig> = {
+    webDir: join(dir, "no-web"),
+    ownerSub: OWNER,
+    oidcIssuer: "https://taskless.ru/api",
+    oidcClientId: "tl_pult",
+    oidcClientSecret: "",
+    publicUrl: ORIGIN,
+    secretsKey,
+  };
+  const app = await buildApp({
+    db: ownerDb,
+    hub,
+    spaces,
+    config,
+    now: () => NOW,
+    logger: { stream },
+  });
+  await app.ready();
+  closers.push(async () => {
+    await app.close();
+    spaces.closeAll();
+    hub.close();
+  });
+
+  const call = (
+    sub: typeof OWNER | typeof FRIEND,
+    method: "GET" | "PUT" | "DELETE",
+    url: string,
+    payload?: Record<string, unknown>,
+  ) =>
+    app.inject({
+      method,
+      url,
+      headers: {
+        cookie: `pult_session=${sessionKeys[sub]}`,
+        "accept-language": "ru",
+        ...(method === "GET" ? {} : { origin: ORIGIN }),
+      },
+      ...(payload === undefined ? {} : { payload }),
+    });
+
+  return {
+    dir,
+    ownerDb,
+    friendDb,
+    ownerSpaceId: boot.person.spaceId,
+    friendSpaceId: friend.spaceId,
+    box: parseMasterKey(secretsKey),
+    call,
+    log: () => log,
+  };
+}
+
+/** Все байты всех файлов каталога: сами базы и их -wal/-shm. */
+function filesContent(dir: string): Buffer {
+  return Buffer.concat(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFileSync(join(entry.parentPath, entry.name))),
+  );
+}
+
+describe("server/connections: хранилище ключей сервисов", () => {
+  it("сохраняет ключ зашифрованным и не отдаёт его ни в ответах, ни в файлах базы", async () => {
+    const t = await setup();
+    const key = randomKey();
+
+    const saved = await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key,
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body).not.toContain(key);
+    expect(saved.json()).toEqual({
+      service: "openrouter",
+      resourceId: "owner-balance",
+      updatedAt: NOW.toISOString(),
+      polledAt: null,
+      pollResult: null,
+    });
+
+    const state = await t.call(OWNER, "GET", "/api/connections");
+    expect(state.statusCode).toBe(200);
+    expect(state.body).not.toContain(key);
+    expect(state.json()).toEqual({ available: true, connections: [saved.json()] });
+    expect((await t.call(OWNER, "GET", "/api/state")).body).not.toContain(key);
+
+    const bytes = filesContent(t.dir);
+    for (const form of [key, Buffer.from(key).toString("base64"), Buffer.from(key).toString("hex")]) {
+      expect(bytes.includes(form)).toBe(false);
+    }
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "openrouter")).toBe(key);
+    expect(t.log()).not.toContain(key);
+  });
+
+  it("заменяет и удаляет подключение", async () => {
+    const t = await setup();
+    const first = randomKey();
+    const second = randomKey();
+    const put = (resourceId: string, key: string) =>
+      t.call(OWNER, "PUT", "/api/connections/deepseek", { resourceId, key });
+
+    expect((await put("owner-balance", first)).statusCode).toBe(200);
+    t.ownerDb.raw
+      .prepare("UPDATE connections SET polled_at = ?, poll_result = 'unauthorized'")
+      .run(NOW.toISOString());
+    const replaced = await put("owner-second", second);
+    expect(replaced.statusCode).toBe(200);
+    expect(replaced.json()).toMatchObject({
+      resourceId: "owner-second",
+      polledAt: null,
+      pollResult: null,
+    });
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepseek")).toBe(second);
+
+    expect((await t.call(OWNER, "DELETE", "/api/connections/deepseek")).statusCode).toBe(204);
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepseek")).toBeNull();
+    expect((await t.call(OWNER, "DELETE", "/api/connections/deepseek")).statusCode).toBe(404);
+  });
+
+  it("у баланса один сервис, а с удалением ресурса уходит и ключ", async () => {
+    const t = await setup();
+    const put = (service: string) =>
+      t.call(OWNER, "PUT", `/api/connections/${service}`, {
+        resourceId: "owner-balance",
+        key: randomKey(),
+      });
+    expect((await put("openrouter")).statusCode).toBe(200);
+    const taken = await put("deepseek");
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json()).toEqual({ error: "resource_taken" });
+
+    expect((await t.call(OWNER, "DELETE", "/api/resources/owner-balance")).statusCode).toBe(204);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
+  });
+
+  it("чужое пространство получает 404 и не видит подключений", async () => {
+    const t = await setup();
+    await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key: randomKey(),
+    });
+
+    const foreign = await t.call(FRIEND, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key: randomKey(),
+    });
+    expect(foreign.statusCode).toBe(404);
+    expect((await t.call(FRIEND, "DELETE", "/api/connections/openrouter")).statusCode).toBe(404);
+    expect((await t.call(FRIEND, "GET", "/api/connections")).json().connections).toEqual([]);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toHaveLength(1);
+  });
+
+  it("перенесённый в другое пространство или к другому сервису шифртекст не расшифровывается", async () => {
+    const t = await setup();
+    const key = randomKey();
+    await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key,
+    });
+    const row = t.ownerDb.raw
+      .prepare("SELECT secret FROM connections WHERE service = 'openrouter'")
+      .get() as { secret: string };
+    const insert = (db: typeof t.ownerDb, service: string, resourceId: string) =>
+      db.raw
+        .prepare(
+          "INSERT INTO connections (service, resource_id, secret, updated_at) VALUES (?, ?, ?, ?)",
+        )
+        .run(service, resourceId, row.secret, NOW.toISOString());
+    insert(t.friendDb, "openrouter", "friend-balance");
+    insert(t.ownerDb, "deepseek", "owner-second");
+
+    expect(readConnectionKey(t.friendDb, t.box!, t.friendSpaceId, "openrouter")).toBeNull();
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepseek")).toBeNull();
+    expect(
+      readConnectionKey(t.ownerDb, parseMasterKey(randomMasterKey())!, t.ownerSpaceId, "openrouter"),
+    ).toBeNull();
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "openrouter")).toBe(key);
+  });
+
+  it("испорченная запись не расшифровывается и не роняет чтение", async () => {
+    const t = await setup();
+    await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key: randomKey(),
+    });
+    const read = () => readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "openrouter");
+    const set = (secret: string) =>
+      t.ownerDb.raw.prepare("UPDATE connections SET secret = ?").run(secret);
+    const { secret } = t.ownerDb.raw.prepare("SELECT secret FROM connections").get() as {
+      secret: string;
+    };
+    const [version, iv, tag, data] = secret.split(".") as [string, string, string, string];
+
+    // Обрезанная метка подлинности не должна приниматься.
+    const shortTag = Buffer.from(tag, "base64").subarray(0, 4).toString("base64");
+    for (const broken of [`${version}.${iv}.${shortTag}.${data}`, "", "v9.a.b.c", "мусор"]) {
+      set(broken);
+      expect(read()).toBeNull();
+    }
+  });
+
+  it("неизвестный сервис, не баланс и неверное тело отклоняются без эха ключа", async () => {
+    const t = await setup();
+    const key = randomKey();
+    const put = (service: string, body: Record<string, unknown>) =>
+      t.call(OWNER, "PUT", `/api/connections/${service}`, body);
+
+    for (const service of ["example", "constructor", "__proto__"]) {
+      expect((await put(service, { resourceId: "owner-balance", key })).statusCode).toBe(404);
+    }
+    expect((await put("openrouter", { resourceId: "no-such", key })).statusCode).toBe(404);
+    const server = await put("openrouter", { resourceId: "owner-server", key });
+    expect(server.statusCode).toBe(400);
+    expect(server.json()).toEqual({ error: "not_balance" });
+    for (const bad of [`${key}\nx: y`, `${key} ${key}`, "", key.repeat(20)]) {
+      const response = await put("openrouter", { resourceId: "owner-balance", key: bad });
+      expect(response.statusCode).toBe(400);
+      expect(response.body).not.toContain(key);
+    }
+    // Адрес сервиса зашит в коде: лишние поля не принимаются.
+    const extra = await put("openrouter", {
+      resourceId: "owner-balance",
+      key,
+      baseUrl: "https://example.com",
+    });
+    expect(extra.statusCode).toBe(400);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
+  });
+
+  it("ключ не попадает в журнал и в ответ при сбое записи", async () => {
+    const t = await setup();
+    const key = randomKey();
+    t.ownerDb.raw.exec(
+      "CREATE TRIGGER fail_connections BEFORE INSERT ON connections BEGIN SELECT RAISE(ABORT, 'сбой записи'); END",
+    );
+    const response = await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key,
+    });
+    expect(response.statusCode).toBe(500);
+    expect(response.body).not.toContain(key);
+    expect(t.log()).toContain("сбой записи");
+    expect(t.log()).not.toContain(key);
+  });
+
+  it("без главного ключа Пульт стартует, а сохранение даёт понятную ошибку", async () => {
+    const t = await setup({ secretsKey: "" });
+    const key = randomKey();
+
+    const response = await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+      resourceId: "owner-balance",
+      key,
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      error: "secrets_unavailable",
+      message: "Хранение ключей выключено: на сервере не задан главный ключ PULT_SECRETS_KEY.",
+    });
+    expect(response.body).not.toContain(key);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json()).toEqual({
+      available: false,
+      connections: [],
+    });
+  });
+
+  it("принимает главный ключ в base64 и hex, а неверный отвергает, не показывая его", () => {
+    const raw = randomBytes(32);
+    expect(parseMasterKey(raw.toString("base64"))).toEqual(raw);
+    expect(parseMasterKey(raw.toString("hex"))).toEqual(raw);
+    expect(parseMasterKey("")).toBeNull();
+    for (const bad of [randomBytes(16).toString("base64"), randomKey()]) {
+      let message = "";
+      try {
+        parseMasterKey(bad);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain("PULT_SECRETS_KEY");
+      expect(message).not.toContain(bad);
+    }
+  });
+});

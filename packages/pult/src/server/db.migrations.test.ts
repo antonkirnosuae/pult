@@ -550,4 +550,28 @@ describe("server/db миграции", () => {
     });
     db.close();
   }, 20_000);
+
+  it("поднимает базу версии 11 и добавляет подключения сервисов, не теряя ресурсы", () => {
+    const file = tempDbFile();
+    const legacy = new DatabaseSync(file);
+    for (const migration of MIGRATIONS.filter((item) => item.version <= 11)) {
+      legacy.exec(migration.sql);
+    }
+    legacy.exec("PRAGMA user_version = 11");
+    legacy
+      .prepare(
+        "INSERT INTO resources (id, kind, name, period, payment, ownership) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run("old-balance", "balance", "Старый баланс", "month", "manual", "own");
+    legacy.close();
+
+    const db = openDb(file);
+    expect(pragmaNumber(db, "user_version")).toBe(CURRENT_SCHEMA_VERSION);
+    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(12);
+    expect(db.raw.prepare("SELECT id, name FROM resources").all()).toEqual([
+      expect.objectContaining({ id: "old-balance", name: "Старый баланс" }),
+    ]);
+    expect(db.raw.prepare("SELECT COUNT(*) AS c FROM connections").get()).toMatchObject({ c: 0 });
+    db.close();
+  }, 20_000);
 });
