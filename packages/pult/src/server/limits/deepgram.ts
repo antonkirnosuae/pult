@@ -6,6 +6,9 @@ export type ParsedDeepgramBalance = {
 /** id проекта подставляется в адрес, поэтому только буквы, цифры и дефис. */
 const PROJECT_ID = /^[A-Za-z0-9-]+$/;
 
+/** Предел проектов, опрашиваемых по одному ключу за один цикл. */
+export const MAX_DEEPGRAM_PROJECTS = 20;
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -26,8 +29,10 @@ function finiteNonNegative(value: unknown): number | null {
 
 /**
  * Разбор записанного ответа `GET /v1/projects` Deepgram: список id проектов.
- * Пустой список — ошибка, не ноль. id, который нельзя безопасно подставить в
- * адрес `/v1/projects/{id}/balances`, отклоняется до запроса.
+ * Пустой список — ошибка, не ноль. Слишком длинный список отклоняется, чтобы
+ * один ключ не запускал бесконечную серию запросов. id, который нельзя
+ * безопасно подставить в адрес `/v1/projects/{id}/balances`, отклоняется до
+ * запроса.
  */
 export function parseDeepgramProjects(body: unknown): string[] {
   const root = asRecord(body);
@@ -36,6 +41,9 @@ export function parseDeepgramProjects(body: unknown): string[] {
   }
   if (root.projects.length === 0) {
     throw new Error("Deepgram: пустой список проектов");
+  }
+  if (root.projects.length > MAX_DEEPGRAM_PROJECTS) {
+    throw new Error("Deepgram: слишком много проектов");
   }
   const ids: string[] = [];
   for (const raw of root.projects) {

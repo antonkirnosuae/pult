@@ -5,7 +5,7 @@
 import type { ConnectionPollReason } from "../contract/schema.js";
 import type { PultDb } from "./db.js";
 import { seal, unseal } from "./sealed-box.js";
-import type { ServiceId } from "./services.js";
+import { isKnownService, isServiceEnabled, type ServiceId } from "./services.js";
 
 export type ConnectionView = {
   service: ServiceId;
@@ -99,12 +99,14 @@ export function saveConnection(
   return toView(row);
 }
 
-/** Есть ли у ресурса хоть одно подключение сервиса. */
+/** Есть ли у ресурса подключение включённого сервиса. */
 export function hasConnectionForResource(db: PultDb, resourceId: string): boolean {
-  const row = db.raw
-    .prepare("SELECT 1 AS found FROM connections WHERE resource_id = ? LIMIT 1")
-    .get(resourceId);
-  return row !== undefined;
+  const rows = db.raw
+    .prepare("SELECT service FROM connections WHERE resource_id = ?")
+    .all(resourceId) as Array<{ service: string }>;
+  return rows.some(
+    (row) => isKnownService(row.service) && isServiceEnabled(row.service),
+  );
 }
 
 export function deleteConnection(db: PultDb, service: ServiceId): boolean {

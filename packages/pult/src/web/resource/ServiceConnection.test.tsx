@@ -79,6 +79,19 @@ function connection(
   };
 }
 
+async function withServiceDisabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = false;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
+}
+
 function setup(
   state: PultStateResponse,
   fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
@@ -222,24 +235,106 @@ describe("подключение сервиса к балансу", () => {
     expect((screen.getByLabelText("Баланс: расход в день") as HTMLInputElement).disabled).toBe(false);
   });
 
-  it("выключенные сервисы не предлагаются в карточке", async () => {
-    const state = balanceState();
-    const fetchImpl = vi.fn(async (input: string) => {
-      if (input === "/api/state") return response(200, state);
-      if (input === "/api/connections") {
-        return response(200, { available: true, connections: [] });
-      }
-      return response(404, { error: "not_found" });
+  it("выключенный сервис не предлагается в карточке", async () => {
+    await withServiceDisabled("deepgram", async () => {
+      const state = balanceState();
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, { available: true, connections: [] });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      const select = (await screen.findByRole("combobox", {
+        name: "Сервис",
+      })) as HTMLSelectElement;
+      const enabled = connectionServiceSchema.options.filter(
+        (service) => connectionServiceEnabled[service],
+      );
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
+      expect(enabled).not.toContain("deepgram");
+      expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+        "Deepgram",
+      );
     });
-    setup(state, fetchImpl);
-    const select = (await screen.findByRole("combobox", {
-      name: "Сервис",
-    })) as HTMLSelectElement;
-    const enabled = connectionServiceSchema.options.filter(
-      (service) => connectionServiceEnabled[service],
-    );
-    expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
-    expect(enabled).not.toContain("fal");
+  });
+
+  it("fal выключен флагом: не предлагается в карточке", async () => {
+    await withServiceDisabled("fal", async () => {
+      const state = balanceState();
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, { available: true, connections: [] });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      const select = (await screen.findByRole("combobox", {
+        name: "Сервис",
+      })) as HTMLSelectElement;
+      const enabled = connectionServiceSchema.options.filter(
+        (service) => connectionServiceEnabled[service],
+      );
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
+      expect(enabled).not.toContain("fal");
+      expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+        "fal.ai",
+      );
+    });
+  });
+
+  it("ProxyAPI выключен флагом: не предлагается в карточке", async () => {
+    await withServiceDisabled("proxyapi", async () => {
+      const state = balanceState();
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, { available: true, connections: [] });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      const select = (await screen.findByRole("combobox", {
+        name: "Сервис",
+      })) as HTMLSelectElement;
+      const enabled = connectionServiceSchema.options.filter(
+        (service) => connectionServiceEnabled[service],
+      );
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
+      expect(enabled).not.toContain("proxyapi");
+      expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+        "ProxyAPI",
+      );
+    });
+  });
+
+  it("сохранённое подключение выключенного сервиса не отвергает весь список в вебе", async () => {
+    await withServiceDisabled("deepgram", async () => {
+      const state = balanceState();
+      const disabledConnection = connection("deepgram");
+      const enabledConnection = connection("openrouter", {
+        resourceId: "bal-other",
+        polledAt: state.now,
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, {
+            available: true,
+            connections: [disabledConnection, enabledConnection],
+          });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+      expect(screen.queryByText("Не удалось загрузить подключение.")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Отключить" })).toBeNull();
+    });
   });
 
   it("при подключённом сервисе расход вводится и сохраняется, источник и время остатка не меняются", async () => {

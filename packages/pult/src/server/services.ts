@@ -43,12 +43,14 @@ export function isServiceEnabled(service: ServiceId): boolean {
   return connectionServiceEnabled[service];
 }
 
+/** Известный сервис из зашитой таблицы, независимо от флага включения. */
+export function isKnownService(value: string): value is ServiceId {
+  return Object.hasOwn(SERVICES, value);
+}
+
 /** Сервис для API: только известный и включённый. */
 export function isServiceId(value: string): value is ServiceId {
-  return (
-    Object.hasOwn(SERVICES, value) &&
-    connectionServiceEnabled[value as ServiceId]
-  );
+  return isKnownService(value) && connectionServiceEnabled[value];
 }
 
 /** Адрес баланса берётся только из зашитой таблицы, не из данных человека. */
