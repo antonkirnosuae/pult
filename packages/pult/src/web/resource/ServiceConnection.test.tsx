@@ -463,7 +463,7 @@ describe("подключение сервиса к балансу", () => {
     expect((screen.getByRole("button", { name: "Подключить" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("у баланса без остатка после подключения можно сохранить один расход", async () => {
+  it("у баланса без остатка после подключения расход заблокирован, и ноль не записывается", async () => {
     const state = balanceState({ balance: null });
     const connected = connection("openrouter", {
       polledAt: state.now,
@@ -489,14 +489,80 @@ describe("подключение сервиса к балансу", () => {
     const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
     expect(amount.disabled).toBe(true);
     expect(amount.value).toBe("");
-    expect(spend.disabled).toBe(false);
+    expect(spend.disabled).toBe(true);
+    expect(
+      screen.getByText("Расход можно указать после первого обновления остатка"),
+    ).toBeTruthy();
 
-    fireEvent.change(spend, { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Заметка"), { target: { value: "новая заметка" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     await waitFor(() => expect(patches).toHaveLength(1));
-    expect(patches[0]).toEqual({
-      balance: { amount: 0, dailySpend: 5, recordedAt: state.now, source: "manual" },
+    expect(patches[0]).toEqual({ note: "новая заметка" });
+    expect(JSON.stringify(patches[0])).not.toContain('"balance"');
+  });
+
+  it("расход, набранный до подключения, не уходит ручным балансом без остатка; подсказка на ru/en", async () => {
+    const state = balanceState({ balance: null });
+    const patches: Array<Record<string, unknown>> = [];
+    let connectedNow = false;
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, {
+          available: true,
+          connections: connectedNow
+            ? [
+                connection("openrouter", {
+                  polledAt: state.now,
+                  pollResult: "ok",
+                  pollReason: "ok",
+                }),
+              ]
+            : [],
+        });
+      }
+      if (input === "/api/connections/openrouter" && method === "PUT") {
+        connectedNow = true;
+        return response(200, connection("openrouter", { updatedAt: state.now }));
+      }
+      if (input === "/api/resources/bal-1" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(200, state);
+      }
+      return response(404, { error: "not_found" });
     });
+    const ru = setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    expect(spend.disabled).toBe(false);
+    fireEvent.change(spend, { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Заметка"), {
+      target: { value: "после подключения" },
+    });
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-key-no-balance" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Отключить" })).toBeTruthy());
+    expect(spend.disabled).toBe(true);
+    expect(
+      screen.getByText("Расход можно указать после первого обновления остатка"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ note: "после подключения" });
+    ru.unmount();
+
+    const en = setup(state, fetchImpl, "en");
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "You can set the daily spend after the balance is updated for the first time.",
+      ),
+    ).toBeTruthy();
+    expect((screen.getByLabelText("Balance: daily spend") as HTMLInputElement).disabled).toBe(true);
+    en.unmount();
   });
 
   it("серверный отказ service_taken показывается понятным текстом", async () => {

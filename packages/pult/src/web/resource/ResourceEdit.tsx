@@ -263,9 +263,13 @@ function buildPayload(
       ? { ...changed, kind: draft.kind, name: draft.name.trim() }
       : changed;
 
+  const currentBalance = current?.balance ?? null;
   const amountChanged = draft.balanceAmount !== initial.balanceAmount;
   const spendChanged = draft.balanceDailySpend !== initial.balanceDailySpend;
   if (!amountChanged && !spendChanged) return { payload, fieldErrors };
+  // Пока сервис подключён, а остаток ещё не получен, баланс не записываем:
+  // выдуманный ноль сразу поднимает тревогу и не устаревает.
+  if (balanceConnected && !currentBalance) return { payload, fieldErrors };
   const balanceAmount = parseDecimal(draft.balanceAmount);
   const balanceDaily = parseDecimal(draft.balanceDailySpend);
   if (Number.isNaN(balanceAmount)) fieldErrors.balanceAmount = errors.balanceAmountNumber;
@@ -274,21 +278,17 @@ function buildPayload(
     payload.balance = null;
     return { payload, fieldErrors };
   }
-  // Если сервис подключён, остаток заблокирован: можно сохранить один расход,
-  // даже когда остатка ещё нет (до первого опроса).
-  const spendOnlyConnected =
-    balanceConnected && !amountChanged && draft.balanceAmount.trim() === "";
-  if (balanceAmount === null && !spendOnlyConnected) {
+  if (balanceAmount === null) {
     fieldErrors.balanceAmount = errors.balanceAmountRequired;
+    return { payload, fieldErrors };
   }
   if (fieldErrors.balanceAmount || fieldErrors.balanceDailySpend) return { payload, fieldErrors };
   // Новый остаток записан сейчас и руками. Сменился только расход — остаток,
   // время и источник берём текущие, а не те, что были при открытии формы.
-  const currentBalance = current?.balance ?? null;
   payload.balance =
     amountChanged || !currentBalance
       ? {
-          amount: balanceAmount ?? 0,
+          amount: balanceAmount,
           dailySpend: balanceDaily,
           recordedAt: nowIso,
           source: "manual",
@@ -1091,12 +1091,15 @@ export function ResourceEditContent({
           aria-label={editMessages.balanceDailySpend}
           inputMode="decimal"
           value={draft.balanceDailySpend}
+          disabled={balanceConnected && !resource?.balance}
           onChange={(event) => update({ balanceDailySpend: event.target.value })}
         />
         <FieldError message={fieldErrors.balanceDailySpend} />
       </label>
 
-      {balanceConnected ? (
+      {balanceConnected && !resource?.balance ? (
+        <p className="note">{messages.connections.spendAfterBalance}</p>
+      ) : balanceConnected ? (
         <p className="note">{messages.connections.balanceLocked}</p>
       ) : null}
 
