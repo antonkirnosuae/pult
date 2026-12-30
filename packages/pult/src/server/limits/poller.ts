@@ -5,9 +5,11 @@ import {
   type Resource,
 } from "../../contract/index.js";
 import {
+  decryptConnectionKey,
   listConnections,
-  readConnectionKey,
+  readConnectionIdentity,
   recordConnectionPoll,
+  type ConnectionIdentity,
   type ConnectionView,
 } from "../connections.repo.js";
 import { withTransaction, type PultDb } from "../db.js";
@@ -285,12 +287,19 @@ function markConnection(
   polledAt: string,
   pollReason: ConnectionPollReason,
   pollResult: string,
-): void {
+  identity: ConnectionIdentity,
+): boolean {
   try {
-    recordConnectionPoll(db, service, { polledAt, pollResult, pollReason });
+    return recordConnectionPoll(db, service, {
+      polledAt,
+      pollResult,
+      pollReason,
+      expected: identity,
+    });
   } catch {
     // Пространство могло закрыться или база недоступна — остальные подключения
     // всё равно должны опроситься.
+    return false;
   }
 }
 
@@ -400,13 +409,18 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
   ): Promise<void> {
     const service = connection.service;
     const polledAt = nowDate.toISOString();
+    // Снимок подключения на старте опроса: результат пишем только если к
+    // моменту записи это всё ещё тот же ресурс и тот же шифртекст ключа.
+    const identity = readConnectionIdentity(db, service);
+    if (!identity || identity.resourceId !== connection.resourceId) return;
+    const resourceId = identity.resourceId;
     const fail = (pollReason: ConnectionPollReason, reason: string): void => {
-      markConnection(db, service, polledAt, pollReason, reason);
-      logger.warn(`${prefix}${service}: ${reason}; прежний остаток остаётся`);
+      const recorded = markConnection(db, service, polledAt, pollReason, reason, identity);
+      if (recorded) logger.warn(`${prefix}${service}: ${reason}; прежний остаток остаётся`);
     };
 
     // До запроса: ресурс могли перевести в server, а подключение осталось.
-    const before = getResource(db, connection.resourceId);
+    const before = getResource(db, resourceId);
     if (!before) {
       fail("resource_invalid", "ресурс не найден");
       return;
@@ -419,7 +433,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       fail("key_error", "не удалось расшифровать ключ: главный ключ не задан");
       return;
     }
-    const key = readConnectionKey(db, secretsKey, spaceId, service);
+    const key = decryptConnectionKey(secretsKey, spaceId, service, identity.secret);
     if (key === null) {
       fail("key_error", "не удалось расшифровать ключ: главный ключ изменён или отсутствует");
       return;
@@ -447,22 +461,34 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
 
     try {
       const skipReason = withTransaction(db.raw, (): string | null => {
+        // В той же транзакции сверяем, что подключение не отключили, не
+        // заменили ключ и не перенесли на другой ресурс, пока шёл запрос.
+        const currentIdentity = readConnectionIdentity(db, service);
+        if (
+          !currentIdentity ||
+          currentIdentity.resourceId !== identity.resourceId ||
+          currentIdentity.secret !== identity.secret
+        ) {
+          return "подключение изменилось во время опроса";
+        }
         // Повторная проверка перед записью: вид ресурса мог смениться, пока
         // шёл запрос к сервису.
-        const current = getResource(db, connection.resourceId);
+        const current = getResource(db, resourceId);
         if (!current) {
           const reason = "ресурс не найден";
-          markConnection(db, service, polledAt, "resource_invalid", reason);
+          markConnection(db, service, polledAt, "resource_invalid", reason, identity);
           return reason;
         }
         if (current.kind !== "balance") {
           const reason = "ресурс больше не является балансом";
-          markConnection(db, service, polledAt, "resource_invalid", reason);
+          markConnection(db, service, polledAt, "resource_invalid", reason, identity);
           return reason;
         }
         // Расход в прежней валюте нельзя считать в валюте сервиса: при смене
-        // валюты сбрасываем его, иначе срок баланса считается неверно.
-        const currencyChanged = current.currency !== parsed.currency;
+        // одной известной валюты на другую сбрасываем его. Если валюта раньше
+        // была неизвестна (null), прежний расход не стираем.
+        const currencyChanged =
+          current.currency !== null && current.currency !== parsed.currency;
         const next = withBalanceDue(
           {
             ...current,
@@ -477,7 +503,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           nowDate,
         );
         upsertResource(db, next, nowDate);
-        markConnection(db, service, polledAt, CONNECTION_POLL_OK, CONNECTION_POLL_OK);
+        markConnection(db, service, polledAt, CONNECTION_POLL_OK, CONNECTION_POLL_OK, identity);
         return null;
       });
       if (skipReason !== null) {

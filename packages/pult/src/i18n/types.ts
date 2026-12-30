@@ -509,6 +509,7 @@ export type ResourcesMessages = {
     disconnectFailed: string;
     disconnectNetwork: string;
     resourceTaken: string;
+    serviceTakenByOther: string;
     notBalance: string;
     notFound: string;
     balanceLocked: string;

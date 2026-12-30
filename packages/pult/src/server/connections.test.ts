@@ -181,7 +181,7 @@ describe("server/connections: хранилище ключей сервисов",
     expect(t.log()).not.toContain(key);
   });
 
-  it("заменяет и удаляет подключение", async () => {
+  it("заменяет ключ на том же балансе и удаляет подключение", async () => {
     const t = await setup();
     const first = randomKey();
     const second = randomKey();
@@ -194,10 +194,10 @@ describe("server/connections: хранилище ключей сервисов",
         "UPDATE connections SET polled_at = ?, poll_result = 'HTTP 401', poll_reason = 'unauthorized'",
       )
       .run(NOW.toISOString());
-    const replaced = await put("owner-second", second);
+    const replaced = await put("owner-balance", second);
     expect(replaced.statusCode).toBe(200);
     expect(replaced.json()).toMatchObject({
-      resourceId: "owner-second",
+      resourceId: "owner-balance",
       polledAt: null,
       pollResult: null,
       pollReason: null,
@@ -207,6 +207,34 @@ describe("server/connections: хранилище ключей сервисов",
     expect((await t.call(OWNER, "DELETE", "/api/connections/deepseek")).statusCode).toBe(204);
     expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepseek")).toBeNull();
     expect((await t.call(OWNER, "DELETE", "/api/connections/deepseek")).statusCode).toBe(404);
+  });
+
+  it("не забирает сервис у другого баланса: service_taken; замена на том же и после удаления прежнего разрешена", async () => {
+    const t = await setup();
+    const first = randomKey();
+    const second = randomKey();
+    const put = (resourceId: string, key: string) =>
+      t.call(OWNER, "PUT", "/api/connections/openrouter", { resourceId, key });
+
+    expect((await put("owner-balance", first)).statusCode).toBe(200);
+    const stolen = await put("owner-second", second);
+    expect(stolen.statusCode).toBe(409);
+    expect(stolen.json()).toEqual({ error: "service_taken" });
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "openrouter")).toBe(first);
+    const listed = await t.call(OWNER, "GET", "/api/connections");
+    expect(listed.json().connections).toEqual([
+      expect.objectContaining({ service: "openrouter", resourceId: "owner-balance" }),
+    ]);
+
+    // Замена ключа на том же ресурсе разрешена.
+    expect((await put("owner-balance", second)).statusCode).toBe(200);
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "openrouter")).toBe(second);
+
+    // Прежний ресурс удалён — сервис можно подключить к другому балансу.
+    expect((await t.call(OWNER, "DELETE", "/api/resources/owner-balance")).statusCode).toBe(204);
+    const moved = await put("owner-second", randomKey());
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json()).toMatchObject({ service: "openrouter", resourceId: "owner-second" });
   });
 
   it("хранит код причины опроса и отдаёт его в API без ключа", async () => {
