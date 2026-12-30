@@ -27,6 +27,7 @@ import {
   RECORDED_DEEPSEEK,
   RECORDED_FAL,
   RECORDED_OPENROUTER,
+  RECORDED_PROXYAPI,
 } from "./fixtures.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
 
@@ -1413,6 +1414,128 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const failed = connectionOf(world, world.ownerDb, "fal");
       expect(failed?.pollReason).toBe("bad_response");
       expect(failed?.pollResult).toContain("billing:usage:read");
+    });
+  });
+
+  it("ProxyAPI выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, balanceResource("owner-pa", "ProxyAPI"));
+    connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
+    const fetchMock = vi.fn(async () => jsonResponse({}));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(connectionServiceEnabled.proxyapi).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getResource(world.ownerDb, "owner-pa")?.balance).toBeUndefined();
+    expect(connectionOf(world, world.ownerDb, "proxyapi")).toMatchObject({
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+  });
+
+  it("ProxyAPI включён флагом: Authorization Bearer, balance в рублях в ресурс", async () => {
+    await withServiceEnabled("proxyapi", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-pa", "ProxyAPI"));
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", key);
+      const seen: Array<{
+        url: string;
+        authorization: string | null;
+        redirect: RequestRedirect | undefined;
+      }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        seen.push({
+          url: String(input),
+          authorization: new Headers(init?.headers).get("authorization"),
+          redirect: init?.redirect,
+        });
+        return jsonResponse(RECORDED_PROXYAPI);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(seen).toEqual([
+        {
+          url: "https://api.proxyapi.ru/proxyapi/balance",
+          authorization: `Bearer ${key}`,
+          redirect: "error",
+        },
+      ]);
+      expect(getResource(world.ownerDb, "owner-pa")?.currency).toBe("RUB");
+      expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual({
+        amount: 499.3,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "proxyapi",
+      });
+      expect(connectionOf(world, world.ownerDb, "proxyapi")).toMatchObject({
+        polledAt: NOW.toISOString(),
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  it("ProxyAPI: ошибка ключа (401) сохраняет прошлый остаток, причина unauthorized, ключа нет в журнале", async () => {
+    await withServiceEnabled("proxyapi", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-pa", "ProxyAPI", { currency: "RUB", balance: previous }),
+      );
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", key);
+      const fetchMock = vi.fn(async () =>
+        jsonResponse({ error: `denied ${key} body-secret-marker` }, 401),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "proxyapi");
+      expect(failed?.pollReason).toBe("unauthorized");
+      expect(failed?.pollResult).toContain("401");
+      expect(failed?.pollResult).not.toContain(key);
+      expect(failed?.pollResult).not.toContain("body-secret-marker");
+      const log = logText(warn);
+      expect(log).toContain("401");
+      expect(log).not.toContain(key);
+      expect(log).not.toContain("body-secret-marker");
+    });
+  });
+
+  it("ProxyAPI: ответ только с budget — ошибка bad_response, прошлый остаток остаётся", async () => {
+    await withServiceEnabled("proxyapi", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-pa", "ProxyAPI", { currency: "RUB", balance: previous }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "proxyapi", "owner-pa", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({ budget: 100 }));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-pa")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "proxyapi");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollResult).toContain("budget");
     });
   });
 

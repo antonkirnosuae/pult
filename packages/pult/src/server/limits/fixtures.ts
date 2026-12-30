@@ -108,6 +108,11 @@ export const RECORDED_FAL = {
   },
 };
 
+// ProxyAPI: GET /proxyapi/balance (выдуманное число).
+export const RECORDED_PROXYAPI = {
+  balance: 499.3,
+};
+
 // Timeweb Cloud: GET /api/v1/account/finances.
 export const RECORDED_TIMEWEB = {
   finances: {

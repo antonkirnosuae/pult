@@ -20,6 +20,7 @@ export {
   type ParsedDeepgramBalance,
 } from "./deepgram.js";
 export { parseFalCredits, type ParsedFalBalance } from "./fal.js";
+export { parseProxyApiBalance, type ParsedProxyApiBalance } from "./proxyapi.js";
 export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,

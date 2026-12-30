@@ -26,6 +26,10 @@ export const SERVICES = {
     baseUrl: "https://api.fal.ai",
     balanceUrl: "https://api.fal.ai/v1/account/billing?expand=credits",
   },
+  proxyapi: {
+    baseUrl: "https://api.proxyapi.ru",
+    balanceUrl: "https://api.proxyapi.ru/proxyapi/balance",
+  },
 } as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
 
 export type ServiceId = ConnectionService;

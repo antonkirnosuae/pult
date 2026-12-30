@@ -24,6 +24,7 @@ import { parseDeepSeekBalance } from "./deepseek.js";
 import { parseFalCredits } from "./fal.js";
 import { readLimitsEnv, type LimitsEnv, type TeamClaudeEnv, type TimewebEnv } from "./env.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
+import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
 import { parseTimewebFinances } from "./timeweb.js";
 
@@ -396,6 +397,15 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
             fetchImpl,
             balanceUrlFor("fal"),
             { accept: "application/json", authorization: `Key ${key}` },
+            timeoutMs,
+          ),
+        );
+      case "proxyapi":
+        return parseProxyApiBalance(
+          await fetchJson(
+            fetchImpl,
+            balanceUrlFor("proxyapi"),
+            { accept: "application/json", authorization: `Bearer ${key}` },
             timeoutMs,
           ),
         );
