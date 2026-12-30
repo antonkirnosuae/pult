@@ -28,6 +28,7 @@ import {
 import { compactMeasurements } from "./telemetry.repo.js";
 import { recordPultStart } from "./outages.js";
 import { resolvePultLogger, type PultLoggerOption } from "./logger.js";
+import { parseMasterKey } from "./sealed-box.js";
 import { alertLocale } from "./localize.js";
 import { mcpPlugin } from "./mcp/routes.js";
 import { getSettings } from "./settings.repo.js";
@@ -180,6 +181,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // Даже если конфиг пришёл не через окружение (встраивание/тесты),
   // сервер без обязательных настроек входа не поднимаем.
   assertAuthConfig(config);
+  const secretsKey = parseMasterKey(config.secretsKey);
   const now = normalizeNow(options.now);
   const hasHub = options.hub !== undefined;
   const hasSpaces = options.spaces !== undefined;
@@ -247,6 +249,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     alertRuntime.webhookUrl,
     alertConfig.smtp?.pass,
     config.oidcClientSecret,
+    config.secretsKey,
     alertConfig.telegramBotToken ?? null,
     alertConfig.telegramBotToken ? TELEGRAM_API_BASE : null,
   ]);
@@ -260,6 +263,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.decorate("pultHub", hub);
   app.decorate("pultSpaces", spaces);
   app.decorate("pultConfig", config);
+  app.decorate("pultSecretsKey", secretsKey);
   app.decorate("pultNow", now);
   app.decorate("pultGetSession", getSession);
   app.decorate("pultAlerts", alertRuntime);

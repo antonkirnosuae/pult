@@ -820,6 +820,7 @@ export type ErrorsMessages = {
   noSuchDate: string;
   invalidTimeOffset: string;
   webhookUrlInvalid: string;
+  secretsUnavailable: string;
 
   limitResources: (max: number) => string;
   limitServers: (max: number) => string;

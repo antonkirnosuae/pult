@@ -24,6 +24,8 @@ export type PultConfig = {
   publicUrl: string;
   /** Куда ведут кнопки «Попросить приглашение»; только https, иначе null. */
   inviteContactUrl: string | null;
+  /** Главный ключ шифрования ключей сервисов; пусто — хранение ключей выключено. */
+  secretsKey: string;
 };
 
 export type DefaultConfigOptions = {
@@ -136,6 +138,7 @@ export function defaultConfig(
       cleanEnv(env.PULT_OIDC_CLIENT_SECRET) ?? cleanEnv(env.PULT_CLIENT_SECRET) ?? "",
     publicUrl,
     inviteContactUrl: normalizeInviteContactUrl(env.PULT_INVITE_CONTACT_URL),
+    secretsKey: cleanEnv(env.PULT_SECRETS_KEY) ?? "",
   };
   if (options.requireAuth !== false) assertAuthConfig(config);
   return config;

@@ -19,6 +19,8 @@ export const ruErrors: ErrorsMessages = {
   noSuchDate: "такой даты нет в календаре",
   invalidTimeOffset: "некорректное смещение времени",
   webhookUrlInvalid: "Адрес вебхука должен быть http(s) URL",
+  secretsUnavailable:
+    "Хранение ключей выключено: на сервере не задан главный ключ PULT_SECRETS_KEY.",
 
   limitResources: (max) =>
     `Достигнут предел: не больше ${max} ресурсов на пространство. Измените существующий ресурс или удалите ненужный.`,
