@@ -1642,6 +1642,49 @@ describe("правка ресурса", () => {
     });
   });
 
+  it("у подключённого баланса с заблокированным расходом нет кнопки «Указать расход»", async () => {
+    const base = fixture();
+    const state = fixture({
+      resources: [
+        {
+          ...base.resources[0]!,
+          kind: "balance",
+          paidUntil: null,
+          period: null,
+          balance: null,
+        },
+      ],
+    });
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input === "/api/connections") {
+        return response(200, {
+          available: true,
+          connections: [
+            {
+              service: "timeweb",
+              resourceId: state.resources[0]!.id,
+              updatedAt: state.now,
+              polledAt: null,
+              pollResult: null,
+              pollReason: null,
+            },
+          ],
+        });
+      }
+      if (input === "/api/state") return response(200, state);
+      return response(404, { error: "not_found" });
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openResource(getPanels(), controller));
+    expect(await screen.findByRole("button", { name: "Изменить" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchImpl.mock.calls.some(([url]) => url === "/api/connections")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Указать расход" })).toBeNull();
+    });
+  });
+
   it("ошибка сохранения прокручивается и получает фокус, английский текст сервера — по-русски", async () => {
     const state = fixture();
     let patches = 0;

@@ -514,6 +514,7 @@ export type ResourcesMessages = {
     notFound: string;
     balanceLocked: string;
     balanceAndSpendLocked: string;
+    spendAfterBalance: string;
     notUpdated: string;
     updatedAt: (when: string) => string;
     lastAttemptAt: (when: string) => string;

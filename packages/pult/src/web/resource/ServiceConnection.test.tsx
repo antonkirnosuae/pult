@@ -247,6 +247,10 @@ describe("подключение сервиса к балансу", () => {
     const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
     expect(amount.disabled).toBe(true);
     expect(spend.disabled).toBe(false);
+    const currency = screen.getByRole("group", { name: "Валюта" });
+    for (const button of within(currency).getAllByRole("button")) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
 
     fireEvent.change(spend, { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -338,7 +342,7 @@ describe("подключение сервиса к балансу", () => {
     expect(patches[0]).toEqual({ note: "новая заметка" });
   });
 
-  it("после отключения остаток показывает актуальное значение, и ввод прежнего числа сохраняется", async () => {
+  it("после отключения остаток показывает значение с сервера, и ввод прежнего числа сохраняется", async () => {
     const state = balanceState();
     const connected = connection("openrouter", {
       polledAt: state.now,
@@ -353,14 +357,16 @@ describe("подключение сервиса к балансу", () => {
         source: "openrouter",
       },
     });
+    let currentState = state;
     const patches: Array<Record<string, unknown>> = [];
     const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      if (input === "/api/state") return response(200, state);
+      if (input === "/api/state") return response(200, currentState);
       if (input === "/api/connections" && method === "GET") {
         return response(200, { available: true, connections: [connected] });
       }
       if (input === "/api/connections/openrouter" && method === "DELETE") {
+        currentState = fresh;
         return response(204, null);
       }
       if (input === "/api/resources/bal-1" && method === "PATCH") {
@@ -369,16 +375,15 @@ describe("подключение сервиса к балансу", () => {
       }
       return response(404, { error: "not_found" });
     });
-    const { controller } = setup(state, fetchImpl);
+    setup(state, fetchImpl);
     expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
     const amount = screen.getByLabelText("Баланс: остаток") as HTMLInputElement;
     expect(amount.value).toBe("100");
 
-    act(() => controller.replaceState(fresh));
     fireEvent.click(screen.getByRole("button", { name: "Отключить" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Подключить" })).toBeTruthy());
+    await waitFor(() => expect(amount.value).toBe("80"));
     expect(amount.disabled).toBe(false);
-    expect(amount.value).toBe("80");
 
     fireEvent.change(amount, { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -386,6 +391,57 @@ describe("подключение сервиса к балансу", () => {
     expect(patches[0]).toEqual({
       balance: { amount: 100, dailySpend: 2, recordedAt: fresh.now, source: "manual" },
     });
+  });
+
+  it("после подключения и замены ключа карточка перечитывает ресурс с сервера", async () => {
+    const state = balanceState();
+    const polled = balanceState({
+      balance: {
+        amount: 80,
+        dailySpend: 2,
+        recordedAt: state.now,
+        source: "openrouter",
+      },
+    });
+    const replaced = balanceState({
+      balance: {
+        amount: 60,
+        dailySpend: 2,
+        recordedAt: state.now,
+        source: "openrouter",
+      },
+    });
+    let currentState = state;
+    let saves = 0;
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, currentState);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [] });
+      }
+      if (input === "/api/connections/openrouter" && method === "PUT") {
+        saves += 1;
+        currentState = saves === 1 ? polled : replaced;
+        return response(200, connection("openrouter", { updatedAt: state.now }));
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    const amount = screen.getByLabelText("Баланс: остаток") as HTMLInputElement;
+    expect(amount.value).toBe("100");
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-key-reload-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Заменить ключ" })).toBeTruthy());
+    await waitFor(() => expect(amount.value).toBe("80"));
+
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-key-reload-2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Заменить ключ" }));
+    await waitFor(() => expect(amount.value).toBe("60"));
   });
 
   it("занятый другим балансом сервис: сообщение и подключить нельзя; ru/en", async () => {
@@ -417,6 +473,7 @@ describe("подключение сервиса к балансу", () => {
     expect(ruButton.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Ключ сервиса"), { target: { value: "test-key" } });
     expect(fireEvent.keyDown(screen.getByLabelText("Ключ сервиса"), { key: "Enter" })).toBe(false);
+    expect(screen.getAllByText(/уже подключён к другому балансу/)).toHaveLength(1);
     expect(
       fetchImpl.mock.calls.some(
         ([url, init]) => url === "/api/connections/openrouter" && init?.method === "PUT",
@@ -463,7 +520,7 @@ describe("подключение сервиса к балансу", () => {
     expect((screen.getByRole("button", { name: "Подключить" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("у баланса без остатка после подключения можно сохранить один расход", async () => {
+  it("у баланса без остатка после подключения расход заблокирован, и ноль не записывается", async () => {
     const state = balanceState({ balance: null });
     const connected = connection("openrouter", {
       polledAt: state.now,
@@ -489,14 +546,80 @@ describe("подключение сервиса к балансу", () => {
     const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
     expect(amount.disabled).toBe(true);
     expect(amount.value).toBe("");
-    expect(spend.disabled).toBe(false);
+    expect(spend.disabled).toBe(true);
+    expect(
+      screen.getByText("Расход можно указать после первого обновления остатка"),
+    ).toBeTruthy();
 
-    fireEvent.change(spend, { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Заметка"), { target: { value: "новая заметка" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     await waitFor(() => expect(patches).toHaveLength(1));
-    expect(patches[0]).toEqual({
-      balance: { amount: 0, dailySpend: 5, recordedAt: state.now, source: "manual" },
+    expect(patches[0]).toEqual({ note: "новая заметка" });
+    expect(JSON.stringify(patches[0])).not.toContain('"balance"');
+  });
+
+  it("расход, набранный до подключения, не уходит ручным балансом без остатка; подсказка на ru/en", async () => {
+    const state = balanceState({ balance: null });
+    const patches: Array<Record<string, unknown>> = [];
+    let connectedNow = false;
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, {
+          available: true,
+          connections: connectedNow
+            ? [
+                connection("openrouter", {
+                  polledAt: state.now,
+                  pollResult: "ok",
+                  pollReason: "ok",
+                }),
+              ]
+            : [],
+        });
+      }
+      if (input === "/api/connections/openrouter" && method === "PUT") {
+        connectedNow = true;
+        return response(200, connection("openrouter", { updatedAt: state.now }));
+      }
+      if (input === "/api/resources/bal-1" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(200, state);
+      }
+      return response(404, { error: "not_found" });
     });
+    const ru = setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    expect(spend.disabled).toBe(false);
+    fireEvent.change(spend, { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Заметка"), {
+      target: { value: "после подключения" },
+    });
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-key-no-balance" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Отключить" })).toBeTruthy());
+    expect(spend.disabled).toBe(true);
+    expect(
+      screen.getByText("Расход можно указать после первого обновления остатка"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ note: "после подключения" });
+    ru.unmount();
+
+    const en = setup(state, fetchImpl, "en");
+    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "You can set the daily spend after the balance is updated for the first time.",
+      ),
+    ).toBeTruthy();
+    expect((screen.getByLabelText("Balance: daily spend") as HTMLInputElement).disabled).toBe(true);
+    en.unmount();
   });
 
   it("серверный отказ service_taken показывается понятным текстом", async () => {
@@ -841,5 +964,138 @@ describe("подключение сервиса к балансу", () => {
     expect(document.body.textContent).toContain("full access");
     expect(cyrillicIn(document.body)).toEqual([]);
     en.unmount();
+  });
+
+  it("задержанный GET /api/connections: ручной расход OpenRouter остаётся и уходит в PATCH", async () => {
+    const recordedAt = "2026-11-18T06:00:00.000Z";
+    const state = balanceState({
+      balance: { amount: 100, dailySpend: 2, recordedAt, source: "openrouter" },
+    });
+    let resolveConnections!: (value: Response) => void;
+    const connections = new Promise<Response>((resolve) => {
+      resolveConnections = resolve;
+    });
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") return connections;
+      if (input === "/api/resources/bal-1" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(200, state);
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    fireEvent.change(spend, { target: { value: "7" } });
+    resolveConnections(
+      response(200, {
+        available: true,
+        connections: [
+          connection("openrouter", {
+            polledAt: state.now,
+            pollResult: "ok",
+            pollReason: "ok",
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
+    expect(spend.value).toBe("7");
+
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({
+      balance: { amount: 100, dailySpend: 7, recordedAt, source: "openrouter" },
+    });
+  });
+
+  it("задержанный GET /api/connections: расход Timeweb заменяется серверным", async () => {
+    const recordedAt = "2026-11-18T06:00:00.000Z";
+    const state = balanceState({
+      balance: { amount: 100, dailySpend: 2, recordedAt, source: "timeweb" },
+    });
+    let resolveConnections!: (value: Response) => void;
+    const connections = new Promise<Response>((resolve) => {
+      resolveConnections = resolve;
+    });
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") return connections;
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    fireEvent.change(spend, { target: { value: "7" } });
+    resolveConnections(
+      response(200, {
+        available: true,
+        connections: [
+          connection("timeweb", {
+            polledAt: state.now,
+            pollResult: "ok",
+            pollReason: "ok",
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
+    expect(spend.value).toBe("2");
+    expect(spend.disabled).toBe(true);
+  });
+
+  it("карточка открыта у подключённого баланса без остатка: после первого опроса расход уходит со свежим остатком", async () => {
+    const state = balanceState({ balance: null });
+    const fresh = balanceState({
+      balance: {
+        amount: 250,
+        dailySpend: 2,
+        recordedAt: "2026-11-18T06:30:00.000Z",
+        source: "openrouter",
+      },
+    });
+    const connected = connection("openrouter", {
+      polledAt: state.now,
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [connected] });
+      }
+      if (input === "/api/resources/bal-1" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(200, fresh);
+      }
+      return response(404, { error: "not_found" });
+    });
+    const { controller } = setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    expect(spend.disabled).toBe(true);
+    expect((screen.getByLabelText("Баланс: остаток") as HTMLInputElement).value).toBe("");
+
+    act(() => {
+      controller.replaceState(fresh);
+    });
+    await waitFor(() => expect(spend.disabled).toBe(false));
+    fireEvent.change(spend, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({
+      balance: {
+        amount: 250,
+        dailySpend: 5,
+        recordedAt: "2026-11-18T06:30:00.000Z",
+        source: "openrouter",
+      },
+    });
   });
 })

@@ -280,7 +280,9 @@ function parseConnectionBalance(
       return {
         amount: parsed.balance,
         currency: asCurrency(parsed.currency),
-        dailySpend: parsed.dailySpend,
+        // null — платы в ответе нет: опрос по личному ключу сохранит прежний
+        // расход, а настоящий ноль из ответа останется нулём.
+        ...(parsed.dailySpend === null ? {} : { dailySpend: parsed.dailySpend }),
       };
     }
     default: {
@@ -417,7 +419,8 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
             ...(currency !== null ? { currency } : {}),
             balance: {
               amount: finances.balance,
-              dailySpend: finances.dailySpend,
+              // Ключ окружения работает как раньше: без платы в ответе — 0.
+              dailySpend: finances.dailySpend ?? 0,
               recordedAt,
               source: "timeweb",
             },
