@@ -34,6 +34,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   timeweb: "https://timeweb.cloud/my/api-keys",
   deepgram: "https://console.deepgram.com/",
   fal: "https://fal.ai/dashboard/keys",
+  proxyapi: "https://console.proxyapi.ru/",
 };
 
 function isService(value: unknown): value is ConnectionService {

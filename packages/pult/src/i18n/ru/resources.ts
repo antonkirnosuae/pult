@@ -291,6 +291,7 @@ export const ruResources: ResourcesMessages = {
       timeweb: "Timeweb Cloud",
       deepgram: "Deepgram",
       fal: "fal.ai",
+      proxyapi: "ProxyAPI",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -351,6 +352,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть ключи fal",
         access:
           "Ключу нужно отдельное право billing:usage:read — без него сервис не отдаёт баланс. Создайте отдельный ключ и никому его не показывайте.",
+      },
+      proxyapi: {
+        where: "Ключ создаётся в личном кабинете ProxyAPI.",
+        link: "Открыть кабинет ProxyAPI",
+        access:
+          "Право на чтение баланса включается у конкретного ключа — без него остаток не получить. Баланс ключа (budget) не равен балансу счёта. Создайте отдельный ключ и никому его не показывайте.",
       },
     },
     reasons: {

@@ -5,12 +5,14 @@ import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
 import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseFalCredits } from "./fal.js";
+import { parseProxyApiBalance } from "./proxyapi.js";
 import {
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
   RECORDED_FAL,
   RECORDED_OPENROUTER,
+  RECORDED_PROXYAPI,
   RECORDED_TEAMCLAUDE,
   RECORDED_TIMEWEB,
 } from "./fixtures.js";
@@ -230,6 +232,29 @@ describe("server/limits: записанные ответы", () => {
       { credits: { current_balance: -1, currency: "USD" } },
     ]) {
       expect(() => parseFalCredits(bad)).toThrow(/Fal/);
+    }
+  });
+
+  it("ProxyAPI: balance в рублях; budget вместо баланса не принимается", () => {
+    expect(parseProxyApiBalance(RECORDED_PROXYAPI)).toEqual({
+      amount: 499.3,
+      currency: "RUB",
+    });
+    expect(parseProxyApiBalance({ balance: "12.5", budget: 999 })).toEqual({
+      amount: 12.5,
+      currency: "RUB",
+    });
+    for (const bad of [
+      {},
+      { budget: 100 },
+      { balance: null },
+      { balance: "bad" },
+      { balance: true },
+      { balance: -1 },
+      null,
+      [],
+    ]) {
+      expect(() => parseProxyApiBalance(bad)).toThrow(/ProxyAPI/);
     }
   });
 });

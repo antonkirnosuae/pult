@@ -288,6 +288,7 @@ export const enResources: ResourcesMessages = {
       timeweb: "Timeweb Cloud",
       deepgram: "Deepgram",
       fal: "fal.ai",
+      proxyapi: "ProxyAPI",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -348,6 +349,12 @@ export const enResources: ResourcesMessages = {
         link: "Open fal keys",
         access:
           "The key needs the separate billing:usage:read permission — without it the service does not return the balance. Create a separate key and never share it.",
+      },
+      proxyapi: {
+        where: "Create the key in the ProxyAPI dashboard.",
+        link: "Open ProxyAPI dashboard",
+        access:
+          "The balance read permission is enabled per key — without it the balance cannot be read. The key budget is not the account balance. Create a separate key and never share it.",
       },
     },
     reasons: {
