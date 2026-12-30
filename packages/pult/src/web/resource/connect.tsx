@@ -254,10 +254,12 @@ export function useServerConnect(
           : null;
       const token =
         typeof key?.token === "string" && key.token.length > 0 ? key.token : null;
-      // Сборщику остатка нужен сам ключ: команда установки серверного
-      // сборщика ему не подходит.
+      // Сборщикам оплат и остатка нужен сам ключ: команда установки
+      // серверного сборщика им не подходит.
       const display =
-        variant === "balance" ? token ?? installCommand : installCommand ?? token;
+        variant === "balance" || variant === "subscription"
+          ? token ?? installCommand
+          : installCommand ?? token;
       if (display === null) {
         throw new Error("missing install command");
       }

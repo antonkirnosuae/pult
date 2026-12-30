@@ -2558,7 +2558,7 @@ describe("подписка на ИИ: переключатель «Это ИИ»
 });
 
 describe("карточка подписки: последняя оплата и ключ сборщика", () => {
-  it("показывает последнюю оплату и выдаёт ключ сборщика один раз", async () => {
+  it("показывает последнюю оплату и выдаёт ключ сборщика без команды установки", async () => {
     const base = resourceFixtureState("server");
     const state: PultStateResponse = {
       ...base,
@@ -2612,7 +2612,9 @@ describe("карточка подписки: последняя оплата и 
     expect(text).toContain("1 200 ₽");
 
     fireEvent.click(screen.getByRole("button", { name: /ключ сборщика/i }));
-    expect(await screen.findByText(command)).toBeTruthy();
+    expect(await screen.findByText("key-once")).toBeTruthy();
+    expect(document.body.textContent ?? "").not.toContain("probe.sh");
+    expect(document.body.textContent ?? "").not.toContain(command);
     expect(screen.getByText(/Ключ виден один раз/)).toBeTruthy();
     expect(controller.getSnapshot().data?.resources[0]?.id).toBe("sub");
   });
@@ -2673,6 +2675,65 @@ describe("карточка долларового баланса: ключ сб�
       "/api/resources/bal/builder-key",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("у подключённого баланса сборщик остатка в карточке не предлагается", async () => {
+    const base = resourceFixtureState("server");
+    const state: PultStateResponse = {
+      ...base,
+      resources: [
+        {
+          ...base.resources[0]!,
+          id: "bal",
+          kind: "balance",
+          name: "OpenRouter",
+          price: null,
+          currency: "USD",
+          period: null,
+          paidUntil: null,
+          hoster: "OpenRouter",
+          note: "",
+          balance: {
+            amount: 12.5,
+            dailySpend: null,
+            recordedAt: "2026-11-18T09:00:00.000Z",
+            source: "openrouter",
+          },
+        },
+      ],
+      measurements: [],
+      checks: [],
+      incidents: [],
+      payments: [],
+      paymentLog: [],
+    };
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections") {
+        return response(200, {
+          available: true,
+          connections: [
+            {
+              service: "openrouter",
+              resourceId: "bal",
+              updatedAt: state.now,
+              polledAt: null,
+              pollResult: null,
+              pollReason: null,
+            },
+          ],
+        });
+      }
+      return response(404, { error: "not_found" });
+    });
+    const { controller, getPanels } = renderPanelWithEnv(state, fetchImpl);
+    act(() => openResource(getPanels(), controller));
+    await waitFor(() => {
+      expect(fetchImpl.mock.calls.some(([url]) => url === "/api/connections")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Сборщик остатка")).toBeNull();
+    });
   });
 
   it("у рублёвого баланса и у баланса в ГБ ключа сборщика остатка нет", async () => {

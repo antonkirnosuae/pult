@@ -29,6 +29,7 @@ import {
   touchBuilderKey,
   type BuilderKey,
 } from "./builder-keys.repo.js";
+import { hasConnectionForResource } from "./connections.repo.js";
 import { withTransaction, type PultDb } from "./db.js";
 import { findBuilderKeySpace, type HubDb } from "./hub.js";
 import { toUtcIso } from "./iso.js";
@@ -57,6 +58,8 @@ export const INGEST_BODY_LIMIT = 64 * 1024;
 export const INGEST_MIN_INTERVAL_MS = 10_000;
 /** Молчание сборщика 5 минут открывает происшествие «не отвечает». */
 export const SILENCE_TIMEOUT_MS = SILENT_AFTER_MS;
+/** Допуск на расхождение часов сборщика и Пульта: время дальше него — из будущего. */
+export const BALANCE_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 /** Начало id происшествия, которое Пульт открывает сам по молчанию сервера. */
 export const SILENCE_INCIDENT_PREFIX = "silence:";
@@ -307,9 +310,10 @@ export type BalanceIngestOutcome =
 
 /**
  * Приём остатка от сборщика: ключ привязан к ресурсу вида balance с валютой
- * USD и без неденежной единицы. Будущее время замера заменяется временем
- * сервера, более старый замер не затирает записанный. Обновление устроено как
- * опрос подключения: сохраняет ручной расход, пересчитывает прогноз срока.
+ * USD и без неденежной единицы и без включённого опрашиваемого подключения.
+ * Время замера дальше серверного больше чем на 5 минут отклоняется, небольшое
+ * расхождение часов заменяется временем сервера, более старый замер не затирает
+ * записанный. Обновление сохраняет ручной расход и пересчитывает прогноз срока.
  */
 export function ingestBalance(
   db: PultDb,
@@ -333,10 +337,16 @@ export function ingestBalance(
     if (current.balance?.unit !== undefined) {
       return { ok: false, code: 403, error: "forbidden_unit" };
     }
+    if (hasConnectionForResource(db, current.id)) {
+      return { ok: false, code: 409, error: "connection_enabled" };
+    }
 
     const serverIso = toUtcIso(now.toISOString());
     const serverMs = now.getTime();
     const incomingMs = Date.parse(body.measuredAt);
+    if (incomingMs > serverMs + BALANCE_FUTURE_TOLERANCE_MS) {
+      return { ok: false, code: 400, error: "future_balance" };
+    }
     const measuredAt = incomingMs > serverMs ? serverIso : toUtcIso(body.measuredAt);
     const recordedAt = current.balance?.recordedAt;
     if (recordedAt !== undefined) {

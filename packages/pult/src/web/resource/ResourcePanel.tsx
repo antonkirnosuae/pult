@@ -738,7 +738,8 @@ export function ResourcePanelContent({
       {resource.kind === "balance" &&
       resource.ownership !== "other" &&
       resource.currency === "USD" &&
-      resource.balance?.unit !== "GB" ? (
+      resource.balance?.unit !== "GB" &&
+      connectedService === null ? (
         <BalanceCollectorSection key="balance-collector" resourceId={resource.id} />
       ) : null}
 

@@ -323,17 +323,72 @@ describe("server/ingest/balance", () => {
     expect(getResource(db, "bal")?.balance?.amount).toBe(20);
 
     current = new Date(current.getTime() + INGEST_MIN_INTERVAL_MS);
-    const serverTime = current.toISOString();
     const future = await app.inject({
       method: "POST",
       url: "/ingest/balance",
       headers: { "x-pult-key": token },
       payload: balanceBody({ balance: 30, measuredAt: "2099-01-01T00:00:00.000Z" }),
     });
-    expect(future.statusCode).toBe(200);
+    expect(future.statusCode).toBe(400);
+    expect(future.json()).toMatchObject({ error: "future_balance" });
     expect(getResource(db, "bal")?.balance).toMatchObject({
-      amount: 30,
+      amount: 20,
+      recordedAt: "2026-11-18T09:05:00.000Z",
+    });
+
+    const serverTime = current.toISOString();
+    const nearFuture = new Date(current.getTime() + 4 * 60_000).toISOString();
+    const withinTolerance = await app.inject({
+      method: "POST",
+      url: "/ingest/balance",
+      headers: { "x-pult-key": token },
+      payload: balanceBody({ balance: 35, measuredAt: nearFuture }),
+    });
+    expect(withinTolerance.statusCode).toBe(200);
+    expect(getResource(db, "bal")?.balance).toMatchObject({
+      amount: 35,
       recordedAt: serverTime,
+    });
+  });
+
+  it("замер для баланса с включённым опрашиваемым подключением отклоняется и не меняет остаток", async () => {
+    const current = new Date(T0);
+    const db = openDb(":memory:");
+    upsertResource(
+      db,
+      balanceResource("bal", {
+        balance: {
+          amount: 55,
+          dailySpend: null,
+          recordedAt: "2026-11-18T09:30:00.000Z",
+          source: "openrouter",
+        },
+      }),
+    );
+    const app = await makeApp(db, () => current);
+    const token = await createKey(app, "bal");
+    db.raw
+      .prepare(
+        "INSERT INTO connections (service, resource_id, secret, updated_at) VALUES (?, ?, ?, ?)",
+      )
+      .run("openrouter", "bal", "ciphertext", T0.toISOString());
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/ingest/balance",
+      headers: { "x-pult-key": token },
+      payload: balanceBody({
+        balance: 99,
+        measuredAt: "2026-11-18T09:50:00.000Z",
+      }),
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ error: "connection_enabled" });
+    expect(getResource(db, "bal")?.balance).toEqual({
+      amount: 55,
+      dailySpend: null,
+      recordedAt: "2026-11-18T09:30:00.000Z",
+      source: "openrouter",
     });
   });
 
