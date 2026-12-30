@@ -391,7 +391,7 @@ describe("подключение сервиса к балансу", () => {
   it("занятый другим балансом сервис: сообщение и подключить нельзя; ru/en", async () => {
     const state = balanceState();
     const taken = connection("openrouter", { resourceId: "bal-2" });
-    const fetchImpl = vi.fn(async (input: string) => {
+    const fetchImpl = vi.fn(async (input: string, _init?: RequestInit) => {
       if (input === "/api/state") return response(200, state);
       if (input === "/api/connections") {
         return response(200, { available: true, connections: [taken] });
@@ -405,7 +405,11 @@ describe("подключение сервиса к балансу", () => {
     expect(ruButton.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Ключ сервиса"), { target: { value: "test-key" } });
     expect(fireEvent.keyDown(screen.getByLabelText("Ключ сервиса"), { key: "Enter" })).toBe(false);
-    expect(fetchImpl.mock.calls.some(([url, init]) => url === "/api/connections/openrouter" && init?.method === "PUT")).toBe(false);
+    expect(
+      fetchImpl.mock.calls.some(
+        ([url, init]) => url === "/api/connections/openrouter" && init?.method === "PUT",
+      ),
+    ).toBe(false);
     fireEvent.change(screen.getByRole("combobox", { name: "Сервис" }), {
       target: { value: "deepseek" },
     });
