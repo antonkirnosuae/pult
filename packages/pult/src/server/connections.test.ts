@@ -237,6 +237,18 @@ describe("server/connections: хранилище ключей сервисов",
     expect(moved.json()).toMatchObject({ service: "openrouter", resourceId: "owner-second" });
   });
 
+  it("сервис на ресурсе, который перестал быть балансом, не считается занятым", async () => {
+    const t = await setup();
+    const put = (resourceId: string, key: string) =>
+      t.call(OWNER, "PUT", "/api/connections/openrouter", { resourceId, key });
+
+    expect((await put("owner-balance", randomKey())).statusCode).toBe(200);
+    t.ownerDb.raw.prepare("UPDATE resources SET kind = 'server' WHERE id = ?").run("owner-balance");
+    const moved = await put("owner-second", randomKey());
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json()).toMatchObject({ service: "openrouter", resourceId: "owner-second" });
+  });
+
   it("хранит код причины опроса и отдаёт его в API без ключа", async () => {
     const t = await setup();
     const key = randomKey();

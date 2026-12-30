@@ -389,7 +389,19 @@ describe("подключение сервиса к балансу", () => {
   });
 
   it("занятый другим балансом сервис: сообщение и подключить нельзя; ru/en", async () => {
-    const state = balanceState();
+    const base = balanceState();
+    const state: PultStateResponse = {
+      ...base,
+      resources: [
+        ...base.resources,
+        {
+          ...base.resources[0]!,
+          id: "bal-2",
+          name: "Second balance",
+          kind: "balance",
+        },
+      ],
+    };
     const taken = connection("openrouter", { resourceId: "bal-2" });
     const fetchImpl = vi.fn(async (input: string, _init?: RequestInit) => {
       if (input === "/api/state") return response(200, state);
@@ -421,6 +433,70 @@ describe("подключение сервиса к балансу", () => {
     expect((screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(true);
     expect(cyrillicIn(document.body)).toEqual([]);
     en.unmount();
+  });
+
+  it("сервис на ресурсе, который перестал быть балансом, не считается занятым", async () => {
+    const base = balanceState();
+    const state: PultStateResponse = {
+      ...base,
+      resources: [
+        ...base.resources,
+        {
+          ...base.resources[0]!,
+          id: "bal-2",
+          name: "Former balance",
+          kind: "server",
+        },
+      ],
+    };
+    const stale = connection("openrouter", { resourceId: "bal-2" });
+    const fetchImpl = vi.fn(async (input: string, _init?: RequestInit) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections") {
+        return response(200, { available: true, connections: [stale] });
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    expect(screen.queryByText(/уже подключён к другому балансу/)).toBeNull();
+    expect((screen.getByRole("button", { name: "Подключить" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("у баланса без остатка после подключения можно сохранить один расход", async () => {
+    const state = balanceState({ balance: null });
+    const connected = connection("openrouter", {
+      polledAt: state.now,
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [connected] });
+      }
+      if (input === "/api/resources/bal-1" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(200, state);
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
+    const amount = screen.getByLabelText("Баланс: остаток") as HTMLInputElement;
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    expect(amount.disabled).toBe(true);
+    expect(amount.value).toBe("");
+    expect(spend.disabled).toBe(false);
+
+    fireEvent.change(spend, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({
+      balance: { amount: 0, dailySpend: 5, recordedAt: state.now, source: "manual" },
+    });
   });
 
   it("серверный отказ service_taken показывается понятным текстом", async () => {

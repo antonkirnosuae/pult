@@ -700,7 +700,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const fetchMock = vi.fn(
         () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
       );
-      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
       const polling = poller.pollOnce();
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
       deleteConnection(world.ownerDb, "openrouter");
@@ -711,6 +711,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
 
       expect(getResource(world.ownerDb, "owner-or")?.balance).toEqual(previous);
       expect(connectionOf(world, world.ownerDb, "openrouter")).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
     }
   });
 
@@ -731,7 +732,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const fetchMock = vi.fn(
         () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
       );
-      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
       const polling = poller.pollOnce();
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
       connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", secondKey);
@@ -747,6 +748,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
         pollResult: null,
         pollReason: null,
       });
+      expect(warn).not.toHaveBeenCalled();
     }
   });
 
@@ -766,7 +768,7 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const fetchMock = vi.fn(
         () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
       );
-      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
       const polling = poller.pollOnce();
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
       // Подключение переносят на другой ресурс, пока запрос ещё в полёте
@@ -794,6 +796,35 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
         pollResult: null,
         pollReason: null,
       });
+      expect(warn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("ошибка записи в базу при опросе попадает в журнал без ключа", async () => {
+    for (const outcome of ["ok", "unauthorized"] as const) {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual",
+      };
+      upsertResource(world.ownerDb, balanceResource("owner-or", "OpenRouter", { balance: previous }));
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", key);
+      world.ownerDb.raw.exec(
+        "CREATE TRIGGER fail_connection_poll BEFORE UPDATE ON connections BEGIN SELECT RAISE(ABORT, 'сбой записи'); END",
+      );
+      const fetchMock = vi.fn(async () =>
+        outcome === "ok" ? jsonResponse(RECORDED_OPENROUTER) : jsonResponse({ error: "denied" }, 401),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-or")?.balance).toEqual(previous);
+      const log = logText(warn);
+      expect(log).toContain("сбой записи");
+      expect(log).not.toContain(key);
     }
   });
 

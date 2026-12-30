@@ -242,6 +242,7 @@ function buildPayload(
   current: Resource | null,
   nowIso: string,
   messages: ResourcesMessages,
+  balanceConnected: boolean,
 ): {
   payload: Record<string, unknown>;
   fieldErrors: Record<string, string>;
@@ -273,14 +274,25 @@ function buildPayload(
     payload.balance = null;
     return { payload, fieldErrors };
   }
-  if (balanceAmount === null) fieldErrors.balanceAmount = errors.balanceAmountRequired;
+  // Если сервис подключён, остаток заблокирован: можно сохранить один расход,
+  // даже когда остатка ещё нет (до первого опроса).
+  const spendOnlyConnected =
+    balanceConnected && !amountChanged && draft.balanceAmount.trim() === "";
+  if (balanceAmount === null && !spendOnlyConnected) {
+    fieldErrors.balanceAmount = errors.balanceAmountRequired;
+  }
   if (fieldErrors.balanceAmount || fieldErrors.balanceDailySpend) return { payload, fieldErrors };
   // Новый остаток записан сейчас и руками. Сменился только расход — остаток,
   // время и источник берём текущие, а не те, что были при открытии формы.
   const currentBalance = current?.balance ?? null;
   payload.balance =
     amountChanged || !currentBalance
-      ? { amount: balanceAmount, dailySpend: balanceDaily, recordedAt: nowIso, source: "manual" }
+      ? {
+          amount: balanceAmount ?? 0,
+          dailySpend: balanceDaily,
+          recordedAt: nowIso,
+          source: "manual",
+        }
       : { ...currentBalance, dailySpend: balanceDaily };
   return { payload, fieldErrors };
 }
@@ -558,6 +570,7 @@ export function ResourceEditContent({
       isCreate ? null : resource,
       nowIso,
       messages,
+      balanceConnected,
     );
     if (Object.keys(built.fieldErrors).length > 0) {
       setFieldErrors(built.fieldErrors);
@@ -613,7 +626,14 @@ export function ResourceEditContent({
           initialRef.current = baseline;
           targetResource = created;
           creating = false;
-          const patchBuilt = buildPayload(draftNow, baseline, created, nowIso, messages);
+          const patchBuilt = buildPayload(
+            draftNow,
+            baseline,
+            created,
+            nowIso,
+            messages,
+            balanceConnected,
+          );
           if (Object.keys(patchBuilt.fieldErrors).length > 0) {
             setFieldErrors(patchBuilt.fieldErrors);
             setGeneralError(null);

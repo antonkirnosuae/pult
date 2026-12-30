@@ -147,11 +147,14 @@ export function ServiceConnectionSection({
   const [notice, setNotice] = useState<string | null>(null);
 
   const connection = connections.find((item) => item.resourceId === resourceId) ?? null;
+  const resources = controller.getSnapshot().data?.resources ?? [];
   const takenByOther =
     connection === null
-      ? connections.find(
-          (item) => item.service === selectedService && item.resourceId !== resourceId,
-        ) ?? null
+      ? connections.find((item) => {
+          if (item.service !== selectedService || item.resourceId === resourceId) return false;
+          const other = resources.find((candidate) => candidate.id === item.resourceId);
+          return other?.kind === "balance";
+        }) ?? null
       : null;
 
   useEffect(() => {
