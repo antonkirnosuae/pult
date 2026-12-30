@@ -539,5 +539,6 @@ body{margin:0;background:var(--bg)}
 
 .service-connection{border-top:1px solid var(--strip);padding-top:14px;margin-top:16px}
 .service-connection label{display:block;color:var(--mute);width:100%;margin-bottom:12px}
+.service-connection .note+label{margin-top:12px}
 .service-connection .conn-actions{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px}
 .service-connection a{color:var(--blue-ink)}

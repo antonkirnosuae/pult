@@ -281,6 +281,11 @@ function failureReason(error: unknown): ConnectionPollReason {
   return "bad_response";
 }
 
+type MarkConnectionResult =
+  | { status: "written" }
+  | { status: "stale" }
+  | { status: "error"; reason: string };
+
 function markConnection(
   db: PultDb,
   service: ServiceId,
@@ -288,18 +293,19 @@ function markConnection(
   pollReason: ConnectionPollReason,
   pollResult: string,
   identity: ConnectionIdentity,
-): boolean {
+): MarkConnectionResult {
   try {
-    return recordConnectionPoll(db, service, {
+    const written = recordConnectionPoll(db, service, {
       polledAt,
       pollResult,
       pollReason,
       expected: identity,
     });
-  } catch {
+    return { status: written ? "written" : "stale" };
+  } catch (error) {
     // Пространство могло закрыться или база недоступна — остальные подключения
-    // всё равно должны опроситься.
-    return false;
+    // всё равно должны опроситься, но ошибку записи видно в журнале.
+    return { status: "error", reason: errorReason(error, identity.secret) };
   }
 }
 
@@ -415,8 +421,15 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
     if (!identity || identity.resourceId !== connection.resourceId) return;
     const resourceId = identity.resourceId;
     const fail = (pollReason: ConnectionPollReason, reason: string): void => {
-      const recorded = markConnection(db, service, polledAt, pollReason, reason, identity);
-      if (recorded) logger.warn(`${prefix}${service}: ${reason}; прежний остаток остаётся`);
+      const marked = markConnection(db, service, polledAt, pollReason, reason, identity);
+      if (marked.status === "stale") return;
+      if (marked.status === "error") {
+        logger.warn(
+          `${prefix}${service}: ${reason}; не удалось записать результат опроса: ${marked.reason}; прежний остаток остаётся`,
+        );
+        return;
+      }
+      logger.warn(`${prefix}${service}: ${reason}; прежний остаток остаётся`);
     };
 
     // До запроса: ресурс могли перевести в server, а подключение осталось.
@@ -469,19 +482,31 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           currentIdentity.resourceId !== identity.resourceId ||
           currentIdentity.secret !== identity.secret
         ) {
-          return "подключение изменилось во время опроса";
+          // Подключение отключили, заменили ключ или перенесли — молча
+          // пропускаем устаревший результат.
+          return null;
         }
         // Повторная проверка перед записью: вид ресурса мог смениться, пока
         // шёл запрос к сервису.
         const current = getResource(db, resourceId);
         if (!current) {
           const reason = "ресурс не найден";
-          markConnection(db, service, polledAt, "resource_invalid", reason, identity);
+          recordConnectionPoll(db, service, {
+            polledAt,
+            pollResult: reason,
+            pollReason: "resource_invalid",
+            expected: identity,
+          });
           return reason;
         }
         if (current.kind !== "balance") {
           const reason = "ресурс больше не является балансом";
-          markConnection(db, service, polledAt, "resource_invalid", reason, identity);
+          recordConnectionPoll(db, service, {
+            polledAt,
+            pollResult: reason,
+            pollReason: "resource_invalid",
+            expected: identity,
+          });
           return reason;
         }
         // Расход в прежней валюте нельзя считать в валюте сервиса: при смене
@@ -503,7 +528,12 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           nowDate,
         );
         upsertResource(db, next, nowDate);
-        markConnection(db, service, polledAt, CONNECTION_POLL_OK, CONNECTION_POLL_OK, identity);
+        recordConnectionPoll(db, service, {
+          polledAt,
+          pollResult: CONNECTION_POLL_OK,
+          pollReason: CONNECTION_POLL_OK,
+          expected: identity,
+        });
         return null;
       });
       if (skipReason !== null) {

@@ -70,7 +70,7 @@ export function saveConnection(
     // Если прежний ресурс удалён (или запись осталась от удалённого), перенос
     // разрешён.
     const previousResource = db.raw
-      .prepare("SELECT 1 AS found FROM resources WHERE id = ?")
+      .prepare("SELECT 1 AS found FROM resources WHERE id = ? AND kind = 'balance'")
       .get(existingService.resource_id);
     if (previousResource) return "service_taken";
   }
