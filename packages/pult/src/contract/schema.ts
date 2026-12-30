@@ -38,7 +38,7 @@ export const resourceOwnershipSchema = z.enum(["own", "other"]);
 export const currencySchema = z.enum(["RUB", "USD", "EUR"]);
 
 /** Сервисы, баланс которых можно подключить по API (PULT-61). */
-export const connectionServiceSchema = z.enum(["openrouter", "deepseek"]);
+export const connectionServiceSchema = z.enum(["openrouter", "deepseek", "timeweb"]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
 /**

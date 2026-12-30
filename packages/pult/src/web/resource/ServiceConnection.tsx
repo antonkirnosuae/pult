@@ -31,6 +31,7 @@ const SERVICE_IDS: readonly ConnectionService[] = connectionServiceSchema.option
 const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   openrouter: "https://openrouter.ai/keys",
   deepseek: "https://platform.deepseek.com/api_keys",
+  timeweb: "https://timeweb.cloud/my/api-keys",
 };
 
 function isService(value: unknown): value is ConnectionService {
@@ -129,7 +130,7 @@ export function ServiceConnectionSection({
   resourceId: string;
   controller: PultStateController;
   now: string | undefined;
-  onConnectionChange: (connected: boolean) => void;
+  onConnectionChange: (service: ConnectionService | null) => void;
 }): ReactNode {
   const locale = useLocale();
   const messages = useT().resources;
@@ -183,7 +184,9 @@ export function ServiceConnectionSection({
         setAvailable(parsed.available);
         setConnections(parsed.connections);
         setPhase("ready");
-        onConnectionChange(parsed.connections.some((item) => item.resourceId === resourceId));
+        onConnectionChange(
+          parsed.connections.find((item) => item.resourceId === resourceId)?.service ?? null,
+        );
       } catch {
         if (!cancelled) setPhase("error");
       }
@@ -244,7 +247,7 @@ export function ServiceConnectionSection({
         saved,
       ]);
       setNotice(text.saved);
-      onConnectionChange(true);
+      onConnectionChange(saved.service);
     } catch {
       setError(text.saveNetwork);
     } finally {
@@ -276,7 +279,7 @@ export function ServiceConnectionSection({
       }
       setConnections((current) => current.filter((item) => item.service !== service));
       setKeyValue("");
-      onConnectionChange(false);
+      onConnectionChange(null);
     } catch {
       setError(text.disconnectNetwork);
     } finally {

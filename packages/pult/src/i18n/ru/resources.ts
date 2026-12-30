@@ -288,6 +288,7 @@ export const ruResources: ResourcesMessages = {
     serviceOptions: {
       openrouter: "OpenRouter",
       deepseek: "DeepSeek",
+      timeweb: "Timeweb Cloud",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -309,6 +310,8 @@ export const ruResources: ResourcesMessages = {
     notFound: "Ресурс не найден — возможно, его уже удалили.",
     balanceLocked:
       "Остаток обновляется по API. Расход в день можно указать вручную; чтобы вводить остаток самому, отключите сервис.",
+    balanceAndSpendLocked:
+      "Остаток и расход в день обновляются по API. Чтобы вводить их вручную, отключите сервис.",
     notUpdated: "Ещё не обновлялось",
     updatedAt: (when) => `Обновлено ${when}`,
     lastAttemptAt: (when) => `Последняя попытка: ${when}`,
@@ -326,6 +329,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть ключи DeepSeek",
         access:
           "DeepSeek не выпускает ключи только на чтение: ключ даёт доступ к аккаунту и тратам. Создайте отдельный ключ и никому его не показывайте.",
+      },
+      timeweb: {
+        where: "Токен создаётся в панели управления Timeweb Cloud в разделе API-токены.",
+        link: "Открыть токены Timeweb Cloud",
+        access:
+          "Если сервис не даёт выпустить токен только на чтение, токен может давать полный доступ к аккаунту. Создайте отдельный токен и никому его не показывайте.",
       },
     },
     reasons: {

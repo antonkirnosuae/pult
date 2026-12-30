@@ -752,4 +752,94 @@ describe("подключение сервиса к балансу", () => {
     expect(screen.queryByText("Подключение сервиса")).toBeNull();
     expect(fetchImpl.mock.calls.some(([url]) => url === "/api/connections")).toBe(false);
   });
-});
+
+  it("Timeweb: где взять токен и предупреждение о доступе; расход в день не вводится вручную после подключения; ru/en", async () => {
+    const state = balanceState();
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    let connected = false;
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, {
+          available: true,
+          connections: connected
+            ? [
+                connection("timeweb", {
+                  updatedAt: state.now,
+                  polledAt: state.now,
+                  pollResult: "ok",
+                  pollReason: "ok",
+                }),
+              ]
+            : [],
+        });
+      }
+      if (input === "/api/connections/timeweb" && method === "PUT") {
+        calls.push({
+          method,
+          url: input,
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        });
+        connected = true;
+        return response(200, connection("timeweb", { updatedAt: state.now }));
+      }
+      if (input === "/api/connections/timeweb" && method === "DELETE") {
+        calls.push({ method, url: input });
+        connected = false;
+        return response(204, null);
+      }
+      return response(404, { error: "not_found" });
+    });
+
+    const ru = setup(state, fetchImpl, "ru");
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Сервис" }), {
+      target: { value: "timeweb" },
+    });
+    expect(screen.getByRole("link", { name: "Открыть токены Timeweb Cloud" }).getAttribute("href")).toBe(
+      "https://timeweb.cloud/my/api-keys",
+    );
+    expect(document.body.textContent).toContain("разделе API-токены");
+    expect(document.body.textContent).toContain("только на чтение");
+    expect(document.body.textContent).toContain("полный доступ");
+    const amount = screen.getByLabelText("Баланс: остаток") as HTMLInputElement;
+    const spend = screen.getByLabelText("Баланс: расход в день") as HTMLInputElement;
+    expect(amount.disabled).toBe(false);
+    expect(spend.disabled).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-timeweb-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      method: "PUT",
+      url: "/api/connections/timeweb",
+      body: { resourceId: "bal-1", key: "test-timeweb-key" },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Отключить" })).toBeTruthy());
+    expect(amount.disabled).toBe(true);
+    expect(spend.disabled).toBe(true);
+    expect(document.body.textContent).toContain("Остаток и расход в день обновляются по API");
+
+    fireEvent.click(screen.getByRole("button", { name: "Отключить" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Подключить" })).toBeTruthy());
+    expect(spend.disabled).toBe(false);
+    ru.unmount();
+
+    const en = setup(state, fetchImpl, "en");
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Service" }), {
+      target: { value: "timeweb" },
+    });
+    expect(screen.getByRole("link", { name: "Open Timeweb Cloud tokens" }).getAttribute("href")).toBe(
+      "https://timeweb.cloud/my/api-keys",
+    );
+    expect(document.body.textContent).toContain("API tokens section");
+    expect(document.body.textContent).toContain("read-only token");
+    expect(document.body.textContent).toContain("full access");
+    expect(cyrillicIn(document.body)).toEqual([]);
+    en.unmount();
+  });
+})

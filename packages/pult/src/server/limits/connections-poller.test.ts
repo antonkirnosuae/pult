@@ -93,11 +93,13 @@ function balanceResource(
   });
 }
 
+type TestService = "openrouter" | "deepseek" | "timeweb";
+
 function connect(
   world: World,
   db: PultDb,
   spaceId: string,
-  service: "openrouter" | "deepseek",
+  service: TestService,
   resourceId: string,
   key: string,
   master: Buffer = world.master,
@@ -150,7 +152,7 @@ function logText(warn: ReturnType<typeof vi.fn>): string {
   return warn.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
 }
 
-function connectionOf(world: World, db: PultDb, service: "openrouter" | "deepseek") {
+function connectionOf(world: World, db: PultDb, service: TestService) {
   return listConnections(db).find((connection) => connection.service === service);
 }
 
@@ -826,6 +828,208 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       expect(log).toContain("сбой записи");
       expect(log).not.toContain(key);
     }
+  });
+
+  it("Timeweb по личному ключу: остаток и расход из ответа меняют только баланс своего пространства", async () => {
+    const world = makeWorld();
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-tw", "Timeweb Cloud", { currency: "RUB" }),
+    );
+    upsertResource(
+      world.friendDb,
+      balanceResource("friend-tw", "Timeweb Cloud", { currency: "RUB" }),
+    );
+    const ownerKey = randomKey();
+    const friendKey = randomKey();
+    connect(world, world.ownerDb, world.ownerSpaceId, "timeweb", "owner-tw", ownerKey);
+    connect(world, world.friendDb, world.friendSpaceId, "timeweb", "friend-tw", friendKey);
+
+    const seen: Array<{ url: string; authorization: string | null }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const authorization = new Headers(init?.headers).get("authorization");
+      seen.push({ url, authorization });
+      if (authorization === `Bearer ${ownerKey}`) {
+        return jsonResponse({
+          finances: { balance: 4450, currency: "RUB", hourly_fee: 12 },
+        });
+      }
+      if (authorization === `Bearer ${friendKey}`) {
+        return jsonResponse({
+          finances: { balance: 1000, currency: "RUB", hourly_cost: 5 },
+        });
+      }
+      throw new Error(`неожиданный ключ ${authorization}`);
+    });
+    const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+      env: {},
+    });
+    await poller.pollOnce();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        {
+          url: "https://api.timeweb.cloud/api/v1/account/finances",
+          authorization: `Bearer ${ownerKey}`,
+        },
+        {
+          url: "https://api.timeweb.cloud/api/v1/account/finances",
+          authorization: `Bearer ${friendKey}`,
+        },
+      ]),
+    );
+    const owner = getResource(world.ownerDb, "owner-tw");
+    expect(owner?.currency).toBe("RUB");
+    expect(owner?.balance).toEqual({
+      amount: 4450,
+      dailySpend: 288,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+    expect(owner?.paidUntil).toBe("2026-12-03");
+    const friend = getResource(world.friendDb, "friend-tw");
+    expect(friend?.currency).toBe("RUB");
+    expect(friend?.balance).toEqual({
+      amount: 1000,
+      dailySpend: 120,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+    expect(friend?.paidUntil).toBe("2026-11-26");
+    expect(connectionOf(world, world.ownerDb, "timeweb")).toMatchObject({
+      resourceId: "owner-tw",
+      polledAt: NOW.toISOString(),
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    expect(connectionOf(world, world.friendDb, "timeweb")).toMatchObject({
+      resourceId: "friend-tw",
+      polledAt: NOW.toISOString(),
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("Timeweb по личному ключу: нераспознанная валюта не меняет валюту ресурса, распознанная — меняет", async () => {
+    const world = makeWorld();
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-tw", "Timeweb Cloud", { currency: "USD" }),
+    );
+    const key = randomKey();
+    connect(world, world.ownerDb, world.ownerSpaceId, "timeweb", "owner-tw", key);
+
+    let currency = "GBP";
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        finances: { balance: 300, currency, hourly_fee: 5 },
+      }),
+    );
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    let resource = getResource(world.ownerDb, "owner-tw");
+    expect(resource?.currency).toBe("USD");
+    expect(resource?.balance).toEqual({
+      amount: 300,
+      dailySpend: 120,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+
+    currency = "RUB";
+    await poller.pollOnce();
+    resource = getResource(world.ownerDb, "owner-tw");
+    expect(resource?.currency).toBe("RUB");
+    expect(resource?.balance?.amount).toBe(300);
+    expect(resource?.balance?.dailySpend).toBe(120);
+  });
+
+  it("ключ Timeweb из окружения не трогает ресурс с личным ключом; после отключения снова обновляет", async () => {
+    const world = makeWorld();
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-personal", "Timeweb Cloud (личный)", { currency: "RUB" }),
+    );
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-env", "Timeweb Cloud (общий)", { currency: "RUB" }),
+    );
+    const envToken = randomKey();
+    const personalKey = randomKey();
+    connect(world, world.ownerDb, world.ownerSpaceId, "timeweb", "owner-personal", personalKey);
+
+    let envBalance = 999;
+    let envDaily = 24;
+    let releaseEnv!: () => void;
+    let envGate = new Promise<void>((resolve) => {
+      releaseEnv = resolve;
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      expect(String(input)).toBe("https://api.timeweb.cloud/api/v1/account/finances");
+      const authorization = new Headers(init?.headers).get("authorization");
+      if (authorization === `Bearer ${envToken}`) {
+        await envGate;
+        return jsonResponse({
+          finances: { balance: envBalance, currency: "RUB", hourly_fee: envDaily / 24 },
+        });
+      }
+      if (authorization === `Bearer ${personalKey}`) {
+        return jsonResponse({
+          finances: { balance: 4450, currency: "RUB", hourly_fee: 12 },
+        });
+      }
+      throw new Error(`неожиданный ключ ${authorization}`);
+    });
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, {
+      env: { TIMEWEB_CLOUD_TOKEN: envToken },
+    });
+
+    const firstPoll = poller.pollOnce();
+    await vi.waitFor(() => {
+      expect(getResource(world.ownerDb, "owner-personal")?.balance?.amount).toBe(4450);
+    });
+    // Ключ окружения ответил позже личного: ресурс с личным ключом всё равно
+    // не перезаписывается, а несвязанный ресурс обновляется как раньше.
+    expect(getResource(world.ownerDb, "owner-env")?.balance).toBeUndefined();
+    releaseEnv();
+    await firstPoll;
+
+    expect(getResource(world.ownerDb, "owner-personal")?.balance).toEqual({
+      amount: 4450,
+      dailySpend: 288,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+    expect(getResource(world.ownerDb, "owner-env")?.balance).toEqual({
+      amount: 999,
+      dailySpend: 24,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+
+    deleteConnection(world.ownerDb, "timeweb");
+    envBalance = 777;
+    envDaily = 48;
+    envGate = Promise.resolve();
+    releaseEnv = () => {};
+    await poller.pollOnce();
+
+    expect(getResource(world.ownerDb, "owner-personal")?.balance).toEqual({
+      amount: 777,
+      dailySpend: 48,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
+    expect(getResource(world.ownerDb, "owner-env")?.balance).toEqual({
+      amount: 777,
+      dailySpend: 48,
+      recordedAt: NOW.toISOString(),
+      source: "timeweb",
+    });
   });
 
   it("при смене валюты на USD прежний dailySpend сбрасывается (рубли и пустая валюта)", async () => {

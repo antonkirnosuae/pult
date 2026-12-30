@@ -358,6 +358,28 @@ describe("server/connections: хранилище ключей сервисов",
     }
   });
 
+  it("принимает Timeweb третьим сервисом и хранит его ключ зашифрованным", async () => {
+    const t = await setup();
+    const key = randomKey();
+    const saved = await t.call(OWNER, "PUT", "/api/connections/timeweb", {
+      resourceId: "owner-balance",
+      key,
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toMatchObject({
+      service: "timeweb",
+      resourceId: "owner-balance",
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+    expect(saved.body).not.toContain(key);
+    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "timeweb")).toBe(key);
+    expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([
+      saved.json(),
+    ]);
+  });
+
   it("неизвестный сервис, не баланс и неверное тело отклоняются без эха ключа", async () => {
     const t = await setup();
     const key = randomKey();

@@ -285,6 +285,7 @@ export const enResources: ResourcesMessages = {
     serviceOptions: {
       openrouter: "OpenRouter",
       deepseek: "DeepSeek",
+      timeweb: "Timeweb Cloud",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -306,6 +307,8 @@ export const enResources: ResourcesMessages = {
     notFound: "Resource not found — it may have already been deleted.",
     balanceLocked:
       "The balance is updated via API. You can still set the daily spend manually; disconnect the service to enter the balance yourself.",
+    balanceAndSpendLocked:
+      "The balance and daily spend are updated via API. Disconnect the service to enter them manually.",
     notUpdated: "Not updated yet",
     updatedAt: (when) => `Updated ${when}`,
     lastAttemptAt: (when) => `Last attempt: ${when}`,
@@ -323,6 +326,12 @@ export const enResources: ResourcesMessages = {
         link: "Open DeepSeek keys",
         access:
           "DeepSeek does not issue read-only keys: the key grants access to the account and spending. Create a separate key and never share it.",
+      },
+      timeweb: {
+        where: "Create the token in the Timeweb Cloud dashboard in the API tokens section.",
+        link: "Open Timeweb Cloud tokens",
+        access:
+          "If the service does not provide a read-only token, the token may grant full access to the account. Create a separate token and never share it.",
       },
     },
     reasons: {
