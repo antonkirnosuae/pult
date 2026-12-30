@@ -1,0 +1,17 @@
+node_modules
+dist
+.env
+.env.local
+*.log
+.DS_Store
+coverage
+playwright-report
+test-results
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.pem
+*.p8
+*.tgz
+.claude/settings.local.json
+scratch/

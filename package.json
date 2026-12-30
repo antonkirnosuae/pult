@@ -1,0 +1,56 @@
+{
+  "name": "pult-monorepo",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @taskless/pult dev",
+    "dev:web": "pnpm --filter @taskless/pult dev:web",
+    "build": "pnpm --filter @taskless/pult build",
+    "test": "pnpm --filter @taskless/pult test",
+    "test:deploy": "node --test .github/scripts/pult-deploy.test.mjs",
+    "typecheck": "pnpm --filter @taskless/pult typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.4",
+    "typescript": "7.0.2"
+  },
+  "pnpm": {
+    "overrides": {
+      "prosemirror-view": "1.42.3",
+      "prosemirror-model": "1.25.11",
+      "hono": "^4.13.16",
+      "@hono/node-server": "^2.1.6",
+      "body-parser": "^2.4.0",
+      "qs": "^6.16.1",
+      "proxy-addr": "^2.0.8",
+      "ip-address": "^10.7.4",
+      "fast-uri@^3": "^3.1.9",
+      "fast-uri@^4": "^4.2.3",
+      "brace-expansion@^5": "^5.0.12",
+      "js-yaml@^3": "^3.15.2",
+      "js-yaml@^4": "^4.3.2",
+      "linkify-it": "^5.0.2",
+      "markdown-it": "^14.3.3",
+      "nanoid@^3": "^3.3.18",
+      "katex": "^0.19.1",
+      "image-size": "^2.0.3",
+      "fflate@0.7.3": "0.7.5"
+    },
+    "packageExtensions": {
+      "@testing-library/jest-dom": {
+        "peerDependencies": {
+          "vitest": "*"
+        },
+        "peerDependenciesMeta": {
+          "vitest": {
+            "optional": true
+          }
+        }
+      }
+    }
+  }
+}

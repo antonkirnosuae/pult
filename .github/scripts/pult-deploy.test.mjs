@@ -30,7 +30,6 @@ const deployScript = join(deployDir, "deploy.sh");
 const backupScript = join(deployDir, "backup/pult-backup.sh");
 const watchdogScript = join(deployDir, "watchdog/pult-watchdog.sh");
 const pultWorkflow = join(root, ".github/workflows/pult-release.yml");
-const tasklessWorkflow = join(root, ".github/workflows/release.yml");
 
 function tmp(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -94,7 +93,7 @@ function tagMatches(pattern, name) {
   return new RegExp(`^${escaped}$`).test(name);
 }
 
-test("тег v1.2.3 запускает только выпуск Taskless, pult-v1.2.3 — только выпуск Пульта", () => {
+test("тег pult-v1.2.3 запускает выпуск Пульта, а v1.2.3 — ничего", () => {
   const workflowsDir = join(root, ".github/workflows");
   const workflows = readdirSync(workflowsDir)
     .filter((name) => name.endsWith(".yml"))
@@ -103,15 +102,12 @@ test("тег v1.2.3 запускает только выпуск Taskless, pult-
       tags: parsePushTags(readFileSync(join(workflowsDir, name), "utf8")),
     }));
   const pultTags = workflows.find((w) => w.name === "pult-release.yml")?.tags ?? [];
-  const tasklessTags = workflows.find((w) => w.name === "release.yml")?.tags ?? [];
   assert.deepEqual(pultTags, ["pult-v*"]);
-  assert.ok(tasklessTags.includes("v*"), `release.yml tags: ${tasklessTags.join(", ")}`);
 
   const runOn = (tag) =>
     workflows.filter((w) => w.tags.some((p) => tagMatches(p, tag))).map((w) => w.name);
   assert.deepEqual(runOn("pult-v1.2.3"), ["pult-release.yml"]);
-  assert.equal(runOn("v1.2.3").includes("pult-release.yml"), false);
-  assert.ok(runOn("v1.2.3").includes("release.yml"));
+  assert.deepEqual(runOn("v1.2.3"), []);
 });
 
 // ── deploy.sh: выпуск и откат ────────────────────────────────────────────────

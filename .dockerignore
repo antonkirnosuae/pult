@@ -1,0 +1,39 @@
+# Node / build output
+node_modules
+**/node_modules
+dist
+**/dist
+
+# VCS / IDE
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Logs / OS
+*.log
+**/.DS_Store
+
+# Env / secrets
+.env
+.env.*
+*.pem
+
+# Тесты, отчёты
+coverage
+**/coverage
+playwright-report
+**/playwright-report
+test-results
+**/test-results
+
+# Не-рантайм директории.
+docs
+docker-compose*.yml
+
+
+# Claude / superpowers
+.claude
+.superpowers
+CLAUDE.md
