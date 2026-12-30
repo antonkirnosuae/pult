@@ -79,6 +79,11 @@ export function usePanels(): PanelsContextValue {
   return value;
 }
 
+/** Как usePanels, но вне PanelProvider возвращает null (для тестов/харнессов). */
+export function usePanelsOptional(): PanelsContextValue | null {
+  return useContext(PanelsContext);
+}
+
 /** Обновить текущую панель, если она есть; вне PanelProvider — тихий no-op. */
 export function usePanelUpdater(): (patch: Partial<PanelSpec>) => void {
   const value = useContext(PanelsContext);

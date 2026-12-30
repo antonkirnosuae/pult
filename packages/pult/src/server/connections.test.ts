@@ -598,4 +598,46 @@ describe("server/connections: хранилище ключей сервисов",
       expect(message).not.toContain(bad);
     }
   });
+
+  it("у подключённого Timeweb ручной расход не принимается PATCH-ем: остаток и расход из API остаются", async () => {
+    const t = await setup();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({
+        ...balance("owner-balance"),
+        currency: "RUB",
+        balance: { amount: 10, dailySpend: 2, recordedAt, source: "timeweb" },
+      }),
+    );
+    expect(
+      (
+        await t.call(OWNER, "PUT", "/api/connections/timeweb", {
+          resourceId: "owner-balance",
+          key: randomKey(),
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const response = await t.call(OWNER, "PATCH", "/api/resources/owner-balance", {
+      note: "заметка из карточки",
+      balance: {
+        amount: 42.5,
+        dailySpend: 5,
+        recordedAt: NOW.toISOString(),
+        source: "manual",
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      note: "заметка из карточки",
+      balance: { amount: 10, dailySpend: 2, recordedAt, source: "timeweb" },
+    });
+    expect(getResource(t.ownerDb, "owner-balance")?.balance).toEqual({
+      amount: 10,
+      dailySpend: 2,
+      recordedAt,
+      source: "timeweb",
+    });
+  });
 });

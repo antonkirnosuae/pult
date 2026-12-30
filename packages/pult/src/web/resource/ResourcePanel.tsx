@@ -7,7 +7,7 @@ import { dictionaries } from "../../i18n/index";
 import { useLocale, useT } from "../i18n";
 import { Icon } from "../icons";
 import type { PultStateController, PultStateResponse } from "../state";
-import type { PanelOpenOptions, PanelSpec } from "../panels";
+import { usePanelsOptional, type PanelOpenOptions, type PanelSpec } from "../panels";
 import {
   deriveResourceView,
   formatDuration,
@@ -187,6 +187,10 @@ export function ResourcePanelContent({
   const [removed, setRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [connectedService, setConnectedService] = useState<string | null>(null);
+  const [connectionsReloadKey, setConnectionsReloadKey] = useState(0);
+  const panels = usePanelsOptional();
+  const panelCount = panels?.stack.length ?? 0;
+  const previousPanelCountRef = useRef(panelCount);
   const panelResourceKind = state?.resources.find((item) => item.id === resourceId)?.kind;
 
   // Панель сервера открывается из любого вида: историю нагрузки подпрашиваем
@@ -213,6 +217,16 @@ export function ResourcePanelContent({
     },
     [],
   );
+
+  // Закрыли форму редактирования (например, подключили или отключили
+  // сервис) — перечитываем подключения, чтобы карточка не осталась со старым
+  // состоянием кнопки «Указать расход».
+  useEffect(() => {
+    if (panelCount < previousPanelCountRef.current) {
+      setConnectionsReloadKey((value) => value + 1);
+    }
+    previousPanelCountRef.current = panelCount;
+  }, [panelCount]);
 
   // У подключённого баланса расход в день может вести API (Timeweb) или поле
   // ждёт первого остатка — тогда кнопку «Указать расход» не предлагаем.
@@ -249,7 +263,7 @@ export function ResourcePanelContent({
     return () => {
       cancelled = true;
     };
-  }, [controller, panelResourceKind, resourceId]);
+  }, [connectionsReloadKey, controller, panelResourceKind, resourceId]);
 
   if (!state) return <p className="note">{messages.loading}</p>;
   if (removed) return null;

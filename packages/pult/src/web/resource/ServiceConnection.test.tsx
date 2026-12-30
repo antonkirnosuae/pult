@@ -1123,4 +1123,53 @@ describe("подключение сервиса к балансу", () => {
       },
     });
   });
+
+  it("валюта заблокирована только у вида «баланс»; у подключённого баланса до первого опроса валюта не требуется", async () => {
+    const state = balanceState({ price: 100, currency: null, balance: null });
+    const connected = connection("openrouter", {
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [connected] });
+      }
+      if (input === "/api/resources/bal-1" && method === "PATCH") {
+        patches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response(200, { ...state.resources[0], note: "проверка" });
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
+
+    const currency = screen.getByRole("group", { name: "Валюта" });
+    for (const button of within(currency).getAllByRole("button")) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Вид" }), {
+      target: { value: "server" },
+    });
+    for (const button of within(currency).getAllByRole("button")) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    }
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Вид" }), {
+      target: { value: "balance" },
+    });
+    for (const button of within(currency).getAllByRole("button")) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+
+    fireEvent.change(screen.getByLabelText("Заметка"), { target: { value: "проверка" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ note: "проверка" });
+    expect(screen.queryByText("Выберите валюту")).toBeNull();
+  });
 })
