@@ -309,6 +309,8 @@ export const ruResources: ResourcesMessages = {
     notFound: "Ресурс не найден — возможно, его уже удалили.",
     balanceLocked:
       "Остаток обновляется по API. Расход в день можно указать вручную; чтобы вводить остаток самому, отключите сервис.",
+    spendAfterBalance:
+      "Расход можно указать после первого обновления остатка",
     notUpdated: "Ещё не обновлялось",
     updatedAt: (when) => `Обновлено ${when}`,
     lastAttemptAt: (when) => `Последняя попытка: ${when}`,
