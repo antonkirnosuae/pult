@@ -1,6 +1,10 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { connectionServiceSupportsKind, loadRangeSchema } from "../contract/index.js";
+import {
+  connectionServiceSupportsCurrency,
+  connectionServiceSupportsKind,
+  loadRangeSchema,
+} from "../contract/index.js";
 import { isoDate } from "../contract/schema.js";
 import { dictionaries, type Locale } from "../i18n/index.js";
 import { requireSession, spaceDbOf } from "./auth.js";
@@ -545,7 +549,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
           .code(400)
           .send({ error: resource.kind === "subscription" ? "not_supported" : "not_balance" });
       }
-      if (service === "anymodel" && resource.currency !== "USD") {
+      if (!connectionServiceSupportsCurrency(service, resource.currency)) {
         return reply.code(400).send({ error: "not_usd" });
       }
       if (service === "anymodel" && secret === undefined) {
