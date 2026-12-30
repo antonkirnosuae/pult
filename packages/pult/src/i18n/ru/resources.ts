@@ -292,6 +292,7 @@ export const ruResources: ResourcesMessages = {
       deepgram: "Deepgram",
       fal: "fal.ai",
       proxyapi: "ProxyAPI",
+      twocaptcha: "2Captcha",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -358,6 +359,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть кабинет ProxyAPI",
         access:
           "Право на чтение баланса включается у конкретного ключа — без него остаток не получить. Баланс ключа (budget) не равен балансу счёта. Создайте отдельный ключ и никому его не показывайте.",
+      },
+      twocaptcha: {
+        where: "Ключ API создаётся в настройках аккаунта 2Captcha.",
+        link: "Открыть настройки 2Captcha",
+        access:
+          "Ключ даёт доступ к аккаунту и тратам. Создайте отдельный ключ и никому его не показывайте.",
       },
     },
     reasons: {

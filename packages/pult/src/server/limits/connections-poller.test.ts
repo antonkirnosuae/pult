@@ -28,6 +28,7 @@ import {
   RECORDED_FAL,
   RECORDED_OPENROUTER,
   RECORDED_PROXYAPI,
+  RECORDED_TWOCAPTCHA,
 } from "./fixtures.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
 
@@ -1536,6 +1537,134 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const failed = connectionOf(world, world.ownerDb, "proxyapi");
       expect(failed?.pollReason).toBe("bad_response");
       expect(failed?.pollResult).toContain("budget");
+    });
+  });
+
+  it("2Captcha выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, balanceResource("owner-2c", "2Captcha"));
+    connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", randomKey());
+    const fetchMock = vi.fn(async () => jsonResponse({}));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(connectionServiceEnabled.twocaptcha).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getResource(world.ownerDb, "owner-2c")?.balance).toBeUndefined();
+    expect(connectionOf(world, world.ownerDb, "twocaptcha")).toMatchObject({
+      polledAt: null,
+      pollResult: null,
+      pollReason: null,
+    });
+  });
+
+  it("2Captcha включён флагом: POST JSON clientKey, ключ не в адресе, balance USD в ресурс", async () => {
+    await withServiceEnabled("twocaptcha", async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, balanceResource("owner-2c", "2Captcha"));
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", key);
+      const seen: Array<{
+        url: string;
+        method: string | undefined;
+        body: string | undefined;
+        contentType: string | null;
+        redirect: RequestRedirect | undefined;
+      }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        seen.push({
+          url: String(input),
+          method: init?.method,
+          body: typeof init?.body === "string" ? init.body : undefined,
+          contentType: new Headers(init?.headers).get("content-type"),
+          redirect: init?.redirect,
+        });
+        return jsonResponse(RECORDED_TWOCAPTCHA);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(seen).toEqual([
+        {
+          url: "https://api.2captcha.com/getBalance",
+          method: "POST",
+          body: JSON.stringify({ clientKey: key }),
+          contentType: "application/json",
+          redirect: "error",
+        },
+      ]);
+      expect(seen[0]!.url).not.toContain(key);
+      expect(getResource(world.ownerDb, "owner-2c")?.currency).toBe("USD");
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toEqual({
+        amount: 5.12,
+        dailySpend: null,
+        recordedAt: NOW.toISOString(),
+        source: "twocaptcha",
+      });
+      expect(connectionOf(world, world.ownerDb, "twocaptcha")).toMatchObject({
+        polledAt: NOW.toISOString(),
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  it("2Captcha: errorId не 0 — отказ ключа (unauthorized), прошлый остаток остаётся, ключа нет в журнале", async () => {
+    await withServiceEnabled("twocaptcha", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-2c", "2Captcha", { currency: "USD", balance: previous }),
+      );
+      const key = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", key);
+      const fetchMock = vi.fn(async () =>
+        jsonResponse({ errorId: 1, errorCode: "ERROR_WRONG_USER_KEY", echo: `${key} body-secret-marker` }),
+      );
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "twocaptcha");
+      expect(failed?.pollReason).toBe("unauthorized");
+      expect(failed?.pollResult).toContain("2Captcha");
+      expect(failed?.pollResult).not.toContain(key);
+      expect(failed?.pollResult).not.toContain("body-secret-marker");
+      const log = logText(warn);
+      expect(log).not.toContain(key);
+      expect(log).not.toContain("body-secret-marker");
+    });
+  });
+
+  it("2Captcha: errorId 0 без balance — ошибка bad_response, прошлый остаток остаётся", async () => {
+    await withServiceEnabled("twocaptcha", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-2c", "2Captcha", { currency: "USD", balance: previous }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "twocaptcha", "owner-2c", randomKey());
+      const fetchMock = vi.fn(async () => jsonResponse({ errorId: 0 }));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+
+      expect(getResource(world.ownerDb, "owner-2c")?.balance).toEqual(previous);
+      const failed = connectionOf(world, world.ownerDb, "twocaptcha");
+      expect(failed?.pollReason).toBe("bad_response");
+      expect(failed?.pollResult).toContain("2Captcha");
     });
   });
 

@@ -6,6 +6,7 @@ import { parseDeepSeekBalance } from "./deepseek.js";
 import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseFalCredits } from "./fal.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
+import { parseTwoCaptchaBalance, ServiceKeyError } from "./twocaptcha.js";
 import {
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
@@ -15,6 +16,7 @@ import {
   RECORDED_PROXYAPI,
   RECORDED_TEAMCLAUDE,
   RECORDED_TIMEWEB,
+  RECORDED_TWOCAPTCHA,
 } from "./fixtures.js";
 
 describe("server/limits: записанные ответы", () => {
@@ -255,6 +257,31 @@ describe("server/limits: записанные ответы", () => {
       [],
     ]) {
       expect(() => parseProxyApiBalance(bad)).toThrow(/ProxyAPI/);
+    }
+  });
+
+  it("2Captcha: errorId 0 и balance в USD; ненулевой errorId — отказ ключа, без balance — ошибка", () => {
+    expect(parseTwoCaptchaBalance(RECORDED_TWOCAPTCHA)).toEqual({
+      amount: 5.12,
+      currency: "USD",
+    });
+    expect(parseTwoCaptchaBalance({ errorId: 0, balance: "1.5" })).toEqual({
+      amount: 1.5,
+      currency: "USD",
+    });
+    expect(() => parseTwoCaptchaBalance({ errorId: 1, errorCode: "ERROR_WRONG_USER_KEY" })).toThrow(
+      ServiceKeyError,
+    );
+    for (const bad of [
+      {},
+      { errorId: 0 },
+      { errorId: "0", balance: 5 },
+      { errorId: 0, balance: "bad" },
+      { errorId: 0, balance: true },
+      { errorId: 0, balance: -1 },
+      null,
+    ]) {
+      expect(() => parseTwoCaptchaBalance(bad)).toThrow(/2Captcha/);
     }
   });
 });

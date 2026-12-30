@@ -45,6 +45,7 @@ export const connectionServiceSchema = z.enum([
   "deepgram",
   "fal",
   "proxyapi",
+  "twocaptcha",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -60,6 +61,7 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   deepgram: false,
   fal: false,
   proxyapi: false,
+  twocaptcha: false,
 };
 
 /** Включённые сервисы в порядке схемы — для списка в карточке. */
@@ -89,6 +91,7 @@ export const balanceSourceSchema = z.enum([
   "deepgram",
   "fal",
   "proxyapi",
+  "twocaptcha",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 

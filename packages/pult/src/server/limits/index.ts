@@ -22,6 +22,11 @@ export {
 export { parseFalCredits, type ParsedFalBalance } from "./fal.js";
 export { parseProxyApiBalance, type ParsedProxyApiBalance } from "./proxyapi.js";
 export {
+  parseTwoCaptchaBalance,
+  ServiceKeyError,
+  type ParsedTwoCaptchaBalance,
+} from "./twocaptcha.js";
+export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,
   type LimitsPollResult,
