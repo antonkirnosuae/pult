@@ -40,6 +40,7 @@ export {
   parseMobileProxyExpiry,
   type ParsedMobileProxyBalance,
 } from "./mobileproxy.js";
+export { parseApifyPaidUntil } from "./apify.js";
 export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,

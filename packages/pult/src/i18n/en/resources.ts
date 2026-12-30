@@ -293,6 +293,7 @@ export const enResources: ResourcesMessages = {
       twocaptcha: "2Captcha",
       dataimpulse: "DataImpulse",
       mobileproxy: "MobileProxy.Space",
+      apify: "Apify",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -385,6 +386,12 @@ export const enResources: ResourcesMessages = {
         link: "Open the MobileProxy.Space dashboard",
         access:
           "Pult only reads the account balance and proxy due date with the key. The key may grant account management access — create a separate key and never share it.",
+      },
+      apify: {
+        where: "Create the API key in the Apify console: Settings → Integrations → API tokens.",
+        link: "Open Apify tokens",
+        access:
+          "Pult only reads the current billing period with the key. The key may grant access to the account — create a separate key and never share it.",
       },
     },
     reasons: {

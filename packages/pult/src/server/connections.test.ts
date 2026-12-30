@@ -841,6 +841,27 @@ describe("server/connections: хранилище ключей сервисов",
     expect(response.body).not.toContain("test-");
   });
 
+  it("apify выключен по умолчанию: ключ к подписке не принимается", async () => {
+    expect(connectionServiceEnabled.apify).toBe(false);
+    const t = await setup();
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({
+        ...balance("owner-sub", "balance"),
+        kind: "subscription",
+        price: 100,
+        currency: "RUB",
+        paidUntil: "2026-12-15",
+      }),
+    );
+    const response = await t.call(OWNER, "PUT", "/api/connections/apify", {
+      resourceId: "owner-sub",
+      key: randomKey(),
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.body).not.toContain("test-");
+  });
+
   it("mobileproxy подключается к подписке; ручная правка срока при подключении отклоняется, после отключения снова можно", async () => {
     await withServiceEnabled("mobileproxy", async () => {
       const t = await setup();

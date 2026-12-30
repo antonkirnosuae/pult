@@ -167,3 +167,15 @@ export const RECORDED_MOBILPROXY_PROXY = {
     },
   ],
 };
+
+// Apify: GET /v2/users/me/limits (выдуманный период и лишние поля-маркеры).
+export const RECORDED_APIFY_LIMITS = {
+  data: {
+    monthlyUsageCycle: {
+      startAt: "2026-11-01T00:00:00.000Z",
+      endAt: "2026-11-30T23:59:59.999Z",
+    },
+    current: { monthlyUsageUsd: 12.34, marker: "apify-extra-marker" },
+    limit: 100,
+  },
+};

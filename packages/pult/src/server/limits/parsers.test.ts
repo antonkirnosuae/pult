@@ -15,6 +15,7 @@ import {
   parseMobileProxyBalance,
   parseMobileProxyExpiry,
 } from "./mobileproxy.js";
+import { parseApifyPaidUntil } from "./apify.js";
 import {
   dataImpulseAuthorization,
   normalizeDataImpulseLogin,
@@ -22,6 +23,7 @@ import {
   parseDataImpulseStats,
 } from "./dataimpulse.js";
 import {
+  RECORDED_APIFY_LIMITS,
   RECORDED_DATAIMPULSE,
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
@@ -382,6 +384,38 @@ describe("server/limits: записанные ответы", () => {
       expect((caught as Error).message).toMatch(/MobileProxy/);
       expect((caught as Error).message).not.toContain("secret-login-marker");
       expect((caught as Error).message).not.toContain("secret-pass-marker");
+    }
+  });
+
+  it("Apify: paidUntil — дата из data.monthlyUsageCycle.endAt (ISO 8601); битый и пустой ответ — ошибка", () => {
+    expect(parseApifyPaidUntil(RECORDED_APIFY_LIMITS)).toBe("2026-11-30");
+    expect(
+      parseApifyPaidUntil({
+        data: { monthlyUsageCycle: { endAt: "2026-12-31T21:00:00+03:00" } },
+      }),
+    ).toBe("2026-12-31");
+    expect(
+      parseApifyPaidUntil({
+        data: { monthlyUsageCycle: { endAt: "2027-01-15" } },
+      }),
+    ).toBe("2027-01-15");
+    for (const bad of [
+      null,
+      [],
+      {},
+      { data: null },
+      { data: {} },
+      { data: { monthlyUsageCycle: null } },
+      { data: { monthlyUsageCycle: {} } },
+      { data: { monthlyUsageCycle: { endAt: "" } } },
+      { data: { monthlyUsageCycle: { endAt: 42 } } },
+      { data: { monthlyUsageCycle: { endAt: "30.11.2026" } } },
+      { data: { monthlyUsageCycle: { endAt: "2026-11-31T00:00:00.000Z" } } },
+      { data: { monthlyUsageCycle: { endAt: "2026-13-01T00:00:00.000Z" } } },
+      { data: { monthlyUsageCycle: { endAt: "2026-11-30T25:00:00.000Z" } } },
+      { data: { monthlyUsageCycle: { endAt: "2026-11-30 23:59:59" } } },
+    ]) {
+      expect(() => parseApifyPaidUntil(bad)).toThrow(/Apify/);
     }
   });
 

@@ -28,6 +28,7 @@ import {
 import { openSpaceTargets } from "../space-jobs.js";
 import type { Spaces } from "../spaces.js";
 import { deleteModelLimitsExcept, upsertModelLimit } from "../telemetry.repo.js";
+import { parseApifyPaidUntil } from "./apify.js";
 import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
 import { parseFalCredits } from "./fal.js";
@@ -286,9 +287,10 @@ function errorReason(error: unknown, secret?: string): string {
 }
 
 type ParsedConnectionBalance = {
-  amount: number;
+  /** undefined — сервис не отдаёт остаток и меняет только срок (Apify). */
+  amount?: number;
   /** null — в ответе валюта не распознана, валюту ресурса не меняем. */
-  currency: Currency | null;
+  currency?: Currency | null;
   /** Расход в день из ответа сервиса; undefined — сервис его не отдаёт. */
   dailySpend?: number;
   /** `GB` — остаток трафика, а не деньги (PULT-66). */
@@ -540,6 +542,20 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           ...(paidUntil === undefined ? {} : { paidUntil }),
         };
       }
+      case "apify": {
+        const expiryUrl = expiryUrlFor("apify");
+        if (expiryUrl === null) throw new Error("Apify: нет адреса срока");
+        return {
+          paidUntil: parseApifyPaidUntil(
+            await fetchJson(
+              fetchImpl,
+              expiryUrl,
+              { accept: "application/json", authorization: `Bearer ${key}` },
+              timeoutMs,
+            ),
+          ),
+        };
+      }
       default: {
         const unknownService: never = service;
         throw new Error(`неизвестный сервис: ${String(unknownService)}`);
@@ -726,7 +742,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         // расхода в ответе сохраняем ручной. Расход в прежней валюте нельзя
         // считать в валюте сервиса: если валюта ресурса
         // изменилась или не была указана, сбрасываем его.
-        const parsedCurrency = parsed.currency;
+        const parsedCurrency = parsed.currency ?? null;
         const isGigabytes = parsed.unit === "GB";
         const currencyChanged =
           parsedCurrency !== null &&
@@ -742,9 +758,13 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
               : current.balance?.dailySpend ?? null;
         // У подписки баланс пишем, только если валюта ресурса известна:
         // в ответе mobileproxy валюты нет, а сумма без валюты смысл меняет.
+        // Сервис без остатка (Apify) баланс не трогает вовсе.
+        const balanceSource = service === "apify" ? null : service;
         const balanceAllowed =
-          current.kind === "balance" ||
-          (current.currency !== null && current.currency !== undefined);
+          parsed.amount !== undefined &&
+          balanceSource !== null &&
+          (current.kind === "balance" ||
+            (current.currency !== null && current.currency !== undefined));
         const currencyChange =
           current.kind === "balance"
             ? isGigabytes
@@ -768,13 +788,15 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           {
             ...current,
             ...currencyChange,
-            ...(balanceAllowed
+            ...(balanceAllowed &&
+            parsed.amount !== undefined &&
+            balanceSource !== null
               ? {
                   balance: {
                     amount: parsed.amount,
                     dailySpend: isGigabytes ? null : dailySpend,
                     recordedAt: polledAt,
-                    source: service,
+                    source: balanceSource,
                     ...(isGigabytes ? { unit: "GB" as const } : {}),
                   },
                 }

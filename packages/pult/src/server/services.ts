@@ -43,9 +43,13 @@ export const SERVICES = {
     balanceUrl: "https://mobileproxy.space/api.html?command=get_balance",
     expiryUrl: "https://mobileproxy.space/api.html?command=get_my_proxy",
   },
+  apify: {
+    baseUrl: "https://api.apify.com",
+    expiryUrl: "https://api.apify.com/v2/users/me/limits",
+  },
 } as const satisfies Record<
   ConnectionService,
-  { baseUrl: string; balanceUrl: string; expiryUrl?: string }
+  { baseUrl: string; balanceUrl?: string; expiryUrl?: string }
 >;
 
 export type ServiceId = ConnectionService;
@@ -67,7 +71,9 @@ export function isServiceId(value: string): value is ServiceId {
 
 /** Адрес баланса берётся только из зашитой таблицы, не из данных человека. */
 export function balanceUrlFor(service: ServiceId): string {
-  return SERVICES[service].balanceUrl;
+  const config = SERVICES[service] as { balanceUrl?: string };
+  if (!config.balanceUrl) throw new Error(`${service}: нет адреса баланса`);
+  return config.balanceUrl;
 }
 
 /** Адрес срока сервиса из зашитой таблицы; null — сервис срок не отдаёт. */

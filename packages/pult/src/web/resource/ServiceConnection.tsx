@@ -47,6 +47,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   twocaptcha: "https://2captcha.com/setting",
   dataimpulse: "https://dataimpulse.com/",
   mobileproxy: "https://mobileproxy.space/",
+  apify: "https://console.apify.com/settings/integrations",
 };
 
 function isService(value: unknown): value is ConnectionService {

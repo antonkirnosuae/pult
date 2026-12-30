@@ -505,7 +505,8 @@ export type ResourcesMessages = {
       | "proxyapi"
       | "twocaptcha"
       | "dataimpulse"
-      | "mobileproxy",
+      | "mobileproxy"
+      | "apify",
       string
     >;
     key: string;
@@ -547,7 +548,8 @@ export type ResourcesMessages = {
       | "proxyapi"
       | "twocaptcha"
       | "dataimpulse"
-      | "mobileproxy",
+      | "mobileproxy"
+      | "apify",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

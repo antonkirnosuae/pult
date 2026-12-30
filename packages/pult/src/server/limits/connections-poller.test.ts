@@ -22,6 +22,7 @@ import { getResource, upsertResource } from "../resources.repo.js";
 import { parseMasterKey, seal } from "../sealed-box.js";
 import { Spaces } from "../spaces.js";
 import {
+  RECORDED_APIFY_LIMITS,
   RECORDED_DATAIMPULSE,
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
@@ -2403,5 +2404,224 @@ describe("server/limits: mobileproxy в подписке", () => {
       await poller.pollOnce();
       expect(fetchMock).toHaveBeenCalledTimes(4);
     });
+  });
+});
+
+describe("server/limits: apify в подписке", () => {
+  const APIFY_URL = "https://api.apify.com/v2/users/me/limits";
+
+  it("Apify выключен: подключение в базе есть, но запроса нет и поля опроса пустые", async () => {
+    await withServiceDisabled("apify" as TestService, async () => {
+      const world = makeWorld();
+      upsertResource(world.ownerDb, subscriptionResource("sub-1"));
+      connect(
+        world,
+        world.ownerDb,
+        world.ownerSpaceId,
+        "apify" as TestService,
+        "sub-1",
+        randomKey(),
+      );
+      const fetchMock = vi.fn(async () => jsonResponse(RECORDED_APIFY_LIMITS));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        env: {},
+      });
+      await poller.pollOnce();
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getResource(world.ownerDb, "sub-1")?.paidUntil).toBe("2026-11-21");
+      expect(connectionOf(world, world.ownerDb, "apify" as TestService)).toMatchObject({
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
+    });
+  });
+
+  it("подписка получает paidUntil из data.monthlyUsageCycle.endAt; ключ только в Authorization Bearer, остальные поля не сохраняются", async () => {
+    const world = makeWorld();
+    const previousBalance = {
+      amount: 7,
+      dailySpend: 1,
+      recordedAt: "2026-11-18T06:00:00.000Z",
+      source: "manual" as const,
+    };
+    upsertResource(
+      world.ownerDb,
+      subscriptionResource("sub-1", {
+        paidUntil: "2026-12-15",
+        balance: previousBalance,
+      }),
+    );
+    const key = randomKey();
+    connect(
+      world,
+      world.ownerDb,
+      world.ownerSpaceId,
+      "apify" as TestService,
+      "sub-1",
+      key,
+    );
+    const seen: Array<{
+      url: string;
+      authorization: string | null;
+      redirect: RequestRedirect | undefined;
+    }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      seen.push({
+        url,
+        authorization: new Headers(init?.headers).get("authorization"),
+        redirect: init?.redirect,
+      });
+      if (url === APIFY_URL) return jsonResponse(RECORDED_APIFY_LIMITS);
+      throw new Error(`неожиданный запрос ${url}`);
+    });
+    const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+      env: {},
+    });
+
+    await withServiceEnabled("apify" as TestService, async () => {
+      await poller.pollOnce();
+    });
+
+    const resource = getResource(world.ownerDb, "sub-1");
+    expect(resource?.paidUntil).toBe("2026-11-30");
+    expect(resource?.balance).toEqual(previousBalance);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([
+      {
+        url: APIFY_URL,
+        authorization: `Bearer ${key}`,
+        redirect: "error",
+      },
+    ]);
+    expect(seen[0]!.url).not.toContain(key);
+    expect(connectionOf(world, world.ownerDb, "apify" as TestService)).toMatchObject({
+      polledAt: NOW.toISOString(),
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+
+    const dbBytes = worldFilesContent(world);
+    const serialized = JSON.stringify({
+      resource,
+      connection: connectionOf(world, world.ownerDb, "apify" as TestService),
+    });
+    const log = logText(warn);
+    for (const marker of [key, "apify-extra-marker"]) {
+      expect(dbBytes.includes(marker)).toBe(false);
+      expect(serialized).not.toContain(marker);
+      expect(log).not.toContain(marker);
+    }
+  });
+
+  it("битый или пустой ответ Apify прежний срок не меняет", async () => {
+    const cases: Array<{
+      name: string;
+      response: () => Response;
+      reason: "bad_response" | "unauthorized" | "unreachable";
+    }> = [
+      {
+        name: "пустое тело",
+        response: () => new Response("", { status: 200 }),
+        reason: "bad_response",
+      },
+      {
+        name: "не JSON",
+        response: () => new Response("not json", { status: 200 }),
+        reason: "bad_response",
+      },
+      {
+        name: "пустой объект",
+        response: () => jsonResponse({}),
+        reason: "bad_response",
+      },
+      {
+        name: "нет data",
+        response: () => jsonResponse({ data: null }),
+        reason: "bad_response",
+      },
+      {
+        name: "нет monthlyUsageCycle",
+        response: () => jsonResponse({ data: {} }),
+        reason: "bad_response",
+      },
+      {
+        name: "нет endAt",
+        response: () =>
+          jsonResponse({
+            data: { monthlyUsageCycle: { startAt: "2026-11-01T00:00:00.000Z" } },
+          }),
+        reason: "bad_response",
+      },
+      {
+        name: "пустой endAt",
+        response: () =>
+          jsonResponse({ data: { monthlyUsageCycle: { endAt: "" } } }),
+        reason: "bad_response",
+      },
+      {
+        name: "не ISO 8601",
+        response: () =>
+          jsonResponse({ data: { monthlyUsageCycle: { endAt: "30.11.2026" } } }),
+        reason: "bad_response",
+      },
+      {
+        name: "несуществующая дата",
+        response: () =>
+          jsonResponse({
+            data: { monthlyUsageCycle: { endAt: "2026-11-31T00:00:00.000Z" } },
+          }),
+        reason: "bad_response",
+      },
+      {
+        name: "401",
+        response: () => jsonResponse({ error: { type: "unauthorized" } }, 401),
+        reason: "unauthorized",
+      },
+      {
+        name: "500",
+        response: () => jsonResponse({ error: { type: "server-error" } }, 500),
+        reason: "unreachable",
+      },
+    ];
+
+    for (const item of cases) {
+      const world = makeWorld();
+      upsertResource(
+        world.ownerDb,
+        subscriptionResource("sub-1", { paidUntil: "2026-12-15" }),
+      );
+      const key = randomKey();
+      connect(
+        world,
+        world.ownerDb,
+        world.ownerSpaceId,
+        "apify" as TestService,
+        "sub-1",
+        key,
+      );
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === APIFY_URL) return item.response();
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        env: {},
+      });
+
+      await withServiceEnabled("apify" as TestService, async () => {
+        await poller.pollOnce();
+      });
+
+      const resource = getResource(world.ownerDb, "sub-1");
+      expect(resource?.paidUntil, item.name).toBe("2026-12-15");
+      expect(
+        connectionOf(world, world.ownerDb, "apify" as TestService)?.pollReason,
+        item.name,
+      ).toBe(item.reason);
+      expect(logText(warn), item.name).not.toContain(key);
+    }
   });
 });

@@ -296,6 +296,7 @@ export const ruResources: ResourcesMessages = {
       twocaptcha: "2Captcha",
       dataimpulse: "DataImpulse",
       mobileproxy: "MobileProxy.Space",
+      apify: "Apify",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -388,6 +389,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть кабинет MobileProxy.Space",
         access:
           "Пульт только читает баланс аккаунта и срок прокси по ключу. Ключ может давать доступ к управлению аккаунтом — создайте отдельный ключ и никому его не показывайте.",
+      },
+      apify: {
+        where: "Ключ API создаётся в консоли Apify: Settings → Integrations → API tokens.",
+        link: "Открыть ключи Apify",
+        access:
+          "Пульт только читает текущий расчётный период по ключу. Ключ может давать доступ к аккаунту — создайте отдельный ключ и никому его не показывайте.",
       },
     },
     reasons: {

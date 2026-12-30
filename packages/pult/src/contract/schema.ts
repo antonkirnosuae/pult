@@ -48,6 +48,7 @@ export const connectionServiceSchema = z.enum([
   "twocaptcha",
   "dataimpulse",
   "mobileproxy",
+  "apify",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -66,6 +67,7 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   twocaptcha: false,
   dataimpulse: true,
   mobileproxy: false,
+  apify: false,
 };
 
 /** Виды ресурсов, к которым можно подключить сервис. */
@@ -82,6 +84,7 @@ export const connectionServiceResourceKinds: Record<
   twocaptcha: ["balance"],
   dataimpulse: ["balance"],
   mobileproxy: ["balance", "subscription"],
+  apify: ["subscription"],
 };
 
 /** Поддерживает ли сервис подключение к ресурсу этого вида. */
