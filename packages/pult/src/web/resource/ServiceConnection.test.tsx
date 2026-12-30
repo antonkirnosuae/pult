@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ConnectionPollReason, ConnectionService } from "../../contract/index";
+import {
+  connectionServiceEnabled,
+  connectionServiceSchema,
+  type ConnectionPollReason,
+  type ConnectionService,
+} from "../../contract/index";
 import { I18nProvider } from "../i18n";
 import { PanelHost, PanelProvider, usePanels } from "../panels";
 import { PultStateController, type PultStateResponse } from "../state";
@@ -217,7 +222,7 @@ describe("подключение сервиса к балансу", () => {
     expect((screen.getByLabelText("Баланс: расход в день") as HTMLInputElement).disabled).toBe(false);
   });
 
-  it("выключенный сервис не предлагается в карточке", async () => {
+  it("выключенные сервисы не предлагаются в карточке", async () => {
     const state = balanceState();
     const fetchImpl = vi.fn(async (input: string) => {
       if (input === "/api/state") return response(200, state);
@@ -230,14 +235,11 @@ describe("подключение сервиса к балансу", () => {
     const select = (await screen.findByRole("combobox", {
       name: "Сервис",
     })) as HTMLSelectElement;
-    expect(Array.from(select.options).map((option) => option.value)).toEqual([
-      "openrouter",
-      "deepseek",
-      "timeweb",
-    ]);
-    expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
-      "Deepgram",
+    const enabled = connectionServiceSchema.options.filter(
+      (service) => connectionServiceEnabled[service],
     );
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
+    expect(enabled).not.toContain("fal");
   });
 
   it("при подключённом сервисе расход вводится и сохраняется, источник и время остатка не меняются", async () => {

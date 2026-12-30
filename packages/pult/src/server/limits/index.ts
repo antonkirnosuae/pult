@@ -19,6 +19,7 @@ export {
   parseDeepgramProjects,
   type ParsedDeepgramBalance,
 } from "./deepgram.js";
+export { parseFalCredits, type ParsedFalBalance } from "./fal.js";
 export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,

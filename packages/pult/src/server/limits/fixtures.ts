@@ -100,6 +100,14 @@ export const RECORDED_DEEPGRAM_BALANCES = {
   ],
 };
 
+// fal: GET /v1/account/billing?expand=credits (выдуманные числа).
+export const RECORDED_FAL = {
+  credits: {
+    current_balance: 9.5,
+    currency: "USD",
+  },
+};
+
 // Timeweb Cloud: GET /api/v1/account/finances.
 export const RECORDED_TIMEWEB = {
   finances: {

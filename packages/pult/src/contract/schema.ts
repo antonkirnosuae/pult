@@ -43,6 +43,7 @@ export const connectionServiceSchema = z.enum([
   "deepseek",
   "timeweb",
   "deepgram",
+  "fal",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -56,6 +57,7 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   deepseek: true,
   timeweb: true,
   deepgram: false,
+  fal: false,
 };
 
 /** Включённые сервисы в порядке схемы — для списка в карточке. */
@@ -83,6 +85,7 @@ export const balanceSourceSchema = z.enum([
   "openrouter",
   "deepseek",
   "deepgram",
+  "fal",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 
