@@ -8,6 +8,7 @@ import {
   type Resource,
 } from "../contract/index.js";
 import { dictionaries, type Locale } from "../i18n/index.js";
+import { hasConnectionForResource } from "./connections.repo.js";
 import { transaction, type PultDb } from "./db.js";
 import { bindBuilderKeySpace, unbindBuilderKeySpace, type HubDb } from "./hub.js";
 import { slugify } from "./ids.js";
@@ -104,6 +105,26 @@ export function patchResourceOutcome(
     const existing = getResource(db, id);
     if (!existing) return { kind: "not_found" as const };
     const { id: _ignored, ...changes } = patch;
+    if (hasConnectionForResource(db, id)) {
+      // Пока у ресурса есть подключение, остаток, валюту, источник и время
+      // обновления задаёт сервер. Из карточки принимается только расход:
+      // старая копия формы не должна перетирать свежие данные опроса.
+      delete changes.currency;
+      if (changes.balance !== undefined) {
+        if (
+          existing.balance === null ||
+          existing.balance === undefined ||
+          changes.balance === null
+        ) {
+          delete changes.balance;
+        } else {
+          changes.balance = {
+            ...existing.balance,
+            dailySpend: changes.balance.dailySpend,
+          };
+        }
+      }
+    }
     // Срок поправили руками, и прежний день оплаты ему противоречит: иначе
     // `advance` вернёт старое число. 28 февраля при дне 31 не противоречит —
     // это конец месяца. Форма присылает ресурс целиком, поэтому неизменённый

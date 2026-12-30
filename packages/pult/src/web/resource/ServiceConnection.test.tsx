@@ -338,7 +338,7 @@ describe("подключение сервиса к балансу", () => {
     expect(patches[0]).toEqual({ note: "новая заметка" });
   });
 
-  it("после отключения остаток показывает актуальное значение, и ввод прежнего числа сохраняется", async () => {
+  it("после отключения остаток показывает значение с сервера, и ввод прежнего числа сохраняется", async () => {
     const state = balanceState();
     const connected = connection("openrouter", {
       polledAt: state.now,
@@ -353,14 +353,16 @@ describe("подключение сервиса к балансу", () => {
         source: "openrouter",
       },
     });
+    let currentState = state;
     const patches: Array<Record<string, unknown>> = [];
     const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      if (input === "/api/state") return response(200, state);
+      if (input === "/api/state") return response(200, currentState);
       if (input === "/api/connections" && method === "GET") {
         return response(200, { available: true, connections: [connected] });
       }
       if (input === "/api/connections/openrouter" && method === "DELETE") {
+        currentState = fresh;
         return response(204, null);
       }
       if (input === "/api/resources/bal-1" && method === "PATCH") {
@@ -369,16 +371,15 @@ describe("подключение сервиса к балансу", () => {
       }
       return response(404, { error: "not_found" });
     });
-    const { controller } = setup(state, fetchImpl);
+    setup(state, fetchImpl);
     expect(await screen.findByRole("button", { name: "Отключить" })).toBeTruthy();
     const amount = screen.getByLabelText("Баланс: остаток") as HTMLInputElement;
     expect(amount.value).toBe("100");
 
-    act(() => controller.replaceState(fresh));
     fireEvent.click(screen.getByRole("button", { name: "Отключить" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Подключить" })).toBeTruthy());
+    await waitFor(() => expect(amount.value).toBe("80"));
     expect(amount.disabled).toBe(false);
-    expect(amount.value).toBe("80");
 
     fireEvent.change(amount, { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -386,6 +387,57 @@ describe("подключение сервиса к балансу", () => {
     expect(patches[0]).toEqual({
       balance: { amount: 100, dailySpend: 2, recordedAt: fresh.now, source: "manual" },
     });
+  });
+
+  it("после подключения и замены ключа карточка перечитывает ресурс с сервера", async () => {
+    const state = balanceState();
+    const polled = balanceState({
+      balance: {
+        amount: 80,
+        dailySpend: 2,
+        recordedAt: state.now,
+        source: "openrouter",
+      },
+    });
+    const replaced = balanceState({
+      balance: {
+        amount: 60,
+        dailySpend: 2,
+        recordedAt: state.now,
+        source: "openrouter",
+      },
+    });
+    let currentState = state;
+    let saves = 0;
+    const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (input === "/api/state") return response(200, currentState);
+      if (input === "/api/connections" && method === "GET") {
+        return response(200, { available: true, connections: [] });
+      }
+      if (input === "/api/connections/openrouter" && method === "PUT") {
+        saves += 1;
+        currentState = saves === 1 ? polled : replaced;
+        return response(200, connection("openrouter", { updatedAt: state.now }));
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+    const amount = screen.getByLabelText("Баланс: остаток") as HTMLInputElement;
+    expect(amount.value).toBe("100");
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-key-reload-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Заменить ключ" })).toBeTruthy());
+    await waitFor(() => expect(amount.value).toBe("80"));
+
+    fireEvent.change(screen.getByLabelText("Ключ сервиса"), {
+      target: { value: "test-key-reload-2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Заменить ключ" }));
+    await waitFor(() => expect(amount.value).toBe("60"));
   });
 
   it("занятый другим балансом сервис: сообщение и подключить нельзя; ru/en", async () => {
@@ -417,6 +469,7 @@ describe("подключение сервиса к балансу", () => {
     expect(ruButton.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Ключ сервиса"), { target: { value: "test-key" } });
     expect(fireEvent.keyDown(screen.getByLabelText("Ключ сервиса"), { key: "Enter" })).toBe(false);
+    expect(screen.getAllByText(/уже подключён к другому балансу/)).toHaveLength(1);
     expect(
       fetchImpl.mock.calls.some(
         ([url, init]) => url === "/api/connections/openrouter" && init?.method === "PUT",

@@ -129,7 +129,7 @@ export function ServiceConnectionSection({
   resourceId: string;
   controller: PultStateController;
   now: string | undefined;
-  onConnectionChange: (connected: boolean) => void;
+  onConnectionChange: (connected: boolean, refresh?: boolean) => void;
 }): ReactNode {
   const locale = useLocale();
   const messages = useT().resources;
@@ -200,7 +200,8 @@ export function ServiceConnectionSection({
   const onSaveKey = async () => {
     if (busyRef.current) return;
     if (takenByOther) {
-      setError(text.serviceTakenByOther);
+      // Сообщение о занятом сервисе уже показано над полем ключа.
+      setError(null);
       return;
     }
     const key = keyValue.trim();
@@ -244,7 +245,7 @@ export function ServiceConnectionSection({
         saved,
       ]);
       setNotice(text.saved);
-      onConnectionChange(true);
+      onConnectionChange(true, true);
     } catch {
       setError(text.saveNetwork);
     } finally {
@@ -276,7 +277,7 @@ export function ServiceConnectionSection({
       }
       setConnections((current) => current.filter((item) => item.service !== service));
       setKeyValue("");
-      onConnectionChange(false);
+      onConnectionChange(false, true);
     } catch {
       setError(text.disconnectNetwork);
     } finally {
