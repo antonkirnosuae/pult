@@ -11,7 +11,7 @@
 `POST /ingest/payment`. Почту, вход в кабинеты и разбор писем скрипт не
 делает: он только передаёт готовый файл.
 
-Нужны POSIX sh, `curl` и `jq`.
+Нужны POSIX sh, `curl` и `jq` (на Ubuntu/Debian: `apt-get install -y curl jq`).
 
 ### Формат файла оплат
 

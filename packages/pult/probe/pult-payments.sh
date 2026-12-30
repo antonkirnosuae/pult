@@ -54,7 +54,7 @@ jq -e '
     (startswith("http://") or startswith("https://"))) and
   (.payments | type == "string" and length > 0) and
   (.keys | type == "object") and
-  ([.keys[] | (type == "string" and length > 0 and (test("[\\r\\n]") | not))] | all)
+  ([.keys[] | (type == "string" and length > 0 and (test("[[:cntrl:]]") | not))] | all)
 ' "$conf" >/dev/null 2>&1 || die "неверный файл настроек ${conf}"
 
 config_url=$(jq -r '.url' "$conf" 2>/dev/null) || die "неверный файл настроек ${conf}"
@@ -67,6 +67,7 @@ base_url=${config_url%/}
 
 # Разбор и проверка записей. В сообщения об ошибках попадает только номер
 # записи и причина, без имени, суммы и дат.
+# shellcheck disable=SC2016
 result=$(jq -c --argjson allowed "$allowed_names" '
   def valid_date:
     (type == "string")
