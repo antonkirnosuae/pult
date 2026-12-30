@@ -300,10 +300,12 @@ export const enResources: ResourcesMessages = {
     disconnectNetwork: "Could not disconnect the service: no connection.",
     resourceTaken:
       "This balance is already connected to another service. Disconnect it first.",
+    serviceTakenByOther:
+      "This service is already connected to another balance. Disconnect it in that balance's card.",
     notBalance: "Save the resource as a balance first.",
     notFound: "Resource not found — it may have already been deleted.",
     balanceLocked:
-      "The balance is updated via API. Disconnect the service to enter it manually.",
+      "The balance is updated via API. You can still set the daily spend manually; disconnect the service to enter the balance yourself.",
     notUpdated: "Not updated yet",
     updatedAt: (when) => `Updated ${when}`,
     lastAttemptAt: (when) => `Last attempt: ${when}`,
@@ -314,7 +316,7 @@ export const enResources: ResourcesMessages = {
         where: "Create the key in the OpenRouter dashboard: Settings → Keys.",
         link: "Open OpenRouter keys",
         access:
-          "OpenRouter does not issue read-only keys: the key grants access to the account and spending. Create a separate key with a limit and never share it.",
+          "For an organization account, use a management key or an administrator key. OpenRouter does not issue read-only keys: the key grants access to the account and spending. Create a separate key with a limit and never share it.",
       },
       deepseek: {
         where: "Create the key in the DeepSeek dashboard: Platform → API keys.",

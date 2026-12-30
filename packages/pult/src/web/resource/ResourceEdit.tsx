@@ -2,6 +2,7 @@
 // пустыми (null); ошибка сервера показывается у поля, введённое не теряется;
 // закрытие с несохранёнными правками спрашивает.
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -438,6 +439,40 @@ export function ResourceEditContent({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [balanceConnected, setBalanceConnected] = useState(false);
+  const balanceConnectedRef = useRef(false);
+  // При подключении/отключении сервиса поле остатка берёт актуальное значение
+  // ресурса; базу сравнения для остатка тоже сдвигаем, чтобы набранное, но не
+  // сохранённое ручное число не ушло как ручной остаток, а после отключения
+  // прежнее число снова считалось изменением.
+  const handleConnectionChange = useCallback(
+    (connected: boolean) => {
+      const changed = balanceConnectedRef.current !== connected;
+      balanceConnectedRef.current = connected;
+      setBalanceConnected(connected);
+      if (!changed) return;
+      const data = controller.getSnapshot().data ?? initialState ?? null;
+      const currentResource = editId
+        ? data?.resources.find((item) => item.id === editId) ?? null
+        : null;
+      const actualAmount = currentResource?.balance
+        ? formatPriceInput(currentResource.balance.amount, locale)
+        : "";
+      setDraft((currentDraft) =>
+        currentDraft ? { ...currentDraft, balanceAmount: actualAmount } : currentDraft,
+      );
+      if (initialRef.current) {
+        initialRef.current = { ...initialRef.current, balanceAmount: actualAmount };
+      }
+      if (connected) {
+        setFieldErrors((current) => {
+          if (!current.balanceAmount) return current;
+          const { balanceAmount: _removed, ...rest } = current;
+          return rest;
+        });
+      }
+    },
+    [controller, editId, initialState, locale],
+  );
   const savingRef = useRef(false);
   const changeSaving = (value: boolean) => {
     savingRef.current = value;
@@ -1036,7 +1071,6 @@ export function ResourceEditContent({
           aria-label={editMessages.balanceDailySpend}
           inputMode="decimal"
           value={draft.balanceDailySpend}
-          disabled={balanceConnected}
           onChange={(event) => update({ balanceDailySpend: event.target.value })}
         />
         <FieldError message={fieldErrors.balanceDailySpend} />
@@ -1059,7 +1093,7 @@ export function ResourceEditContent({
           resourceId={resource.id}
           controller={controller}
           now={state?.now}
-          onConnectionChange={setBalanceConnected}
+          onConnectionChange={handleConnectionChange}
         />
       ) : null}
       </div>

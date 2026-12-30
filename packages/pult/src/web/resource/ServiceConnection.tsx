@@ -64,19 +64,19 @@ function normalizeConnection(value: unknown): ConnectionView | null {
   ) {
     return null;
   }
-  if (item.pollReason !== undefined && item.pollReason !== null && !isPollReason(item.pollReason)) {
-    return null;
-  }
+  const pollReason: ConnectionPollReason | null =
+    item.pollReason === undefined || item.pollReason === null
+      ? null
+      : isPollReason(item.pollReason)
+        ? item.pollReason
+        : "unknown";
   return {
     service: item.service,
     resourceId: item.resourceId,
     updatedAt: item.updatedAt,
     polledAt: item.polledAt,
     pollResult: item.pollResult,
-    pollReason:
-      item.pollReason === undefined || item.pollReason === null
-        ? null
-        : (item.pollReason as ConnectionPollReason),
+    pollReason,
   };
 }
 
@@ -113,6 +113,7 @@ function saveErrorMessage(
       : "";
   if (status === 503 || detail === "secrets_unavailable") return errors.secretsUnavailable;
   if (status === 409 && detail === "resource_taken") return messages.connections.resourceTaken;
+  if (status === 409 && detail === "service_taken") return messages.connections.serviceTakenByOther;
   if (status === 400 && detail === "not_balance") return messages.connections.notBalance;
   if (status === 404) return messages.connections.notFound;
   if (status === 400) return messages.connections.keyInvalid;
@@ -146,6 +147,12 @@ export function ServiceConnectionSection({
   const [notice, setNotice] = useState<string | null>(null);
 
   const connection = connections.find((item) => item.resourceId === resourceId) ?? null;
+  const takenByOther =
+    connection === null
+      ? connections.find(
+          (item) => item.service === selectedService && item.resourceId !== resourceId,
+        ) ?? null
+      : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -189,6 +196,10 @@ export function ServiceConnectionSection({
 
   const onSaveKey = async () => {
     if (busyRef.current) return;
+    if (takenByOther) {
+      setError(text.serviceTakenByOther);
+      return;
+    }
     const key = keyValue.trim();
     if (!key) {
       setError(text.keyRequired);
@@ -333,6 +344,12 @@ export function ServiceConnectionSection({
       </label>
       {connection ? <p className="note">{text.serviceLocked}</p> : null}
 
+      {takenByOther ? (
+        <p className="note err" role="alert">
+          {text.serviceTakenByOther}
+        </p>
+      ) : null}
+
       {connection ? (
         <div className="conn-status" role={reason === "ok" ? "status" : "alert"}>
           {when === null ? (
@@ -372,6 +389,14 @@ export function ServiceConnectionSection({
           value={keyValue}
           disabled={!available || busy !== null}
           onChange={(event) => setKeyValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            // Enter в поле ключа подключает/заменяет ключ, а не отправляет
+            // форму ресурса целиком.
+            event.preventDefault();
+            event.stopPropagation();
+            void onSaveKey();
+          }}
         />
       </label>
 
@@ -379,7 +404,7 @@ export function ServiceConnectionSection({
         <button
           className="pill main"
           type="button"
-          disabled={!available || busy !== null}
+          disabled={!available || busy !== null || takenByOther !== null}
           aria-busy={busy === "save"}
           onClick={() => void onSaveKey()}
         >

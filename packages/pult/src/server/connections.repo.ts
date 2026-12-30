@@ -61,7 +61,19 @@ export function saveConnection(
     key: string;
     now: Date;
   },
-): ConnectionView | "resource_taken" {
+): ConnectionView | "resource_taken" | "service_taken" {
+  const existingService = db.raw
+    .prepare("SELECT resource_id FROM connections WHERE service = ?")
+    .get(input.service) as { resource_id: string } | undefined;
+  if (existingService && existingService.resource_id !== input.resourceId) {
+    // Сервис уже занят другим живым балансом: молча забирать его нельзя.
+    // Если прежний ресурс удалён (или запись осталась от удалённого), перенос
+    // разрешён.
+    const previousResource = db.raw
+      .prepare("SELECT 1 AS found FROM resources WHERE id = ?")
+      .get(existingService.resource_id);
+    if (previousResource) return "service_taken";
+  }
   const taken = db.raw
     .prepare("SELECT 1 AS found FROM connections WHERE resource_id = ? AND service <> ?")
     .get(input.resourceId, input.service);
@@ -92,17 +104,70 @@ export function deleteConnection(db: PultDb, service: ServiceId): boolean {
   return Number(result.changes) > 0;
 }
 
-/** Записать время, исход и код причины последнего опроса; ключ и тело ответа сюда не идут. */
+export type ConnectionIdentity = {
+  resourceId: string;
+  /** Шифртекст ключа: по нему видно, что ключ не заменили во время опроса. */
+  secret: string;
+};
+
+/** Текущее подключение сервиса для сверки перед записью результата опроса. */
+export function readConnectionIdentity(
+  db: PultDb,
+  service: ServiceId,
+): ConnectionIdentity | null {
+  const row = db.raw
+    .prepare("SELECT resource_id, secret FROM connections WHERE service = ?")
+    .get(service) as { resource_id: string; secret: string } | undefined;
+  return row ? { resourceId: row.resource_id, secret: row.secret } : null;
+}
+
+/**
+ * Записать время, исход и код причины последнего опроса; ключ и тело ответа
+ * сюда не идут. С `expected` запись идёт только если подключение всё ещё то же
+ * самое (ресурс и шифртекст ключа) — опрос, начатый до отключения, замены
+ * ключа или переноса, не оставляет ни остатка, ни ошибки.
+ */
 export function recordConnectionPoll(
   db: PultDb,
   service: ServiceId,
-  input: { polledAt: string; pollResult: string; pollReason: ConnectionPollReason },
-): void {
+  input: {
+    polledAt: string;
+    pollResult: string;
+    pollReason: ConnectionPollReason;
+    expected?: ConnectionIdentity;
+  },
+): boolean {
+  if (input.expected) {
+    const result = db.raw
+      .prepare(
+        "UPDATE connections SET polled_at = ?, poll_result = ?, poll_reason = ? WHERE service = ? AND resource_id = ? AND secret = ?",
+      )
+      .run(
+        input.polledAt,
+        input.pollResult,
+        input.pollReason,
+        service,
+        input.expected.resourceId,
+        input.expected.secret,
+      );
+    return Number(result.changes) > 0;
+  }
   db.raw
     .prepare(
       "UPDATE connections SET polled_at = ?, poll_result = ?, poll_reason = ? WHERE service = ?",
     )
     .run(input.polledAt, input.pollResult, input.pollReason, service);
+  return true;
+}
+
+/** Расшифровать конкретный шифртекст подключения (тот, что был на старте опроса). */
+export function decryptConnectionKey(
+  secretsKey: Buffer,
+  spaceId: string,
+  service: ServiceId,
+  secret: string,
+): string | null {
+  return unseal(secretsKey, { spaceId, service }, secret);
 }
 
 /**
@@ -115,8 +180,6 @@ export function readConnectionKey(
   spaceId: string,
   service: ServiceId,
 ): string | null {
-  const row = db.raw.prepare("SELECT secret FROM connections WHERE service = ?").get(service) as
-    | { secret: string }
-    | undefined;
-  return row ? unseal(secretsKey, { spaceId, service }, row.secret) : null;
+  const identity = readConnectionIdentity(db, service);
+  return identity ? decryptConnectionKey(secretsKey, spaceId, service, identity.secret) : null;
 }

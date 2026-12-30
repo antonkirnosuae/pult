@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resourceSchema, type Resource } from "../../contract/index.js";
-import { listConnections, saveConnection } from "../connections.repo.js";
+import { deleteConnection, listConnections, saveConnection } from "../connections.repo.js";
 import { openDb, type PultDb } from "../db.js";
 import {
   bootstrapOwnerSpace,
@@ -13,7 +13,7 @@ import {
   openHubDb,
   type HubDb,
 } from "../hub.js";
-import { getResource, upsertResource } from "../resources.repo.js";
+import { deleteResource, getResource, upsertResource } from "../resources.repo.js";
 import { parseMasterKey } from "../sealed-box.js";
 import { Spaces } from "../spaces.js";
 import { RECORDED_DEEPSEEK, RECORDED_OPENROUTER } from "./fixtures.js";
@@ -654,6 +654,137 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       recordedAt: NOW.toISOString(),
       source: "openrouter",
     });
+  });
+
+  it("если валюта раньше была null, опрос сбрасывает дневной расход", async () => {
+    const world = makeWorld();
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-or", "OpenRouter", {
+        currency: null,
+        balance: {
+          amount: 5,
+          dailySpend: 2,
+          recordedAt: "2026-11-18T06:00:00.000Z",
+          source: "manual",
+        },
+      }),
+    );
+    connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", randomKey());
+    const fetchMock = vi.fn(async () => jsonResponse(RECORDED_OPENROUTER));
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    const resource = getResource(world.ownerDb, "owner-or");
+    expect(resource?.currency).toBe("USD");
+    expect(resource?.balance).toEqual({
+      amount: 6.75,
+      dailySpend: null,
+      recordedAt: NOW.toISOString(),
+      source: "openrouter",
+    });
+  });
+
+  it("опрос, начатый до отключения, не пишет ни остаток, ни ошибку", async () => {
+    for (const outcome of ["ok", "unauthorized"] as const) {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual",
+      };
+      upsertResource(world.ownerDb, balanceResource("owner-or", "OpenRouter", { balance: previous }));
+      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", randomKey());
+      let resolveFetch!: (value: Response) => void;
+      const fetchMock = vi.fn(
+        () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+      );
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      const polling = poller.pollOnce();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      deleteConnection(world.ownerDb, "openrouter");
+      resolveFetch(
+        outcome === "ok" ? jsonResponse(RECORDED_OPENROUTER) : jsonResponse({ error: "denied" }, 401),
+      );
+      await polling;
+
+      expect(getResource(world.ownerDb, "owner-or")?.balance).toEqual(previous);
+      expect(connectionOf(world, world.ownerDb, "openrouter")).toBeUndefined();
+    }
+  });
+
+  it("опрос, начатый до замены ключа, не пишет ни остаток, ни ошибку", async () => {
+    for (const outcome of ["ok", "unauthorized"] as const) {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual",
+      };
+      upsertResource(world.ownerDb, balanceResource("owner-or", "OpenRouter", { balance: previous }));
+      const firstKey = randomKey();
+      const secondKey = randomKey();
+      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", firstKey);
+      let resolveFetch!: (value: Response) => void;
+      const fetchMock = vi.fn(
+        () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+      );
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      const polling = poller.pollOnce();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", secondKey);
+      resolveFetch(
+        outcome === "ok" ? jsonResponse(RECORDED_OPENROUTER) : jsonResponse({ error: "denied" }, 401),
+      );
+      await polling;
+
+      expect(getResource(world.ownerDb, "owner-or")?.balance).toEqual(previous);
+      expect(connectionOf(world, world.ownerDb, "openrouter")).toMatchObject({
+        resourceId: "owner-or",
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
+    }
+  });
+
+  it("опрос, начатый до переноса подключения на другой ресурс, не пишет ни остаток, ни ошибку", async () => {
+    for (const outcome of ["ok", "unauthorized"] as const) {
+      const world = makeWorld();
+      const previous = {
+        amount: 42,
+        dailySpend: 7,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual",
+      };
+      upsertResource(world.ownerDb, balanceResource("owner-a", "OpenRouter", { balance: previous }));
+      upsertResource(world.ownerDb, balanceResource("owner-b", "OpenRouter"));
+      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-a", randomKey());
+      let resolveFetch!: (value: Response) => void;
+      const fetchMock = vi.fn(
+        () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+      );
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      const polling = poller.pollOnce();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      deleteResource(world.ownerDb, "owner-a");
+      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-b", randomKey());
+      resolveFetch(
+        outcome === "ok" ? jsonResponse(RECORDED_OPENROUTER) : jsonResponse({ error: "denied" }, 401),
+      );
+      await polling;
+
+      expect(getResource(world.ownerDb, "owner-a")).toBeNull();
+      expect(getResource(world.ownerDb, "owner-b")?.balance).toBeUndefined();
+      expect(connectionOf(world, world.ownerDb, "openrouter")).toMatchObject({
+        resourceId: "owner-b",
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
+    }
   });
 
   it("при смене валюты на USD прежний dailySpend сбрасывается (рубли и пустая валюта)", async () => {

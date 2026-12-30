@@ -478,6 +478,7 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
         now: api.pultNow(),
       });
       if (saved === "resource_taken") return reply.code(409).send({ error: "resource_taken" });
+      if (saved === "service_taken") return reply.code(409).send({ error: "service_taken" });
       return saved;
     },
   );
