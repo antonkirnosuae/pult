@@ -13,8 +13,8 @@ import {
   openHubDb,
   type HubDb,
 } from "../hub.js";
-import { deleteResource, getResource, upsertResource } from "../resources.repo.js";
-import { parseMasterKey } from "../sealed-box.js";
+import { getResource, upsertResource } from "../resources.repo.js";
+import { parseMasterKey, seal } from "../sealed-box.js";
 import { Spaces } from "../spaces.js";
 import { RECORDED_DEEPSEEK, RECORDED_OPENROUTER } from "./fixtures.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
@@ -769,14 +769,24 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
       const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
       const polling = poller.pollOnce();
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-      deleteResource(world.ownerDb, "owner-a");
-      connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-b", randomKey());
+      // Подключение переносят на другой ресурс, пока запрос ещё в полёте
+      // (например, старая запись или гонка вне обычного saveConnection).
+      const movedSecret = seal(
+        world.master,
+        { spaceId: world.ownerSpaceId, service: "openrouter" },
+        randomKey(),
+      );
+      world.ownerDb.raw
+        .prepare(
+          "UPDATE connections SET resource_id = ?, secret = ?, polled_at = NULL, poll_result = NULL, poll_reason = NULL WHERE service = 'openrouter'",
+        )
+        .run("owner-b", movedSecret);
       resolveFetch(
         outcome === "ok" ? jsonResponse(RECORDED_OPENROUTER) : jsonResponse({ error: "denied" }, 401),
       );
       await polling;
 
-      expect(getResource(world.ownerDb, "owner-a")).toBeNull();
+      expect(getResource(world.ownerDb, "owner-a")?.balance).toEqual(previous);
       expect(getResource(world.ownerDb, "owner-b")?.balance).toBeUndefined();
       expect(connectionOf(world, world.ownerDb, "openrouter")).toMatchObject({
         resourceId: "owner-b",
