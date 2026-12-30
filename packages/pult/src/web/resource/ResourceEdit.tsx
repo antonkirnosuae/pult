@@ -252,9 +252,13 @@ function buildPayload(
   const fieldErrors: Record<string, string> = {};
   const price = parseDecimal(draft.priceText);
   if (Number.isNaN(price)) fieldErrors.price = errors.priceNumber;
-  else if (price !== null && draft.currency === null && draft.kind !== "balance") {
-    // У баланса валюта заблокирована (её задаёт сервис/остаток), поэтому
-    // требовать её из формы нельзя — в том числе до первого опроса.
+  else if (
+    price !== null &&
+    draft.currency === null &&
+    !(balanceConnected && draft.kind === "balance")
+  ) {
+    // У подключённого баланса валюта заблокирована (её задаёт сервис),
+    // поэтому требовать её из формы нельзя — в том числе до первого опроса.
     fieldErrors.currency = errors.currencyRequired;
   }
   if (!draft.name.trim()) fieldErrors.name = errors.nameRequired;
@@ -889,7 +893,7 @@ export function ResourceEditContent({
           ["EUR", "€"],
         ] as const}
         onChange={(currency) => update({ currency })}
-        disabled={draft.kind === "balance"}
+        disabled={balanceConnected && draft.kind === "balance"}
       />
       <FieldError message={fieldErrors.currency} />
 

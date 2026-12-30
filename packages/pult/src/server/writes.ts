@@ -94,6 +94,28 @@ export function createResourceOutcome(
   });
 }
 
+/**
+ * Баланс без unit в правке (PATCH, MCP, импорт) наследует прежний "GB":
+ * иначе ручная запись трафика после отключения DataImpulse превращается
+ * в деньги. Явная валюта в той же правке — способ вернуться к деньгам.
+ */
+export function inheritBalanceUnit(
+  incoming: Resource["balance"],
+  existing: Resource["balance"],
+  currencyInPatch: unknown,
+): Resource["balance"] {
+  if (
+    incoming === null ||
+    incoming === undefined ||
+    incoming.unit !== undefined ||
+    existing?.unit !== "GB" ||
+    typeof currencyInPatch === "string"
+  ) {
+    return incoming;
+  }
+  return { ...incoming, unit: "GB" as const };
+}
+
 export function patchResourceOutcome(
   db: PultDb,
   id: string,
@@ -131,6 +153,12 @@ export function patchResourceOutcome(
           };
         }
       }
+    } else if (changes.balance !== undefined) {
+      changes.balance = inheritBalanceUnit(
+        changes.balance,
+        existing.balance,
+        changes.currency,
+      );
     }
     // Срок поправили руками, и прежний день оплаты ему противоречит: иначе
     // `advance` вернёт старое число. 28 февраля при дне 31 не противоречит —

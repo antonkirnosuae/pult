@@ -1726,6 +1726,49 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     });
   });
 
+  it("при смене единицы ГБ → деньги прежний dailySpend сбрасывается, даже если валюта уже совпала", async () => {
+    const world = makeWorld();
+    const previous = {
+      amount: 10,
+      dailySpend: 4,
+      recordedAt: "2026-11-18T06:00:00.000Z",
+      source: "manual" as const,
+      unit: "GB" as const,
+    };
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-or", "OpenRouter", { currency: "USD", balance: previous }),
+    );
+    upsertResource(
+      world.ownerDb,
+      balanceResource("owner-ds", "DeepSeek", { currency: "USD", balance: previous }),
+    );
+    connect(world, world.ownerDb, world.ownerSpaceId, "openrouter", "owner-or", randomKey());
+    connect(world, world.ownerDb, world.ownerSpaceId, "deepseek", "owner-ds", randomKey());
+
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://openrouter.ai/api/v1/credits") return jsonResponse(RECORDED_OPENROUTER);
+      if (url === "https://api.deepseek.com/user/balance") return jsonResponse(RECORDED_DEEPSEEK);
+      throw new Error(`неожиданный запрос ${url}`);
+    });
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+    await poller.pollOnce();
+
+    expect(getResource(world.ownerDb, "owner-or")?.balance).toEqual({
+      amount: 6.75,
+      dailySpend: null,
+      recordedAt: NOW.toISOString(),
+      source: "openrouter",
+    });
+    expect(getResource(world.ownerDb, "owner-ds")?.balance).toEqual({
+      amount: 8,
+      dailySpend: null,
+      recordedAt: NOW.toISOString(),
+      source: "deepseek",
+    });
+  });
+
   it("код причины опроса различает ключ, молчание сервиса и нераспознанный ответ", async () => {
     const world = makeWorld();
     upsertResource(world.ownerDb, balanceResource("owner-or", "OpenRouter"));

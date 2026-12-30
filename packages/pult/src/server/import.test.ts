@@ -266,6 +266,82 @@ describe("server/import", () => {
     db.close();
   });
 
+  it("повторный импорт баланса без unit сохраняет GB, а с валютой в том же файле возвращает деньги", () => {
+    const db = openDb(":memory:");
+    const now = new Date("2026-12-26T12:00:00.000Z");
+    upsertResource(
+      db,
+      resourceSchema.parse({
+        id: "balance-gb",
+        kind: "balance",
+        name: "DataImpulse",
+        price: null,
+        currency: null,
+        period: null,
+        paidUntil: null,
+        payment: "manual",
+        ownership: "own",
+        balance: {
+          amount: 10,
+          dailySpend: null,
+          recordedAt: "2026-12-26T11:00:00.000Z",
+          source: "manual",
+          unit: "GB",
+        },
+      }),
+      now,
+    );
+
+    runImport(
+      db,
+      {
+        resources: [
+          {
+            kind: "balance",
+            name: "DataImpulse",
+            balance: {
+              amount: 12.5,
+              dailySpend: 1,
+              recordedAt: "2026-12-26T12:00:00.000Z",
+              source: "manual",
+            },
+          },
+        ],
+      },
+      now,
+    );
+    expect(getResource(db, "balance-gb")?.balance).toMatchObject({
+      amount: 12.5,
+      dailySpend: 1,
+      unit: "GB",
+    });
+
+    runImport(
+      db,
+      {
+        resources: [
+          {
+            kind: "balance",
+            name: "DataImpulse",
+            currency: "USD",
+            balance: {
+              amount: 20,
+              dailySpend: 2,
+              recordedAt: "2026-12-26T12:00:00.000Z",
+              source: "manual",
+            },
+          },
+        ],
+      },
+      now,
+    );
+    const after = getResource(db, "balance-gb");
+    expect(after?.currency).toBe("USD");
+    expect(after?.balance?.amount).toBe(20);
+    expect(after?.balance?.unit).toBeUndefined();
+    db.close();
+  });
+
   it("CLI import пишет строку о неприменённой ранней paidUntil в вывод", () => {
     const dir = mkdtempSync(join(tmpdir(), "pult-import-warn-"));
     dirs.push(dir);

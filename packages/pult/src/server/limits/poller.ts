@@ -650,10 +650,13 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
         const currencyChanged =
           parsedCurrency !== null &&
           current.currency !== parsedCurrency;
+        // Единица прежнего остатка могла остаться "GB" после отключения
+        // DataImpulse: тогда расход в ГБ/день нельзя записывать как доллары.
+        const unitChanged = (current.balance?.unit ?? null) !== (parsed.unit ?? null);
         const dailySpend =
           parsed.dailySpend !== undefined
             ? parsed.dailySpend
-            : currencyChanged
+            : currencyChanged || unitChanged
               ? null
               : current.balance?.dailySpend ?? null;
         const next = withBalanceDue(

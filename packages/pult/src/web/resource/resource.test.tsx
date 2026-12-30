@@ -1807,6 +1807,112 @@ describe("правка ресурса", () => {
     });
   });
 
+  it("у ручного баланса валюта доступна, у подключённого — заблокирована", async () => {
+    const base = fixture();
+    const manualState = fixture({
+      resources: [
+        {
+          ...base.resources[0]!,
+          kind: "balance",
+          price: null,
+          paidUntil: null,
+          period: null,
+          currency: null,
+          price: null,
+          balance: {
+            amount: 10,
+            dailySpend: 1,
+            recordedAt: base.now,
+            source: "manual",
+          },
+        },
+      ],
+    });
+    const manualPatches: Array<Record<string, unknown>> = [];
+    const manualFetch = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === "/api/connections") return response(200, { available: true, connections: [] });
+      if (input === "/api/state") return response(200, manualState);
+      if (input === "/api/resources/firstvds-main" && init?.method === "PATCH") {
+        manualPatches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return response(500, { error: "boom" });
+      }
+      return response(404, { error: "not_found" });
+    });
+    const manual = renderPanel(manualState, { fetchImpl: manualFetch });
+    act(() => openEdit(manual.getPanels(), manual.controller));
+    const manualCurrency = screen.getByRole("group", { name: "Валюта" });
+    expect(within(manualCurrency).getByRole("button", { name: "₽" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(within(manualCurrency).getByRole("button", { name: "$" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    fireEvent.change(screen.getByLabelText("Цена"), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Выберите валюту");
+    });
+    expect(manualPatches).toHaveLength(0);
+    manual.unmount();
+
+    const connectedState = fixture({
+      resources: [
+        {
+          ...base.resources[0]!,
+          kind: "balance",
+          price: null,
+          paidUntil: null,
+          period: null,
+          currency: "RUB",
+          balance: {
+            amount: 10,
+            dailySpend: 1,
+            recordedAt: base.now,
+            source: "timeweb",
+          },
+        },
+      ],
+    });
+    const connectedFetch = vi.fn(async (input: string) => {
+      if (input === "/api/connections") {
+        return response(200, {
+          available: true,
+          connections: [
+            {
+              service: "timeweb",
+              resourceId: connectedState.resources[0]!.id,
+              updatedAt: connectedState.now,
+              polledAt: connectedState.now,
+              pollResult: "ok",
+              pollReason: "ok",
+            },
+          ],
+        });
+      }
+      if (input === "/api/state") return response(200, connectedState);
+      return response(404, { error: "not_found" });
+    });
+    const { controller, getPanels } = renderPanelWithEnv(connectedState, connectedFetch);
+    act(() => openEdit(getPanels(), controller));
+    await waitFor(() => {
+      expect(connectedFetch.mock.calls.some(([url]) => url === "/api/connections")).toBe(true);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const connectedCurrency = screen.getByRole("group", { name: "Валюта" });
+    expect(within(connectedCurrency).getByRole("button", { name: "₽" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(within(connectedCurrency).getByRole("button", { name: "$" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
   it("ручная правка остатка в ГБ после отключения сохраняет unit GB", async () => {
     const base = fixture();
     const state = fixture({

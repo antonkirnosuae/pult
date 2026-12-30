@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { withBalanceDue } from "../contract/index.js";
+import { withBalanceDue, type Resource } from "../contract/index.js";
 import { projectSchema, resourceSchema } from "../contract/schema.js";
 import { defaultConfig } from "./config.js";
 import { openDb, withTransaction, type PultDb } from "./db.js";
 import { slugify } from "./ids.js";
+import { inheritBalanceUnit } from "./writes.js";
 import {
   parseResourceInput,
   projectInputSchema,
@@ -94,6 +95,13 @@ export function runImport(db: PultDb, rawData: unknown, now: Date = new Date()):
         const changes: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(fields)) {
           if (value !== undefined) changes[key] = value;
+        }
+        if (changes.balance !== undefined && changes.balance !== null) {
+          changes.balance = inheritBalanceUnit(
+            changes.balance as Resource["balance"],
+            existingByKey.balance,
+            changes.currency,
+          );
         }
         const nextPaidUntil = changes.paidUntil;
         const nextBalance =

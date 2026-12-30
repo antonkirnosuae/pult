@@ -566,6 +566,51 @@ describe("server/api ресурсы", () => {
     ).toBe(400);
   });
 
+  it("PATCH баланса без unit сохраняет GB, а с валютой в той же правке возвращает деньги", async () => {
+    const { app, db } = await makeApp({ session: SESSION });
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      db,
+      resource({
+        id: "bal-gb",
+        kind: "balance",
+        name: "DataImpulse",
+        currency: null,
+        paidUntil: null,
+        period: null,
+        balance: { amount: 10, dailySpend: null, recordedAt, source: "manual", unit: "GB" },
+      }),
+    );
+
+    const inherited = await app.inject({
+      method: "PATCH",
+      url: "/api/resources/bal-gb",
+      payload: {
+        note: "после отключения",
+        balance: { amount: 12.5, dailySpend: 1, recordedAt: NOW.toISOString(), source: "manual" },
+      },
+    });
+    expect(inherited.statusCode).toBe(200);
+    expect(inherited.json()).toMatchObject({
+      note: "после отключения",
+      balance: { amount: 12.5, dailySpend: 1, unit: "GB", source: "manual" },
+    });
+    expect(getResource(db, "bal-gb")?.balance?.unit).toBe("GB");
+
+    const money = await app.inject({
+      method: "PATCH",
+      url: "/api/resources/bal-gb",
+      payload: {
+        currency: "USD",
+        balance: { amount: 20, dailySpend: 2, recordedAt: NOW.toISOString(), source: "manual" },
+      },
+    });
+    expect(money.statusCode).toBe(200);
+    expect(money.json()).toMatchObject({ currency: "USD", balance: { amount: 20 } });
+    expect(money.json().balance.unit).toBeUndefined();
+    expect(getResource(db, "bal-gb")?.balance?.unit).toBeUndefined();
+  });
+
   it.each([
     ["без paymentDay", {}],
     ["с прежним paymentDay из формы", { paymentDay: 31 }],

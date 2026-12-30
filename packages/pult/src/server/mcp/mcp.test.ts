@@ -1016,6 +1016,46 @@ describe("server/mcp: клиент, инструменты и ключи", () =>
     });
   });
 
+  it("pult_save_resource: баланс без unit сохраняет GB, а с валютой в той же правке возвращает деньги", async () => {
+    const world = setupWorld();
+    const recordedAt = "2026-11-18T09:00:00.000Z";
+    upsertResource(
+      world.ownerDb,
+      serverResource("bal-gb", "DataImpulse", {
+        kind: "balance",
+        currency: null,
+        period: null,
+        paidUntil: null,
+        balance: { amount: 10, dailySpend: null, recordedAt, source: "manual", unit: "GB" },
+      }),
+    );
+    const app = await makeApp(world);
+    const token = await createKeyToken(app, "cookie-owner", "write");
+
+    const inherited = await callTool(app, token, "pult_save_resource", {
+      id: "bal-gb",
+      note: "через MCP",
+      balance: { amount: 12.5, dailySpend: 1, recordedAt: NOW.toISOString(), source: "manual" },
+    });
+    expect(inherited.isError).toBeFalsy();
+    expect(toolJson<{ resource: Resource }>(inherited).resource).toMatchObject({
+      note: "через MCP",
+      balance: { amount: 12.5, dailySpend: 1, unit: "GB", source: "manual" },
+    });
+    expect(getResource(world.ownerDb, "bal-gb")?.balance?.unit).toBe("GB");
+
+    const money = await callTool(app, token, "pult_save_resource", {
+      id: "bal-gb",
+      currency: "USD",
+      balance: { amount: 20, dailySpend: 2, recordedAt: NOW.toISOString(), source: "manual" },
+    });
+    expect(money.isError).toBeFalsy();
+    const resource = toolJson<{ resource: Resource }>(money).resource;
+    expect(resource).toMatchObject({ currency: "USD", balance: { amount: 20 } });
+    expect(resource.balance?.unit).toBeUndefined();
+    expect(getResource(world.ownerDb, "bal-gb")?.balance?.unit).toBeUndefined();
+  });
+
   it("простой Пульта: pult_summary не объявляет живой сервер упавшим", async () => {
     const world = setupWorld();
     upsertResource(world.ownerDb, serverResource("srv"));
