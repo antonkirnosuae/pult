@@ -336,6 +336,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       file: "pult-probe.timer",
       type: "text/plain; charset=utf-8",
     },
+    {
+      route: "/probe/pult-payments.sh",
+      file: "pult-payments.sh",
+      type: "text/x-shellscript; charset=utf-8",
+    },
   ];
   for (const { route, file, type } of probeRoutes) {
     app.get(route, async (_request, reply) => {
