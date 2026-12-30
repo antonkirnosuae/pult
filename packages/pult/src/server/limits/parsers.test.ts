@@ -12,6 +12,10 @@ import { parseFalCredits } from "./fal.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTwoCaptchaBalance, ServiceKeyError } from "./twocaptcha.js";
 import {
+  parseMobileProxyBalance,
+  parseMobileProxyExpiry,
+} from "./mobileproxy.js";
+import {
   dataImpulseAuthorization,
   normalizeDataImpulseLogin,
   parseDataImpulseCredentials,
@@ -23,6 +27,8 @@ import {
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
   RECORDED_FAL,
+  RECORDED_MOBILPROXY_BALANCE,
+  RECORDED_MOBILPROXY_PROXY,
   RECORDED_OPENROUTER,
   RECORDED_PROXYAPI,
   RECORDED_TEAMCLAUDE,
@@ -318,6 +324,64 @@ describe("server/limits: записанные ответы", () => {
       null,
     ]) {
       expect(() => parseTwoCaptchaBalance(bad)).toThrow(/2Captcha/);
+    }
+  });
+
+
+  it("MobileProxy: баланс и самая ранняя дата proxy_exp; формат даты только с YYYY-MM-DD, пустой список без срока", () => {
+    expect(parseMobileProxyBalance(RECORDED_MOBILPROXY_BALANCE)).toEqual({ amount: 1500.5 });
+    expect(parseMobileProxyBalance({ status: "ok", balance: "12.5" })).toEqual({ amount: 12.5 });
+    for (const bad of [
+      null,
+      [],
+      {},
+      { status: "err", balance: 10 },
+      { status: "ok" },
+      { status: "ok", balance: "bad" },
+      { status: "ok", balance: true },
+      { status: "ok", balance: -1 },
+      { status: "ok", balance: Number.NaN },
+      { status: "ok", balance: Number.POSITIVE_INFINITY },
+    ]) {
+      expect(() => parseMobileProxyBalance(bad)).toThrow(/MobileProxy/);
+    }
+
+    expect(parseMobileProxyExpiry(RECORDED_MOBILPROXY_PROXY)).toBe("2027-02-01");
+    expect(
+      parseMobileProxyExpiry({ status: "ok", list: [{ proxy_exp: "2027-02-01" }] }),
+    ).toBe("2027-02-01");
+    expect(parseMobileProxyExpiry({ status: "ok", list: [] })).toBeNull();
+    for (const bad of [
+      null,
+      [],
+      {},
+      { status: "err", list: [] },
+      { status: "ok" },
+      { status: "ok", list: [null] },
+      { status: "ok", list: [{}] },
+      { status: "ok", list: [{ proxy_exp: 42 }] },
+      { status: "ok", list: [{ proxy_exp: "01.02.2027" }] },
+      { status: "ok", list: [{ proxy_exp: "2027-2-1" }] },
+      { status: "ok", list: [{ proxy_exp: "2027-02-31" }] },
+      { status: "ok", list: [{ proxy_exp: "2027-13-01" }] },
+      {
+        status: "ok",
+        list: [
+          { proxy_exp: "2027-02-01" },
+          { proxy_exp: "bad", proxy_login: "secret-login-marker", proxy_pass: "secret-pass-marker" },
+        ],
+      },
+    ]) {
+      let caught: unknown;
+      try {
+        parseMobileProxyExpiry(bad);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toMatch(/MobileProxy/);
+      expect((caught as Error).message).not.toContain("secret-login-marker");
+      expect((caught as Error).message).not.toContain("secret-pass-marker");
     }
   });
 

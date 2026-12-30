@@ -202,6 +202,7 @@ export const ruResources: ResourcesMessages = {
     payment: "Как платится",
     paymentOptions: { manual: "Плачу сам", auto: "Списывается само" },
     paidUntil: "Оплачен до",
+    paidUntilLocked: "Срок обновляется по API — вручную его менять нельзя.",
     prevMonth: "Прошлый месяц",
     nextMonth: "Следующий месяц",
     balanceNote: "Срок баланса считается из остатка и расхода в день.",
@@ -294,6 +295,7 @@ export const ruResources: ResourcesMessages = {
       proxyapi: "ProxyAPI",
       twocaptcha: "2Captcha",
       dataimpulse: "DataImpulse",
+      mobileproxy: "MobileProxy.Space",
     },
     key: "Ключ сервиса",
     keyPlaceholder: "Вставьте ключ",
@@ -317,6 +319,8 @@ export const ruResources: ResourcesMessages = {
     serviceTakenByOther:
       "Этот сервис уже подключён к другому балансу. Отключите его в карточке того баланса.",
     notBalance: "Сначала сохраните ресурс как баланс.",
+    notSupported: "Этот сервис не обновляет срок подписки.",
+    noServices: "Нет доступных сервисов для этого вида ресурса.",
     notFound: "Ресурс не найден — возможно, его уже удалили.",
     balanceLocked:
       "Остаток обновляется по API. Расход в день можно указать вручную; чтобы вводить остаток самому, отключите сервис.",
@@ -378,6 +382,12 @@ export const ruResources: ResourcesMessages = {
         link: "Открыть кабинет DataImpulse",
         access:
           "Нужны логин прокси и пароль. Логин можно вставить целиком с хвостом после __ — для API он отбрасывается. Создайте отдельные данные и никому их не показывайте.",
+      },
+      mobileproxy: {
+        where: "Ключ API создаётся в личном кабинете MobileProxy.Space.",
+        link: "Открыть кабинет MobileProxy.Space",
+        access:
+          "Пульт только читает баланс аккаунта и срок прокси по ключу. Ключ может давать доступ к управлению аккаунтом — создайте отдельный ключ и никому его не показывайте.",
       },
     },
     reasons: {

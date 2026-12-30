@@ -38,7 +38,15 @@ export const SERVICES = {
     baseUrl: "https://gw.dataimpulse.com:777",
     balanceUrl: "https://gw.dataimpulse.com:777/api/stats",
   },
-} as const satisfies Record<ConnectionService, { baseUrl: string; balanceUrl: string }>;
+  mobileproxy: {
+    baseUrl: "https://mobileproxy.space",
+    balanceUrl: "https://mobileproxy.space/api.html?command=get_balance",
+    expiryUrl: "https://mobileproxy.space/api.html?command=get_my_proxy",
+  },
+} as const satisfies Record<
+  ConnectionService,
+  { baseUrl: string; balanceUrl: string; expiryUrl?: string }
+>;
 
 export type ServiceId = ConnectionService;
 
@@ -60,4 +68,10 @@ export function isServiceId(value: string): value is ServiceId {
 /** Адрес баланса берётся только из зашитой таблицы, не из данных человека. */
 export function balanceUrlFor(service: ServiceId): string {
   return SERVICES[service].balanceUrl;
+}
+
+/** Адрес срока сервиса из зашитой таблицы; null — сервис срок не отдаёт. */
+export function expiryUrlFor(service: ServiceId): string | null {
+  const config = SERVICES[service] as { expiryUrl?: string };
+  return config.expiryUrl ?? null;
 }

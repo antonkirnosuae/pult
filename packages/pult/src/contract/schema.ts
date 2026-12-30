@@ -47,6 +47,7 @@ export const connectionServiceSchema = z.enum([
   "proxyapi",
   "twocaptcha",
   "dataimpulse",
+  "mobileproxy",
 ]);
 export type ConnectionService = z.infer<typeof connectionServiceSchema>;
 
@@ -64,7 +65,42 @@ export const connectionServiceEnabled: Record<ConnectionService, boolean> = {
   proxyapi: false,
   twocaptcha: false,
   dataimpulse: true,
+  mobileproxy: false,
 };
+
+/** Виды ресурсов, к которым можно подключить сервис. */
+export const connectionServiceResourceKinds: Record<
+  ConnectionService,
+  readonly ("balance" | "subscription")[]
+> = {
+  openrouter: ["balance"],
+  deepseek: ["balance"],
+  timeweb: ["balance"],
+  deepgram: ["balance"],
+  fal: ["balance"],
+  proxyapi: ["balance"],
+  twocaptcha: ["balance"],
+  dataimpulse: ["balance"],
+  mobileproxy: ["balance", "subscription"],
+};
+
+/** Поддерживает ли сервис подключение к ресурсу этого вида. */
+export function connectionServiceSupportsKind(
+  service: ConnectionService,
+  kind: string,
+): boolean {
+  return (connectionServiceResourceKinds[service] as readonly string[]).includes(kind);
+}
+
+/** Включённые сервисы для ресурса этого вида — для списка в карточке. */
+export function enabledConnectionServicesForKind(
+  kind: "balance" | "subscription",
+): readonly ConnectionService[] {
+  return connectionServiceSchema.options.filter(
+    (service) =>
+      connectionServiceEnabled[service] && connectionServiceSupportsKind(service, kind),
+  );
+}
 
 /** Включённые сервисы в порядке схемы — для списка в карточке. */
 export const enabledConnectionServices: readonly ConnectionService[] =
@@ -95,6 +131,7 @@ export const balanceSourceSchema = z.enum([
   "proxyapi",
   "twocaptcha",
   "dataimpulse",
+  "mobileproxy",
 ]);
 export type BalanceSource = z.infer<typeof balanceSourceSchema>;
 

@@ -2,7 +2,10 @@
  * Подключения сервисов в базе пространства (PULT-61). Ключ лежит только
  * шифртекстом; в представлении для API его нет.
  */
-import type { ConnectionPollReason } from "../contract/schema.js";
+import {
+  connectionServiceSupportsKind,
+  type ConnectionPollReason,
+} from "../contract/schema.js";
 import type { PultDb } from "./db.js";
 import { seal, unseal } from "./sealed-box.js";
 import { isKnownService, isServiceEnabled, type ServiceId } from "./services.js";
@@ -70,9 +73,14 @@ export function saveConnection(
     // Если прежний ресурс удалён (или запись осталась от удалённого), перенос
     // разрешён.
     const previousResource = db.raw
-      .prepare("SELECT 1 AS found FROM resources WHERE id = ? AND kind = 'balance'")
-      .get(existingService.resource_id);
-    if (previousResource) return "service_taken";
+      .prepare("SELECT kind FROM resources WHERE id = ?")
+      .get(existingService.resource_id) as { kind: string } | undefined;
+    if (
+      previousResource &&
+      connectionServiceSupportsKind(input.service, previousResource.kind)
+    ) {
+      return "service_taken";
+    }
   }
   const taken = db.raw
     .prepare("SELECT 1 AS found FROM connections WHERE resource_id = ? AND service <> ?")

@@ -142,3 +142,28 @@ export const RECORDED_TIMEWEB = {
   },
   response_id: "94608d15-8672-4eed-8ab6-28bd6fa3cdf7",
 };
+
+// MobileProxy.Space: GET /api.html?command=get_balance и command=get_my_proxy
+// (выдуманные числа и даты; логины и пароли — маркеры для проверки утечек).
+export const RECORDED_MOBILPROXY_BALANCE = {
+  status: "ok",
+  balance: 1500.5,
+};
+
+export const RECORDED_MOBILPROXY_PROXY = {
+  status: "ok",
+  list: [
+    {
+      proxy_id: 1,
+      proxy_exp: "2027-03-10 12:00:00",
+      proxy_login: "proxy-login-marker",
+      proxy_pass: "proxy-pass-marker",
+    },
+    {
+      proxy_id: 2,
+      proxy_exp: "2027-02-01T09:30:00",
+      proxy_login: "proxy-login-marker-2",
+      proxy_pass: "proxy-pass-marker-2",
+    },
+  ],
+};

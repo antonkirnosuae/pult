@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +27,8 @@ import {
   RECORDED_DEEPGRAM_PROJECTS,
   RECORDED_DEEPSEEK,
   RECORDED_FAL,
+  RECORDED_MOBILPROXY_BALANCE,
+  RECORDED_MOBILPROXY_PROXY,
   RECORDED_OPENROUTER,
   RECORDED_PROXYAPI,
   RECORDED_TWOCAPTCHA,
@@ -45,6 +47,7 @@ afterEach(() => {
 });
 
 type World = {
+  dir: string;
   ownerDb: PultDb;
   friendDb: PultDb;
   hub: HubDb;
@@ -75,6 +78,7 @@ function makeWorld(): World {
   const master = parseMasterKey(randomBytes(32).toString("base64"));
   if (!master) throw new Error("не удалось разобрать главный ключ");
   return {
+    dir,
     ownerDb,
     friendDb,
     hub,
@@ -2125,5 +2129,279 @@ describe("server/limits: балансы OpenRouter и DeepSeek по подклю
     const failed = connectionOf(world, world.ownerDb, "dataimpulse");
     expect(failed?.pollReason).toBe("key_error");
     expect(failed?.pollResult).toContain("DataImpulse");
+  });
+});
+
+
+function subscriptionResource(
+  id: string,
+  overrides: Record<string, unknown> = {},
+): Resource {
+  return resourceSchema.parse({
+    id,
+    kind: "subscription",
+    name: id,
+    price: 100,
+    currency: "RUB",
+    period: "month",
+    paidUntil: "2026-11-21",
+    payment: "manual",
+    ownership: "own",
+    ...overrides,
+  });
+}
+
+function worldFilesContent(world: World): Buffer {
+  return Buffer.concat(
+    readdirSync(world.dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => readFileSync(join(entry.parentPath, entry.name))),
+  );
+}
+
+describe("server/limits: mobileproxy в подписке", () => {
+  const MOBILEPROXY_URL = "https://mobileproxy.space/api.html?command=";
+
+  it("подписка получает самый ранний proxy_exp и баланс в валюте ресурса; логины и пароли не утекают", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, subscriptionResource("sub-1", { currency: "RUB" }));
+    const key = randomKey();
+    connect(
+      world,
+      world.ownerDb,
+      world.ownerSpaceId,
+      "mobileproxy" as TestService,
+      "sub-1",
+      key,
+    );
+    const seen: Array<{ url: string; authorization: string | null; redirect: RequestRedirect | undefined }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const authorization = new Headers(init?.headers).get("authorization");
+      seen.push({ url, authorization, redirect: init?.redirect });
+      if (url === `${MOBILEPROXY_URL}get_balance`) {
+        return jsonResponse(RECORDED_MOBILPROXY_BALANCE);
+      }
+      if (url === `${MOBILEPROXY_URL}get_my_proxy`) {
+        return jsonResponse(RECORDED_MOBILPROXY_PROXY);
+      }
+      throw new Error(`неожиданный запрос ${url}`);
+    });
+    const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+      env: {},
+    });
+
+    await withServiceEnabled("mobileproxy" as TestService, async () => {
+      await poller.pollOnce();
+    });
+
+    const resource = getResource(world.ownerDb, "sub-1");
+    expect(resource?.paidUntil).toBe("2027-02-01");
+    expect(resource?.currency).toBe("RUB");
+    expect(resource?.balance).toEqual({
+      amount: 1500.5,
+      dailySpend: null,
+      recordedAt: NOW.toISOString(),
+      source: "mobileproxy",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        {
+          url: `${MOBILEPROXY_URL}get_balance`,
+          authorization: `Bearer ${key}`,
+          redirect: "error",
+        },
+        {
+          url: `${MOBILEPROXY_URL}get_my_proxy`,
+          authorization: `Bearer ${key}`,
+          redirect: "error",
+        },
+      ]),
+    );
+    for (const call of seen) {
+      expect(call.url).toMatch(/\?command=(get_balance|get_my_proxy)$/);
+    }
+    expect(connectionOf(world, world.ownerDb, "mobileproxy" as TestService)).toMatchObject({
+      polledAt: NOW.toISOString(),
+      pollResult: "ok",
+      pollReason: "ok",
+    });
+
+    const markers = ["proxy-login-marker", "proxy-pass-marker", "proxy-login-marker-2", "proxy-pass-marker-2", key];
+    const dbBytes = worldFilesContent(world);
+    const serialized = JSON.stringify({
+      resource,
+      connection: connectionOf(world, world.ownerDb, "mobileproxy" as TestService),
+    });
+    const log = logText(warn);
+    for (const marker of markers) {
+      expect(dbBytes.includes(marker)).toBe(false);
+      expect(serialized).not.toContain(marker);
+      expect(log).not.toContain(marker);
+    }
+  });
+
+  it("битый ответ и неизвестный формат даты не меняют срок и остаток; пустой список не меняет срок", async () => {
+    const cases: Array<{
+      name: string;
+      body: unknown;
+      reason: "ok" | "bad_response";
+      balanceWritten: boolean;
+    }> = [
+      { name: "статус err", body: { status: "err", list: [] }, reason: "bad_response", balanceWritten: false },
+      { name: "нет списка", body: { status: "ok" }, reason: "bad_response", balanceWritten: false },
+      {
+        name: "неизвестный формат даты",
+        body: { status: "ok", list: [{ proxy_exp: "01.02.2027", proxy_login: "secret-login-marker", proxy_pass: "secret-pass-marker" }] },
+        reason: "bad_response",
+        balanceWritten: false,
+      },
+      {
+        name: "несуществующая дата",
+        body: { status: "ok", list: [{ proxy_exp: "2027-02-31" }] },
+        reason: "bad_response",
+        balanceWritten: false,
+      },
+      {
+        name: "пустой список",
+        body: { status: "ok", list: [] },
+        reason: "ok",
+        balanceWritten: true,
+      },
+    ];
+
+    for (const item of cases) {
+      const world = makeWorld();
+      const previous = {
+        amount: 7,
+        dailySpend: 1,
+        recordedAt: "2026-11-18T06:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        subscriptionResource("sub-1", {
+          currency: "RUB",
+          paidUntil: "2026-12-15",
+          balance: previous,
+        }),
+      );
+      connect(
+        world,
+        world.ownerDb,
+        world.ownerSpaceId,
+        "mobileproxy" as TestService,
+        "sub-1",
+        randomKey(),
+      );
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === `${MOBILEPROXY_URL}get_balance`) return jsonResponse(RECORDED_MOBILPROXY_BALANCE);
+        if (url === `${MOBILEPROXY_URL}get_my_proxy`) return jsonResponse(item.body);
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, { env: {} });
+
+      await withServiceEnabled("mobileproxy" as TestService, async () => {
+        await poller.pollOnce();
+      });
+
+      const resource = getResource(world.ownerDb, "sub-1");
+      expect(resource?.paidUntil, item.name).toBe("2026-12-15");
+      expect(connectionOf(world, world.ownerDb, "mobileproxy" as TestService)?.pollReason, item.name).toBe(
+        item.reason,
+      );
+      if (item.balanceWritten) {
+        expect(resource?.balance, item.name).toEqual({
+          amount: 1500.5,
+          dailySpend: 1,
+          recordedAt: NOW.toISOString(),
+          source: "mobileproxy",
+        });
+      } else {
+        expect(resource?.balance, item.name).toEqual(previous);
+      }
+      const log = logText(warn);
+      expect(log).not.toContain("secret-login-marker");
+      expect(log).not.toContain("secret-pass-marker");
+    }
+  });
+
+  it("без валюты ресурса срок обновляется, а баланс не пишется", async () => {
+    const world = makeWorld();
+    const previous = {
+      amount: 7,
+      dailySpend: 1,
+      recordedAt: "2026-11-18T06:00:00.000Z",
+      source: "manual" as const,
+    };
+    upsertResource(
+      world.ownerDb,
+      subscriptionResource("sub-1", {
+        currency: null,
+        paidUntil: "2026-12-15",
+        balance: previous,
+      }),
+    );
+    connect(
+      world,
+      world.ownerDb,
+      world.ownerSpaceId,
+      "mobileproxy" as TestService,
+      "sub-1",
+      randomKey(),
+    );
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === `${MOBILEPROXY_URL}get_balance`) return jsonResponse(RECORDED_MOBILPROXY_BALANCE);
+      if (url === `${MOBILEPROXY_URL}get_my_proxy`) return jsonResponse(RECORDED_MOBILPROXY_PROXY);
+      throw new Error(`неожиданный запрос ${url}`);
+    });
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, { env: {} });
+    await withServiceEnabled("mobileproxy" as TestService, async () => {
+      await poller.pollOnce();
+    });
+
+    const resource = getResource(world.ownerDb, "sub-1");
+    expect(resource?.paidUntil).toBe("2027-02-01");
+    expect(resource?.currency ?? null).toBeNull();
+    expect(resource?.balance).toEqual(previous);
+    expect(connectionOf(world, world.ownerDb, "mobileproxy" as TestService)?.pollReason).toBe("ok");
+  });
+
+  it("одинаковые запросы не уходят чаще раза в 5 секунд", async () => {
+    const world = makeWorld();
+    upsertResource(world.ownerDb, subscriptionResource("sub-1"));
+    connect(
+      world,
+      world.ownerDb,
+      world.ownerSpaceId,
+      "mobileproxy" as TestService,
+      "sub-1",
+      randomKey(),
+    );
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === `${MOBILEPROXY_URL}get_balance`) return jsonResponse(RECORDED_MOBILPROXY_BALANCE);
+      if (url === `${MOBILEPROXY_URL}get_my_proxy`) return jsonResponse(RECORDED_MOBILPROXY_PROXY);
+      throw new Error(`неожиданный запрос ${url}`);
+    });
+    let current = new Date(NOW);
+    const { poller } = createPoller(world, fetchMock as unknown as typeof fetch, {
+      env: {},
+      now: () => current,
+    });
+
+    await withServiceEnabled("mobileproxy" as TestService, async () => {
+      await poller.pollOnce();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      current = new Date(NOW.getTime() + 4_999);
+      await poller.pollOnce();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      current = new Date(NOW.getTime() + 5_000);
+      await poller.pollOnce();
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
   });
 });

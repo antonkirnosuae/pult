@@ -64,6 +64,37 @@ function balanceState(overrides: Partial<PultStateResponse["resources"][number]>
   };
 }
 
+function subscriptionState(
+  overrides: Partial<PultStateResponse["resources"][number]> = {},
+): PultStateResponse {
+  const base = resourceFixtureState("server");
+  return {
+    ...base,
+    resources: [
+      {
+        ...base.resources[0]!,
+        id: "sub-1",
+        kind: "subscription",
+        name: "MobileProxy",
+        price: 100,
+        currency: "RUB",
+        period: "month",
+        paidUntil: "2026-12-15",
+        hoster: null,
+        location: null,
+        note: null,
+        balance: null,
+        ...overrides,
+      },
+    ],
+    projects: [],
+    measurements: [],
+    checks: [],
+    modelLimits: [],
+    incidents: [],
+  };
+}
+
 function connection(
   service: ConnectionService,
   overrides: Partial<ConnectionView> = {},
@@ -85,6 +116,19 @@ async function withServiceDisabled<T>(
 ): Promise<T> {
   const previous = connectionServiceEnabled[service];
   connectionServiceEnabled[service] = false;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
+}
+
+async function withServiceEnabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = true;
   try {
     return await fn();
   } finally {
@@ -1360,3 +1404,67 @@ describe("подключение сервиса к балансу", () => {
     expect(screen.queryByText("Выберите валюту")).toBeNull();
   });
 })
+
+describe("подключение сервиса к подписке", () => {
+  it("карточка подписки показывает блок подключения; выключенный mobileproxy не предлагается", async () => {
+    const state = subscriptionState();
+    const fetchImpl = vi.fn(async (input: string) => {
+      if (input === "/api/state") return response(200, state);
+      if (input === "/api/connections") {
+        return response(200, { available: true, connections: [] });
+      }
+      return response(404, { error: "not_found" });
+    });
+    setup(state, fetchImpl);
+    expect(await screen.findByText("Подключение сервиса")).toBeTruthy();
+    const select = (await screen.findByRole("combobox", {
+      name: "Сервис",
+    })) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).not.toContain("mobileproxy");
+  });
+
+  it("подписка предлагает mobileproxy, когда он включён, и подключает ключ к подписке", async () => {
+    await withServiceEnabled("mobileproxy" as ConnectionService, async () => {
+      const state = subscriptionState();
+      const key = "test-secret-key-123";
+      const calls: Array<{ method: string; url: string; body: unknown }> = [];
+      const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections" && method === "GET") {
+          return response(200, { available: true, connections: [] });
+        }
+        if (input === "/api/connections/mobileproxy" && method === "PUT") {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          calls.push({ method, url: input, body });
+          return response(
+            200,
+            connection("mobileproxy" as ConnectionService, {
+              resourceId: "sub-1",
+              updatedAt: state.now,
+            }),
+          );
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+
+      expect(await screen.findByText("Подключение сервиса")).toBeTruthy();
+      const select = (await screen.findByRole("combobox", {
+        name: "Сервис",
+      })) as HTMLSelectElement;
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(["mobileproxy"]);
+      fireEvent.change(screen.getByLabelText("Ключ сервиса"), { target: { value: key } });
+      fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toEqual({
+        method: "PUT",
+        url: "/api/connections/mobileproxy",
+        body: { resourceId: "sub-1", key },
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Отключить" })).toBeTruthy());
+      expect(document.body.innerHTML).not.toContain(key);
+    });
+  });
+
+});

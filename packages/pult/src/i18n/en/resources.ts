@@ -199,6 +199,7 @@ export const enResources: ResourcesMessages = {
     payment: "Payment method",
     paymentOptions: { manual: "I pay manually", auto: "Auto-charged" },
     paidUntil: "Paid until",
+    paidUntilLocked: "The due date is updated via API — it cannot be edited manually.",
     prevMonth: "Previous month",
     nextMonth: "Next month",
     balanceNote: "Balance due date is calculated from the balance and daily spend.",
@@ -291,6 +292,7 @@ export const enResources: ResourcesMessages = {
       proxyapi: "ProxyAPI",
       twocaptcha: "2Captcha",
       dataimpulse: "DataImpulse",
+      mobileproxy: "MobileProxy.Space",
     },
     key: "Service key",
     keyPlaceholder: "Paste the key",
@@ -314,6 +316,8 @@ export const enResources: ResourcesMessages = {
     serviceTakenByOther:
       "This service is already connected to another balance. Disconnect it in that balance's card.",
     notBalance: "Save the resource as a balance first.",
+    notSupported: "This service does not update the subscription due date.",
+    noServices: "No services are available for this resource kind.",
     notFound: "Resource not found — it may have already been deleted.",
     balanceLocked:
       "The balance is updated via API. You can still set the daily spend manually; disconnect the service to enter the balance yourself.",
@@ -375,6 +379,12 @@ export const enResources: ResourcesMessages = {
         link: "Open the DataImpulse dashboard",
         access:
           "Enter the proxy login and password. You can paste the full login with the part after __ — it is stripped for the API. Create separate credentials and never share them.",
+      },
+      mobileproxy: {
+        where: "Create an API key in the MobileProxy.Space dashboard.",
+        link: "Open the MobileProxy.Space dashboard",
+        access:
+          "Pult only reads the account balance and proxy due date with the key. The key may grant account management access — create a separate key and never share it.",
       },
     },
     reasons: {

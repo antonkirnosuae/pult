@@ -56,6 +56,19 @@ async function withServiceDisabled<T>(
   }
 }
 
+async function withServiceEnabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = true;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
+}
+
 function balance(id: string, kind: "balance" | "server" = "balance") {
   return resourceSchema.parse({
     id,
@@ -807,4 +820,97 @@ describe("server/connections: хранилище ключей сервисов",
       source: "timeweb",
     });
   });
+  it("mobileproxy выключен по умолчанию: ключ к подписке не принимается", async () => {
+    expect(connectionServiceEnabled.mobileproxy).toBe(false);
+    const t = await setup();
+    upsertResource(
+      t.ownerDb,
+      resourceSchema.parse({
+        ...balance("owner-sub", "balance"),
+        kind: "subscription",
+        price: 100,
+        currency: "RUB",
+        paidUntil: "2026-12-15",
+      }),
+    );
+    const response = await t.call(OWNER, "PUT", "/api/connections/mobileproxy", {
+      resourceId: "owner-sub",
+      key: randomKey(),
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.body).not.toContain("test-");
+  });
+
+  it("mobileproxy подключается к подписке; ручная правка срока при подключении отклоняется, после отключения снова можно", async () => {
+    await withServiceEnabled("mobileproxy", async () => {
+      const t = await setup();
+      upsertResource(
+        t.ownerDb,
+        resourceSchema.parse({
+          ...balance("owner-sub", "balance"),
+          kind: "subscription",
+          price: 100,
+          currency: "RUB",
+          paidUntil: "2026-12-15",
+        }),
+      );
+      const key = randomKey();
+      const saved = await t.call(OWNER, "PUT", "/api/connections/mobileproxy", {
+        resourceId: "owner-sub",
+        key,
+      });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ service: "mobileproxy", resourceId: "owner-sub" });
+      expect(saved.body).not.toContain(key);
+
+      // Сервис без срока к подписке не подключается.
+      const unsupported = await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+        resourceId: "owner-sub",
+        key: randomKey(),
+      });
+      expect(unsupported.statusCode).toBe(400);
+
+      // Подключение живо: ручная правка срока отклоняется, остальные поля меняются.
+      const rejected = await t.call(OWNER, "PATCH", "/api/resources/owner-sub", {
+        paidUntil: "2027-01-01",
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json()).toMatchObject({ error: "validation" });
+      expect(getResource(t.ownerDb, "owner-sub")?.paidUntil).toBe("2026-12-15");
+
+      const note = await t.call(OWNER, "PATCH", "/api/resources/owner-sub", {
+        note: "заметка",
+        paidUntil: "2026-12-15",
+      });
+      expect(note.statusCode).toBe(200);
+      expect(note.json()).toMatchObject({ note: "заметка", paidUntil: "2026-12-15" });
+
+      // Второй ресурс не забирает сервис, пока первый жив.
+      upsertResource(
+        t.ownerDb,
+        resourceSchema.parse({
+          ...balance("owner-sub-2", "balance"),
+          kind: "subscription",
+          name: "owner-sub-2",
+          price: 100,
+          currency: "RUB",
+          paidUntil: "2026-12-15",
+        }),
+      );
+      const stolen = await t.call(OWNER, "PUT", "/api/connections/mobileproxy", {
+        resourceId: "owner-sub-2",
+        key: randomKey(),
+      });
+      expect(stolen.statusCode).toBe(409);
+      expect(stolen.json()).toEqual({ error: "service_taken" });
+
+      expect((await t.call(OWNER, "DELETE", "/api/connections/mobileproxy")).statusCode).toBe(204);
+      const edited = await t.call(OWNER, "PATCH", "/api/resources/owner-sub", {
+        paidUntil: "2027-01-01",
+      });
+      expect(edited.statusCode).toBe(200);
+      expect(getResource(t.ownerDb, "owner-sub")?.paidUntil).toBe("2027-01-01");
+    });
+  });
+
 });

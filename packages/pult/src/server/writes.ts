@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fitsPaymentDay } from "../contract/dates.js";
 import {
+  connectionServiceSupportsKind,
   projectSchema,
   resourceSchema,
   withBalanceDue,
@@ -128,11 +129,36 @@ export function patchResourceOutcome(
     if (!existing) return { kind: "not_found" as const };
     const { id: _ignored, ...changes } = patch;
     const resultingKind = changes.kind ?? existing.kind;
-    const connectedService =
-      existing.kind === "balance" && resultingKind === "balance"
-        ? connectionServiceForResource(db, id)
-        : null;
-    if (connectedService !== null) {
+    const connectedService = connectionServiceForResource(db, id);
+    const balanceConnected =
+      connectedService !== null &&
+      existing.kind === "balance" &&
+      resultingKind === "balance";
+    const expiryConnected =
+      connectedService !== null &&
+      existing.kind === "subscription" &&
+      resultingKind === "subscription" &&
+      connectionServiceSupportsKind(connectedService, "subscription");
+    if (
+      expiryConnected &&
+      changes.paidUntil !== undefined &&
+      changes.paidUntil !== existing.paidUntil
+    ) {
+      // Пока подключение живо, срок подписки задаёт опрос API. Форма шлёт
+      // неизменённое значение целиком — его не считаем ручной правкой.
+      return {
+        kind: "invalid" as const,
+        error: new z.ZodError([
+          {
+            code: z.ZodIssueCode.custom,
+            path: ["paidUntil"],
+            message: "Срок подписки обновляется по API — вручную его менять нельзя",
+          },
+        ]),
+      };
+    }
+    if (expiryConnected) delete changes.paidUntil;
+    if (balanceConnected && connectedService !== null) {
       // Пока у ресурса есть подключение, остаток, валюту, источник и время
       // обновления задаёт сервер. Из карточки принимается только расход:
       // старая копия формы не должна перетирать свежие данные опроса.

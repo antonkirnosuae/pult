@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import {
+  connectionServiceSupportsKind,
+  fitsPaymentDay,
   withBalanceDue,
   type ConnectionPollReason,
   type Currency,
@@ -15,7 +18,13 @@ import {
 import { withTransaction, type PultDb } from "../db.js";
 import type { HubDb } from "../hub.js";
 import { getResource, listResources, upsertResource } from "../resources.repo.js";
-import { SERVICES, balanceUrlFor, isServiceEnabled, type ServiceId } from "../services.js";
+import {
+  SERVICES,
+  balanceUrlFor,
+  expiryUrlFor,
+  isServiceEnabled,
+  type ServiceId,
+} from "../services.js";
 import { openSpaceTargets } from "../space-jobs.js";
 import type { Spaces } from "../spaces.js";
 import { deleteModelLimitsExcept, upsertModelLimit } from "../telemetry.repo.js";
@@ -28,6 +37,7 @@ import {
   parseDataImpulseCredentials,
   parseDataImpulseStats,
 } from "./dataimpulse.js";
+import { parseMobileProxyBalance, parseMobileProxyExpiry } from "./mobileproxy.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseProxyApiBalance } from "./proxyapi.js";
 import { parseTeamClaudeQuota } from "./teamclaude.js";
@@ -283,6 +293,8 @@ type ParsedConnectionBalance = {
   dailySpend?: number;
   /** `GB` — остаток трафика, а не деньги (PULT-66). */
   unit?: "GB";
+  /** Срок ресурса из ответа сервиса; null — пустой список, срок не меняем. */
+  paidUntil?: string | null;
 };
 
 function failureReason(error: unknown): ConnectionPollReason {
@@ -344,9 +356,55 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight: Promise<LimitsPollResult> | null = null;
 
+  const MOBILEPROXY_REQUEST_INTERVAL_MS = 5_000;
+  type CachedMobileProxyResponse =
+    | { at: number; ok: true; value: unknown }
+    | { at: number; ok: false; error: unknown };
+  const mobileProxyResponses = new Map<string, CachedMobileProxyResponse>();
+
+  /**
+   * Запрос к mobileproxy не чаще раза в 5 секунд на одинаковый адрес и ключ.
+   * В кэше лежит только разобранный результат (дата или сумма), не тело
+   * ответа: в get_my_proxy есть логины и пароли прокси.
+   */
+  async function fetchMobileProxyParsed<T>(
+    url: string,
+    key: string,
+    parse: (body: unknown) => T,
+  ): Promise<T> {
+    const nowMs = now().getTime();
+    const digest = createHash("sha256").update(key, "utf8").digest("hex");
+    const cacheKey = `${url}\u0000${digest}`;
+    const cached = mobileProxyResponses.get(cacheKey);
+    if (cached && nowMs - cached.at < MOBILEPROXY_REQUEST_INTERVAL_MS) {
+      if (cached.ok) return cached.value as T;
+      throw cached.error;
+    }
+    for (const [entryKey, entry] of mobileProxyResponses) {
+      if (nowMs - entry.at >= MOBILEPROXY_REQUEST_INTERVAL_MS) {
+        mobileProxyResponses.delete(entryKey);
+      }
+    }
+    try {
+      const body = await fetchJson(
+        fetchImpl,
+        url,
+        { accept: "application/json", authorization: `Bearer ${key}` },
+        timeoutMs,
+      );
+      const value = parse(body);
+      mobileProxyResponses.set(cacheKey, { at: nowMs, ok: true, value });
+      return value;
+    } catch (error) {
+      mobileProxyResponses.set(cacheKey, { at: nowMs, ok: false, error });
+      throw error;
+    }
+  }
+
   async function fetchConnectionBalance(
     service: ServiceId,
     key: string,
+    resourceKind: Resource["kind"],
   ): Promise<ParsedConnectionBalance> {
     switch (service) {
       case "openrouter":
@@ -462,6 +520,24 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           amount: parsed.amountGb,
           currency: null,
           unit: "GB",
+        };
+      }
+      case "mobileproxy": {
+        const parsedBalance = await fetchMobileProxyParsed(
+          balanceUrlFor("mobileproxy"),
+          key,
+          parseMobileProxyBalance,
+        );
+        let paidUntil: string | null | undefined;
+        if (resourceKind === "subscription") {
+          const expiryUrl = expiryUrlFor("mobileproxy");
+          if (expiryUrl === null) throw new Error("MobileProxy: нет адреса срока");
+          paidUntil = await fetchMobileProxyParsed(expiryUrl, key, parseMobileProxyExpiry);
+        }
+        return {
+          amount: parsedBalance.amount,
+          currency: null,
+          ...(paidUntil === undefined ? {} : { paidUntil }),
         };
       }
       default: {
@@ -587,7 +663,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       fail("resource_invalid", "ресурс не найден");
       return;
     }
-    if (before.kind !== "balance") {
+    if (!connectionServiceSupportsKind(service, before.kind)) {
       fail("resource_invalid", "ресурс больше не является балансом");
       return;
     }
@@ -603,7 +679,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
 
     let parsed: ParsedConnectionBalance;
     try {
-      parsed = await fetchConnectionBalance(service, key);
+      parsed = await fetchConnectionBalance(service, key, before.kind);
     } catch (error) {
       fail(failureReason(error), errorReason(error, key));
       return;
@@ -636,7 +712,7 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
           });
           return reason;
         }
-        if (current.kind !== "balance") {
+        if (!connectionServiceSupportsKind(service, current.kind)) {
           const reason = "ресурс больше не является балансом";
           recordConnectionPoll(db, service, {
             polledAt,
@@ -664,21 +740,46 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
             : currencyChanged || unitChanged
               ? null
               : current.balance?.dailySpend ?? null;
-        const next = withBalanceDue(
-          {
-            ...current,
-            ...(isGigabytes
+        // У подписки баланс пишем, только если валюта ресурса известна:
+        // в ответе mobileproxy валюты нет, а сумма без валюты смысл меняет.
+        const balanceAllowed =
+          current.kind === "balance" ||
+          (current.currency !== null && current.currency !== undefined);
+        const currencyChange =
+          current.kind === "balance"
+            ? isGigabytes
               ? { currency: null }
               : parsedCurrency !== null
                 ? { currency: parsedCurrency }
-                : {}),
-            balance: {
-              amount: parsed.amount,
-              dailySpend: isGigabytes ? null : dailySpend,
-              recordedAt: polledAt,
-              source: service,
-              ...(isGigabytes ? { unit: "GB" as const } : {}),
-            },
+                : {}
+            : {};
+        const paidUntilChange =
+          parsed.paidUntil !== undefined && parsed.paidUntil !== null
+            ? {
+                paidUntil: parsed.paidUntil,
+                ...(current.paymentDay !== null &&
+                current.paymentDay !== undefined &&
+                !fitsPaymentDay(parsed.paidUntil, current.paymentDay)
+                  ? { paymentDay: null }
+                  : {}),
+              }
+            : {};
+        const next = withBalanceDue(
+          {
+            ...current,
+            ...currencyChange,
+            ...(balanceAllowed
+              ? {
+                  balance: {
+                    amount: parsed.amount,
+                    dailySpend: isGigabytes ? null : dailySpend,
+                    recordedAt: polledAt,
+                    source: service,
+                    ...(isGigabytes ? { unit: "GB" as const } : {}),
+                  },
+                }
+              : {}),
+            ...paidUntilChange,
           },
           nowDate,
         );

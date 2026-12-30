@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { loadRangeSchema } from "../contract/index.js";
+import { connectionServiceSupportsKind, loadRangeSchema } from "../contract/index.js";
 import { isoDate } from "../contract/schema.js";
 import { dictionaries, type Locale } from "../i18n/index.js";
 import { requireSession, spaceDbOf } from "./auth.js";
@@ -507,7 +507,11 @@ export const apiPlugin: FastifyPluginAsync = async (api) => {
       const db = spaceDbOf(request);
       const resource = getResource(db, resourceId);
       if (!resource) return reply.code(404).send({ error: "not_found" });
-      if (resource.kind !== "balance") return reply.code(400).send({ error: "not_balance" });
+      if (!connectionServiceSupportsKind(service, resource.kind)) {
+        return reply
+          .code(400)
+          .send({ error: resource.kind === "subscription" ? "not_supported" : "not_balance" });
+      }
       const saved = saveConnection(db, {
         secretsKey,
         spaceId,

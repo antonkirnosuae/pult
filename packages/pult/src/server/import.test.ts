@@ -1,14 +1,17 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { saveConnection } from "./connections.repo.js";
 import { openDb } from "./db.js";
 import { runImport } from "./import.js";
 import { listProjects } from "./projects.repo.js";
 import { getResource, listResources, upsertResource } from "./resources.repo.js";
-import { resourceSchema } from "../contract/index.js";
+import { parseMasterKey } from "./sealed-box.js";
+import { connectionServiceEnabled, resourceSchema, type ConnectionService } from "../contract/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(here, "../..");
@@ -416,4 +419,66 @@ describe("server/import", () => {
     expect(listResources(afterBad)).toHaveLength(2);
     afterBad.close();
   });
+  it("импорт не затирает срок подписки, пока подключён mobileproxy", () => {
+    const db = openDb(":memory:");
+    const master = parseMasterKey(randomBytes(32).toString("base64"));
+    if (!master) throw new Error("не удалось разобрать главный ключ");
+    upsertResource(
+      db,
+      resourceSchema.parse({
+        id: "sub-1",
+        kind: "subscription",
+        name: "MobileProxy",
+        price: 100,
+        currency: "RUB",
+        period: "month",
+        paidUntil: "2026-12-15",
+        payment: "manual",
+        ownership: "own",
+      }),
+    );
+    saveConnection(db, {
+      secretsKey: master,
+      spaceId: "space-1",
+      service: "mobileproxy" as ConnectionService,
+      resourceId: "sub-1",
+      key: "test-key",
+      now: new Date("2026-12-26T12:00:00.000Z"),
+    });
+    const previous = connectionServiceEnabled.mobileproxy;
+    connectionServiceEnabled.mobileproxy = true;
+    try {
+      const summary = runImport(
+        db,
+        {
+          resources: [
+            {
+              kind: "subscription",
+              name: "MobileProxy",
+              note: "импорт",
+              paidUntil: "2027-05-01",
+            },
+          ],
+        },
+        new Date("2026-12-26T12:00:00.000Z"),
+      );
+      expect(summary.resourcesUpdated).toBe(1);
+      expect(summary.warnings.some((warning) => warning.includes("paidUntil"))).toBe(true);
+      const after = getResource(db, "sub-1")!;
+      expect(after.paidUntil).toBe("2026-12-15");
+      expect(after.note).toBe("импорт");
+
+      const cleared = runImport(
+        db,
+        { resources: [{ kind: "subscription", name: "MobileProxy", paidUntil: null }] },
+        new Date("2026-12-26T12:00:00.000Z"),
+      );
+      expect(cleared.warnings.some((warning) => warning.includes("paidUntil"))).toBe(true);
+      expect(getResource(db, "sub-1")?.paidUntil).toBe("2026-12-15");
+    } finally {
+      connectionServiceEnabled.mobileproxy = previous;
+      db.close();
+    }
+  });
+
 });

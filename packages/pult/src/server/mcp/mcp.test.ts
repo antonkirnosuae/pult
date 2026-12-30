@@ -8,7 +8,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FastifyInstance } from "fastify";
 import {
+  connectionServiceEnabled,
   resourceSchema,
+  type ConnectionService,
   type Resource,
 } from "../../contract/index.js";
 import { buildApp, type PultConfig } from "../app.js";
@@ -1133,4 +1135,52 @@ describe("server/mcp: клиент, инструменты и ключи", () =>
     expect(JSON.parse(summary.content[0]!.text!).counts.red).toBe(0);
     expect(listIncidents(world.ownerDb)).toEqual([]);
   });
+  it("pult_save_resource: у подписки с подключённым mobileproxy ручная правка срока отклоняется", async () => {
+    const world = setupWorld();
+    upsertResource(
+      world.ownerDb,
+      serverResource("sub-mp", "MobileProxy", {
+        kind: "subscription",
+        currency: "RUB",
+        paidUntil: "2026-12-15",
+      }),
+    );
+    const master = parseMasterKey(randomBytes(32).toString("base64"));
+    if (!master) throw new Error("не удалось разобрать главный ключ");
+    saveConnection(world.ownerDb, {
+      secretsKey: master,
+      spaceId: world.owner.spaceId,
+      service: "mobileproxy" as ConnectionService,
+      resourceId: "sub-mp",
+      key: `test-${randomBytes(16).toString("hex")}`,
+      now: NOW,
+    });
+    const previous = connectionServiceEnabled.mobileproxy;
+    connectionServiceEnabled.mobileproxy = true;
+    try {
+      const app = await makeApp(world);
+      const token = await createKeyToken(app, "cookie-owner", "write");
+      const response = await callTool(app, token, "pult_save_resource", {
+        id: "sub-mp",
+        note: "правка через MCP",
+        paidUntil: "2027-05-01",
+      });
+      expect(response.isError).toBe(true);
+      expect(toolText(response)).toContain("paidUntil");
+      const after = getResource(world.ownerDb, "sub-mp");
+      expect(after?.paidUntil).toBe("2026-12-15");
+      expect(after?.note ?? null).toBeNull();
+
+      const noteOnly = await callTool(app, token, "pult_save_resource", {
+        id: "sub-mp",
+        note: "правка через MCP",
+        paidUntil: "2026-12-15",
+      });
+      expect(noteOnly.isError).toBeFalsy();
+      expect(getResource(world.ownerDb, "sub-mp")?.note).toBe("правка через MCP");
+    } finally {
+      connectionServiceEnabled.mobileproxy = previous;
+    }
+  });
+
 });

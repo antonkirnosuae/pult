@@ -36,6 +36,11 @@ export {
   type ParsedDataImpulseTraffic,
 } from "./dataimpulse.js";
 export {
+  parseMobileProxyBalance,
+  parseMobileProxyExpiry,
+  type ParsedMobileProxyBalance,
+} from "./mobileproxy.js";
+export {
   LIMITS_POLL_INTERVAL_MS,
   createLimitsPoller,
   type LimitsPollResult,

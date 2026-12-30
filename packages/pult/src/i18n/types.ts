@@ -424,6 +424,7 @@ export type ResourcesMessages = {
     payment: string;
     paymentOptions: { manual: string; auto: string };
     paidUntil: string;
+    paidUntilLocked: string;
     prevMonth: string;
     nextMonth: string;
     balanceNote: string;
@@ -503,7 +504,8 @@ export type ResourcesMessages = {
       | "fal"
       | "proxyapi"
       | "twocaptcha"
-      | "dataimpulse",
+      | "dataimpulse"
+      | "mobileproxy",
       string
     >;
     key: string;
@@ -525,6 +527,8 @@ export type ResourcesMessages = {
     resourceTaken: string;
     serviceTakenByOther: string;
     notBalance: string;
+    notSupported: string;
+    noServices: string;
     notFound: string;
     balanceLocked: string;
     balanceAndSpendLocked: string;
@@ -542,7 +546,8 @@ export type ResourcesMessages = {
       | "fal"
       | "proxyapi"
       | "twocaptcha"
-      | "dataimpulse",
+      | "dataimpulse"
+      | "mobileproxy",
       { where: string; link: string; access: string }
     >;
     reasons: Record<

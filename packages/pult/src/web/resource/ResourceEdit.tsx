@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  connectionServiceSupportsKind,
   isAiSubscription,
   moscowDateParts,
   resourceOwnershipSchema,
@@ -484,6 +485,10 @@ export function ResourceEditContent({
   const balanceConnected = connectedService !== null;
   const balanceSpendLocked =
     connectedService === "timeweb" || connectedService === "dataimpulse";
+  const paidUntilLocked =
+    draft?.kind === "subscription" &&
+    connectedService !== null &&
+    connectionServiceSupportsKind(connectedService, "subscription");
   // При подключении/отключении сервиса поля остатка и расхода берут актуальные
   // значения ресурса; базу сравнения тоже сдвигаем, чтобы набранное, но не
   // сохранённое ручное число не ушло как ручной остаток, а после отключения
@@ -922,11 +927,21 @@ export function ResourceEditContent({
           </div>
           <FieldError message={fieldErrors.paidUntil} />
           <div className="calt">
-            <button type="button" aria-label={editMessages.prevMonth} onClick={() => moveMonth(-1)}>
+            <button
+              type="button"
+              aria-label={editMessages.prevMonth}
+              disabled={paidUntilLocked}
+              onClick={() => moveMonth(-1)}
+            >
               <Icon name="chevron-left" />
             </button>
             <span>{monthLabel(monthView.year, monthView.month, messages)}</span>
-            <button type="button" aria-label={editMessages.nextMonth} onClick={() => moveMonth(1)}>
+            <button
+              type="button"
+              aria-label={editMessages.nextMonth}
+              disabled={paidUntilLocked}
+              onClick={() => moveMonth(1)}
+            >
               <Icon name="chevron-right" />
             </button>
           </div>
@@ -946,6 +961,7 @@ export function ResourceEditContent({
                   className={isToday ? "today" : undefined}
                   aria-pressed={selected}
                   aria-label={selected ? messages.dates.dayClear(label) : label}
+                  disabled={paidUntilLocked}
                   onClick={() =>
                     update({ paidUntil: selected ? null : cell.iso })
                   }
@@ -955,6 +971,9 @@ export function ResourceEditContent({
               );
             })}
           </div>
+          {paidUntilLocked ? (
+            <p className="note">{editMessages.paidUntilLocked}</p>
+          ) : null}
         </div>
       ) : (
         <p className="note">{editMessages.balanceNote}</p>
@@ -1186,9 +1205,13 @@ export function ResourceEditContent({
         </p>
       ) : null}
 
-      {!isCreate && resource && resource.kind === "balance" && draft.kind === "balance" ? (
+      {!isCreate &&
+      resource &&
+      (resource.kind === "balance" || resource.kind === "subscription") &&
+      draft.kind === resource.kind ? (
         <ServiceConnectionSection
           resourceId={resource.id}
+          resourceKind={resource.kind}
           controller={controller}
           now={state?.now}
           onConnectionChange={handleConnectionChange}

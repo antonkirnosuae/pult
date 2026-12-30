@@ -6,8 +6,11 @@ import {
   connectionPollReasonSchema,
   connectionServiceEnabled,
   connectionServiceSchema,
+  connectionServiceSupportsKind,
+  enabledConnectionServicesForKind,
   type ConnectionPollReason,
   type ConnectionService,
+  type ResourceKind,
 } from "../../contract/index";
 import type { Messages, ResourcesMessages } from "../../i18n/index";
 import { useLocale, useT } from "../i18n";
@@ -43,6 +46,7 @@ const SERVICE_KEYS_URL: Record<ConnectionService, string> = {
   proxyapi: "https://console.proxyapi.ru/",
   twocaptcha: "https://2captcha.com/setting",
   dataimpulse: "https://dataimpulse.com/",
+  mobileproxy: "https://mobileproxy.space/",
 };
 
 function isService(value: unknown): value is ConnectionService {
@@ -138,6 +142,7 @@ function saveErrorMessage(
   if (status === 409 && detail === "resource_taken") return messages.connections.resourceTaken;
   if (status === 409 && detail === "service_taken") return messages.connections.serviceTakenByOther;
   if (status === 400 && detail === "not_balance") return messages.connections.notBalance;
+  if (status === 400 && detail === "not_supported") return messages.connections.notSupported;
   if (status === 404) return messages.connections.notFound;
   if (status === 400) return messages.connections.keyInvalid;
   return messages.connections.saveFailed;
@@ -145,11 +150,13 @@ function saveErrorMessage(
 
 export function ServiceConnectionSection({
   resourceId,
+  resourceKind = "balance",
   controller,
   now,
   onConnectionChange,
 }: {
   resourceId: string;
+  resourceKind?: ResourceKind;
   controller: PultStateController;
   now: string | undefined;
   onConnectionChange: (service: ConnectionService | null, refresh?: boolean) => void;
@@ -162,7 +169,15 @@ export function ServiceConnectionSection({
   const [available, setAvailable] = useState(true);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
-  const [selectedService, setSelectedService] = useState<ConnectionService>("openrouter");
+  const allowedServices = enabledConnectionServicesForKind(
+    resourceKind === "subscription" ? "subscription" : "balance",
+  );
+  const [selectedService, setSelectedService] = useState<ConnectionService>(
+    () => allowedServices[0] ?? "openrouter",
+  );
+  const effectiveService = allowedServices.includes(selectedService)
+    ? selectedService
+    : allowedServices[0] ?? selectedService;
   const [keyValue, setKeyValue] = useState("");
   const [loginValue, setLoginValue] = useState("");
   const [passwordValue, setPasswordValue] = useState("");
@@ -176,9 +191,9 @@ export function ServiceConnectionSection({
   const takenByOther =
     connection === null
       ? connections.find((item) => {
-          if (item.service !== selectedService || item.resourceId === resourceId) return false;
+          if (item.service !== effectiveService || item.resourceId === resourceId) return false;
           const other = resources.find((candidate) => candidate.id === item.resourceId);
-          return other?.kind === "balance";
+          return Boolean(other && connectionServiceSupportsKind(effectiveService, other.kind));
         }) ?? null
       : null;
 
@@ -231,7 +246,7 @@ export function ServiceConnectionSection({
       setError(null);
       return;
     }
-    const needsCredentials = selectedService === "dataimpulse";
+    const needsCredentials = effectiveService === "dataimpulse";
     const key = keyValue.trim();
     const login = loginValue.trim();
     const password = passwordValue.trim();
@@ -245,7 +260,7 @@ export function ServiceConnectionSection({
     setNotice(null);
     try {
       const response = await controller.request(
-        `/api/connections/${encodeURIComponent(selectedService)}`,
+        `/api/connections/${encodeURIComponent(effectiveService)}`,
         {
           method: "PUT",
           credentials: "same-origin",
@@ -351,8 +366,8 @@ export function ServiceConnectionSection({
     );
   }
 
-  const serviceIds = enabledServices();
-  const serviceInfo = text.services[selectedService];
+  const serviceIds = allowedServices;
+  const serviceInfo = text.services[effectiveService];
   const reason: ConnectionPollReason = connection ? effectiveReason(connection) : "ok";
   const when = connection?.polledAt
     ? shortDateTimeLabel(connection.polledAt, now ?? new Date().toISOString(), locale)
@@ -372,8 +387,8 @@ export function ServiceConnectionSection({
         <select
           name="connectionService"
           aria-label={text.service}
-          value={selectedService}
-          disabled={connection !== null || !available}
+          value={effectiveService}
+          disabled={connection !== null || !available || serviceIds.length === 0}
           onChange={(event) => setSelectedService(event.target.value as ConnectionService)}
         >
           {serviceIds.map((service) => (
@@ -384,6 +399,7 @@ export function ServiceConnectionSection({
         </select>
       </label>
       {connection ? <p className="note">{text.serviceLocked}</p> : null}
+      {serviceIds.length === 0 ? <p className="note">{text.noServices}</p> : null}
 
       {takenByOther ? (
         <p className="note err" role="alert">
@@ -409,7 +425,7 @@ export function ServiceConnectionSection({
       <p className="note">{serviceInfo.where}</p>
       <p className="note">
         <a
-          href={SERVICE_KEYS_URL[selectedService]}
+          href={SERVICE_KEYS_URL[effectiveService]}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -418,7 +434,7 @@ export function ServiceConnectionSection({
       </p>
       <p className="note">{serviceInfo.access}</p>
 
-      {selectedService === "dataimpulse" ? (
+      {effectiveService === "dataimpulse" ? (
         <>
           <p className="note">{text.credentialsHint}</p>
           <label>
@@ -489,7 +505,9 @@ export function ServiceConnectionSection({
         <button
           className="pill main"
           type="button"
-          disabled={!available || busy !== null || takenByOther !== null}
+          disabled={
+            !available || busy !== null || takenByOther !== null || serviceIds.length === 0
+          }
           aria-busy={busy === "save"}
           onClick={() => void onSaveKey()}
         >

@@ -6,6 +6,7 @@ import { projectSchema, resourceSchema } from "../contract/schema.js";
 import { defaultConfig } from "./config.js";
 import { openDb, withTransaction, type PultDb } from "./db.js";
 import { slugify } from "./ids.js";
+import { connectionServiceForResource } from "./connections.repo.js";
 import { inheritBalanceUnit } from "./writes.js";
 import {
   parseResourceInput,
@@ -101,6 +102,20 @@ export function runImport(db: PultDb, rawData: unknown, now: Date = new Date()):
             changes.balance as Resource["balance"],
             existingByKey.balance,
             changes.currency,
+          );
+        }
+        const connectedService =
+          existingByKey.kind === "subscription"
+            ? connectionServiceForResource(db, existingByKey.id)
+            : null;
+        if (
+          connectedService !== null &&
+          changes.paidUntil !== undefined &&
+          changes.paidUntil !== existingByKey.paidUntil
+        ) {
+          delete changes.paidUntil;
+          summary.warnings.push(
+            `Ресурс «${existingByKey.name}» (${existingByKey.kind}): дата paidUntil обновляется по API — ручная правка не применена`,
           );
         }
         const nextPaidUntil = changes.paidUntil;
