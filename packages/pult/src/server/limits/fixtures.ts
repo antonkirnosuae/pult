@@ -176,6 +176,16 @@ export const RECORDED_ANYMODEL = {
   email: "anymodel-secret-marker",
 };
 
+// UpCloud: GET /1.3/account (выдуманные центы и лишние поля-маркеры).
+export const RECORDED_UPCLOUD = {
+  account: {
+    credits: 1234.5,
+    username: "upcloud-account-marker",
+    limits: "upcloud-limit-marker",
+  },
+  marker: "upcloud-extra-marker",
+};
+
 // Apify: GET /v2/users/me/limits (выдуманный период и лишние поля-маркеры).
 export const RECORDED_APIFY_LIMITS = {
   data: {

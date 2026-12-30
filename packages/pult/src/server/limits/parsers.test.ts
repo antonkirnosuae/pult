@@ -23,6 +23,11 @@ import {
   parseDataImpulseStats,
 } from "./dataimpulse.js";
 import {
+  parseUpCloudAccount,
+  parseUpCloudCredentials,
+  upCloudAuthorization,
+} from "./upcloud.js";
+import {
   RECORDED_APIFY_LIMITS,
   RECORDED_DATAIMPULSE,
   RECORDED_DEEPGRAM_BALANCES,
@@ -36,6 +41,7 @@ import {
   RECORDED_TEAMCLAUDE,
   RECORDED_TIMEWEB,
   RECORDED_TWOCAPTCHA,
+  RECORDED_UPCLOUD,
 } from "./fixtures.js";
 
 describe("server/limits: записанные ответы", () => {
@@ -472,5 +478,43 @@ describe("server/limits: записанные ответы", () => {
     ]) {
       expect(parseDataImpulseCredentials(bad), bad).toBeNull();
     }
+  });
+
+  it("UpCloud: credits в центах доллара делятся на 100, строгий разбор и Basic без обрезки логина", () => {
+    expect(parseUpCloudAccount(RECORDED_UPCLOUD)).toEqual({ amount: 12.345, currency: "USD" });
+    expect(parseUpCloudAccount({ account: { credits: 0 } })).toEqual({ amount: 0, currency: "USD" });
+    for (const bad of [
+      {},
+      { account: null },
+      { account: [] },
+      { account: {} },
+      { account: { credits: "1234.5" } },
+      { account: { credits: null } },
+      { account: { credits: true } },
+      { account: { credits: -1 } },
+      { account: { credits: Number.NaN } },
+      { account: { credits: Number.POSITIVE_INFINITY } },
+      [{ account: { credits: 100 } }],
+    ]) {
+      expect(() => parseUpCloudAccount(bad)).toThrow(/UpCloud/);
+    }
+    const credentials = { login: "sub-user__team", password: "test-upcloud-pass" };
+    expect(parseUpCloudCredentials(JSON.stringify(credentials))).toEqual(credentials);
+    for (const bad of [
+      "not-json",
+      "null",
+      "[]",
+      "{}",
+      JSON.stringify({ login: "", password: "x" }),
+      JSON.stringify({ login: "sub:user", password: "x" }),
+      JSON.stringify({ login: "sub", password: "" }),
+      JSON.stringify({ login: "sub" }),
+      JSON.stringify({ login: 1, password: "x" }),
+    ]) {
+      expect(parseUpCloudCredentials(bad), bad).toBeNull();
+    }
+    expect(upCloudAuthorization(credentials)).toBe(
+      `Basic ${Buffer.from("sub-user__team:test-upcloud-pass").toString("base64")}`,
+    );
   });
 });

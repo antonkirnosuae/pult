@@ -1356,6 +1356,101 @@ describe("подключение сервиса к балансу", () => {
     expect(JSON.stringify(localStorage)).not.toContain(credentials.password);
   });
 
+  it("UpCloud: только USD-баланс, поля логина и пароля, подсказка про субаккаунт и секреты очищаются (ru/en)", async () => {
+    expect(connectionServiceEnabled.upcloud).toBe(false);
+    await withServiceEnabled("upcloud", async () => {
+      const state = balanceState({ currency: "USD", balance: null });
+      const credentials = {
+        login: "sub-user__team",
+        password: "test-upcloud-password",
+      };
+      const calls: Array<{ method: string; url: string; body: unknown }> = [];
+      const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections" && method === "GET") {
+          return response(200, { available: true, connections: [] });
+        }
+        if (input === "/api/connections/upcloud" && method === "PUT") {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          calls.push({ method, url: input, body });
+          return response(
+            200,
+            connection("upcloud", {
+              updatedAt: state.now,
+              polledAt: state.now,
+              pollResult: "ok",
+              pollReason: "ok",
+            }),
+          );
+        }
+        return response(404, { error: "not_found" });
+      });
+      const { controller } = setup(state, fetchImpl);
+
+      expect(await screen.findByRole("combobox", { name: "Сервис" })).toBeTruthy();
+      fireEvent.change(screen.getByRole("combobox", { name: "Сервис" }), {
+        target: { value: "upcloud" },
+      });
+      expect(
+        screen.getByRole("link", { name: "Открыть консоль UpCloud" }).getAttribute("href"),
+      ).toBe("https://hub.upcloud.com/");
+      expect(screen.queryByLabelText("Ключ сервиса")).toBeNull();
+      expect(
+        screen.getAllByText(/отдельный субаккаунт с включённым API и без прав на серверы и панель/).length,
+      ).toBeGreaterThan(0);
+      const login = screen.getByLabelText("Логин UpCloud") as HTMLInputElement;
+      const password = screen.getByLabelText("Пароль UpCloud") as HTMLInputElement;
+      expect(password.type).toBe("password");
+
+      fireEvent.change(login, { target: { value: "   " } });
+      fireEvent.change(password, { target: { value: credentials.password } });
+      fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toContain(
+          "Введите логин и пароль UpCloud",
+        );
+      });
+      expect(calls).toHaveLength(0);
+
+      fireEvent.change(login, { target: { value: credentials.login } });
+      fireEvent.click(screen.getByRole("button", { name: "Подключить" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toEqual({
+        method: "PUT",
+        url: "/api/connections/upcloud",
+        body: { resourceId: "bal-1", ...credentials },
+      });
+      await waitFor(() => expect(login.value).toBe(""));
+      expect(password.value).toBe("");
+      expect(document.body.innerHTML).not.toContain(credentials.password);
+      expect(JSON.stringify(controller.getSnapshot())).not.toContain(credentials.password);
+      expect(JSON.stringify(localStorage)).not.toContain(credentials.password);
+
+      cleanup();
+      setup(balanceState({ currency: "USD", balance: null }), fetchImpl, "en");
+      expect(await screen.findByRole("combobox", { name: "Service" })).toBeTruthy();
+      fireEvent.change(screen.getByRole("combobox", { name: "Service" }), {
+        target: { value: "upcloud" },
+      });
+      expect(
+        screen.getAllByText(
+          /separate subaccount with API enabled and no access to servers or the panel/,
+        ).length,
+      ).toBeGreaterThan(0);
+      expect(screen.getByLabelText("UpCloud login")).toBeTruthy();
+
+      cleanup();
+      setup(balanceState({ currency: "RUB", balance: null }), fetchImpl, "ru");
+      expect(await screen.findByRole("combobox", { name: "Сервис" })).toBeTruthy();
+      expect(
+        Array.from(
+          (screen.getByRole("combobox", { name: "Сервис" }) as HTMLSelectElement).options,
+        ).map((option) => option.value),
+      ).not.toContain("upcloud");
+    });
+  });
+
   it("валюта заблокирована только у вида «баланс»; у подключённого баланса до первого опроса валюта не требуется", async () => {
     const state = balanceState({ price: 100, currency: null, balance: null });
     const connected = connection("openrouter", {

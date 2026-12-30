@@ -779,6 +779,68 @@ describe("server/connections: хранилище ключей сервисов",
     });
   });
 
+  it("UpCloud: логин и пароль шифруются и наружу не отдаются, только USD-баланс, двоеточие и key отклоняются", async () => {
+    expect(connectionServiceEnabled.upcloud).toBe(false);
+    await withServiceEnabled("upcloud", async () => {
+      const t = await setup();
+      upsertResource(
+        t.ownerDb,
+        resourceSchema.parse({ ...balance("usd-balance"), currency: "USD" }),
+      );
+      upsertResource(
+        t.ownerDb,
+        resourceSchema.parse({ ...balance("rub-balance"), currency: "RUB" }),
+      );
+      const login = `sub-${randomBytes(8).toString("hex")}__team`;
+      const password = `pass-${randomBytes(8).toString("hex")}`;
+      const put = (body: Record<string, unknown>, resourceId = "usd-balance") =>
+        t.call(OWNER, "PUT", "/api/connections/upcloud", { resourceId, ...body });
+
+      const notUsd = await put({ login, password }, "rub-balance");
+      expect(notUsd.statusCode).toBe(400);
+      expect(notUsd.json()).toEqual({ error: "not_usd" });
+      expect(notUsd.body).not.toContain(login);
+      expect(notUsd.body).not.toContain(password);
+      expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
+
+      const saved = await put({ login, password });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.body).not.toContain(login);
+      expect(saved.body).not.toContain(password);
+      expect(saved.json()).toEqual({
+        service: "upcloud",
+        resourceId: "usd-balance",
+        updatedAt: NOW.toISOString(),
+        polledAt: null,
+        pollResult: null,
+        pollReason: null,
+      });
+      expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "upcloud")).toBe(
+        JSON.stringify({ login, password }),
+      );
+      expect((await t.call(OWNER, "GET", "/api/state")).body).not.toContain(password);
+      expect((await t.call(OWNER, "GET", "/api/connections")).body).not.toContain(password);
+      const bytes = filesContent(t.dir);
+      for (const secret of [
+        login,
+        password,
+        Buffer.from(password).toString("base64"),
+        Buffer.from(password).toString("hex"),
+      ]) {
+        expect(bytes.includes(secret), secret).toBe(false);
+      }
+      expect(t.log()).not.toContain(password);
+
+      const keyOnly = await put({ key: randomKey() });
+      expect(keyOnly.statusCode).toBe(400);
+      const colonLogin = await put({ login: "sub:user", password });
+      expect(colonLogin.statusCode).toBe(400);
+      expect(colonLogin.body).not.toContain(password);
+      const badPassword = await put({ login, password: "bad pass" });
+      expect(badPassword.statusCode).toBe(400);
+    });
+  });
+
   it("у подключённого Timeweb ручной расход не принимается PATCH-ем: остаток и расход из API остаются", async () => {
     const t = await setup();
     const recordedAt = "2026-11-18T09:00:00.000Z";

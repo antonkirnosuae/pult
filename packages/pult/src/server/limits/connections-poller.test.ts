@@ -34,6 +34,7 @@ import {
   RECORDED_OPENROUTER,
   RECORDED_PROXYAPI,
   RECORDED_TWOCAPTCHA,
+  RECORDED_UPCLOUD,
 } from "./fixtures.js";
 import { MAX_DEEPGRAM_PROJECTS } from "./deepgram.js";
 import { MAX_LIMITS_RESPONSE_BYTES, createLimitsPoller } from "./poller.js";
@@ -2790,5 +2791,197 @@ describe("server/limits: apify в подписке", () => {
         expect(log, `${item.name}: ${marker}`).not.toContain(marker);
       }
     }
+  });
+
+  it("UpCloud включён флагом: только GET /1.3/account с Basic, credits/100 в USD, прогноз срока, логин с __ не обрезается", async () => {
+    expect(connectionServiceEnabled.upcloud).toBe(false);
+    await withServiceEnabled("upcloud", async () => {
+      const world = makeWorld();
+      const previous = {
+        amount: 50,
+        dailySpend: 1,
+        recordedAt: "2026-11-17T07:00:00.000Z",
+        source: "manual" as const,
+      };
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-uc", "UpCloud", { currency: "USD", balance: previous }),
+      );
+      const login = "sub-user__team";
+      const password = randomKey();
+      connect(
+        world,
+        world.ownerDb,
+        world.ownerSpaceId,
+        "upcloud",
+        "owner-uc",
+        JSON.stringify({ login, password }),
+      );
+      const seen: Array<{
+        url: string;
+        method: string | undefined;
+        authorization: string | null;
+        redirect: RequestRedirect | undefined;
+      }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        seen.push({
+          url,
+          method: init?.method,
+          authorization: new Headers(init?.headers).get("authorization"),
+          redirect: init?.redirect,
+        });
+        if (url === "https://api.upcloud.com/1.3/account") return jsonResponse(RECORDED_UPCLOUD);
+        throw new Error(`неожиданный запрос ${url}`);
+      });
+      const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+        env: {},
+      });
+      await poller.pollOnce();
+
+      expect(seen).toEqual([
+        {
+          url: "https://api.upcloud.com/1.3/account",
+          method: "GET",
+          authorization: `Basic ${Buffer.from(`${login}:${password}`).toString("base64")}`,
+          redirect: "error",
+        },
+      ]);
+      expect(seen[0]!.url).not.toContain(login);
+      expect(seen[0]!.url).not.toContain(password);
+      const resource = getResource(world.ownerDb, "owner-uc");
+      expect(resource?.currency).toBe("USD");
+      expect(resource?.balance).toEqual({
+        amount: 12.345,
+        dailySpend: 1,
+        recordedAt: NOW.toISOString(),
+        source: "upcloud",
+      });
+      expect(resource?.paidUntil).toBe("2026-11-30");
+      expect(connectionOf(world, world.ownerDb, "upcloud")).toMatchObject({
+        polledAt: NOW.toISOString(),
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      const dbBytes = worldFilesContent(world);
+      const serialized = JSON.stringify({
+        resource,
+        connection: connectionOf(world, world.ownerDb, "upcloud"),
+      });
+      const log = logText(warn);
+      for (const marker of [
+        login,
+        password,
+        "upcloud-account-marker",
+        "upcloud-limit-marker",
+        "upcloud-extra-marker",
+      ]) {
+        expect(dbBytes.includes(marker), marker).toBe(false);
+        expect(serialized, marker).not.toContain(marker);
+        expect(log, marker).not.toContain(marker);
+      }
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  it("UpCloud: битый ответ и битые сохранённые данные прежние данные не меняют, тело и учётные данные не сохраняются и не пишутся в журнал", async () => {
+    await withServiceEnabled("upcloud", async () => {
+      const cases: Array<{ name: string; body: unknown }> = [
+        {
+          name: "credits строкой",
+          body: { account: { credits: "1234.5", marker: "upcloud-extra-marker" } },
+        },
+        {
+          name: "credits отрицательный",
+          body: { account: { credits: -1, marker: "upcloud-extra-marker" } },
+        },
+        {
+          name: "credits отсутствует",
+          body: { account: { username: "upcloud-account-marker", marker: "upcloud-extra-marker" } },
+        },
+        {
+          name: "credits null",
+          body: { account: { credits: null, marker: "upcloud-extra-marker" } },
+        },
+        {
+          name: "нет account",
+          body: { username: "upcloud-account-marker", marker: "upcloud-extra-marker" },
+        },
+        {
+          name: "не объект",
+          body: [{ account: { credits: 1234.5 }, marker: "upcloud-extra-marker" }],
+        },
+      ];
+      for (const item of cases) {
+        const world = makeWorld();
+        const previous = {
+          amount: 42,
+          dailySpend: 3,
+          recordedAt: "2026-11-18T06:00:00.000Z",
+          source: "manual" as const,
+        };
+        upsertResource(
+          world.ownerDb,
+          balanceResource("owner-uc", "UpCloud", { currency: "USD", balance: previous }),
+        );
+        const login = "sub-user__team";
+        const password = randomKey();
+        connect(
+          world,
+          world.ownerDb,
+          world.ownerSpaceId,
+          "upcloud",
+          "owner-uc",
+          JSON.stringify({ login, password }),
+        );
+        const fetchMock = vi.fn(async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url === "https://api.upcloud.com/1.3/account") return jsonResponse(item.body);
+          throw new Error(`неожиданный запрос ${url}`);
+        });
+        const { poller, warn } = createPoller(world, fetchMock as unknown as typeof fetch, {
+          env: {},
+        });
+        await poller.pollOnce();
+
+        const resource = getResource(world.ownerDb, "owner-uc");
+        expect(resource?.balance, item.name).toEqual(previous);
+        expect(
+          connectionOf(world, world.ownerDb, "upcloud")?.pollReason,
+          item.name,
+        ).toBe("bad_response");
+        const dbBytes = worldFilesContent(world);
+        const serialized = JSON.stringify({
+          resource,
+          connection: connectionOf(world, world.ownerDb, "upcloud"),
+        });
+        const log = logText(warn);
+        for (const marker of [
+          login,
+          password,
+          "upcloud-account-marker",
+          "upcloud-extra-marker",
+          "upcloud-limit-marker",
+        ]) {
+          expect(dbBytes.includes(marker), `${item.name}: ${marker}`).toBe(false);
+          expect(serialized, `${item.name}: ${marker}`).not.toContain(marker);
+          expect(log, `${item.name}: ${marker}`).not.toContain(marker);
+        }
+      }
+
+      const world = makeWorld();
+      upsertResource(
+        world.ownerDb,
+        balanceResource("owner-uc", "UpCloud", { currency: "USD" }),
+      );
+      connect(world, world.ownerDb, world.ownerSpaceId, "upcloud", "owner-uc", "not-json");
+      const fetchMock = vi.fn(async () => jsonResponse(RECORDED_UPCLOUD));
+      const { poller } = createPoller(world, fetchMock as unknown as typeof fetch);
+      await poller.pollOnce();
+      expect(fetchMock).not.toHaveBeenCalled();
+      const failed = connectionOf(world, world.ownerDb, "upcloud");
+      expect(failed?.pollReason).toBe("key_error");
+      expect(failed?.pollResult).toContain("UpCloud");
+    });
   });
 });
