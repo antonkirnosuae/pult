@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ConnectionPollReason, ConnectionService } from "../../contract/index";
+import {
+  connectionServiceEnabled,
+  connectionServiceSchema,
+  type ConnectionPollReason,
+  type ConnectionService,
+} from "../../contract/index";
 import { I18nProvider } from "../i18n";
 import { PanelHost, PanelProvider, usePanels } from "../panels";
 import { PultStateController, type PultStateResponse } from "../state";
@@ -72,6 +77,19 @@ function connection(
     pollReason: null,
     ...overrides,
   };
+}
+
+async function withServiceDisabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = false;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
 }
 
 function setup(
@@ -218,26 +236,55 @@ describe("подключение сервиса к балансу", () => {
   });
 
   it("выключенный сервис не предлагается в карточке", async () => {
-    const state = balanceState();
-    const fetchImpl = vi.fn(async (input: string) => {
-      if (input === "/api/state") return response(200, state);
-      if (input === "/api/connections") {
-        return response(200, { available: true, connections: [] });
-      }
-      return response(404, { error: "not_found" });
+    await withServiceDisabled("deepgram", async () => {
+      const state = balanceState();
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, { available: true, connections: [] });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      const select = (await screen.findByRole("combobox", {
+        name: "Сервис",
+      })) as HTMLSelectElement;
+      const enabled = connectionServiceSchema.options.filter(
+        (service) => connectionServiceEnabled[service],
+      );
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(enabled);
+      expect(enabled).not.toContain("deepgram");
+      expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+        "Deepgram",
+      );
     });
-    setup(state, fetchImpl);
-    const select = (await screen.findByRole("combobox", {
-      name: "Сервис",
-    })) as HTMLSelectElement;
-    expect(Array.from(select.options).map((option) => option.value)).toEqual([
-      "openrouter",
-      "deepseek",
-      "timeweb",
-    ]);
-    expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
-      "Deepgram",
-    );
+  });
+
+  it("сохранённое подключение выключенного сервиса не отвергает весь список в вебе", async () => {
+    await withServiceDisabled("deepgram", async () => {
+      const state = balanceState();
+      const disabledConnection = connection("deepgram");
+      const enabledConnection = connection("openrouter", {
+        resourceId: "bal-other",
+        polledAt: state.now,
+        pollResult: "ok",
+        pollReason: "ok",
+      });
+      const fetchImpl = vi.fn(async (input: string) => {
+        if (input === "/api/state") return response(200, state);
+        if (input === "/api/connections") {
+          return response(200, {
+            available: true,
+            connections: [disabledConnection, enabledConnection],
+          });
+        }
+        return response(404, { error: "not_found" });
+      });
+      setup(state, fetchImpl);
+      expect(await screen.findByRole("button", { name: "Подключить" })).toBeTruthy();
+      expect(screen.queryByText("Не удалось загрузить подключение.")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Отключить" })).toBeNull();
+    });
   });
 
   it("при подключённом сервисе расход вводится и сохраняется, источник и время остатка не меняются", async () => {

@@ -3,7 +3,11 @@ import { parseTeamClaudeQuota, TEAMCLAUDE_WINDOWS } from "./teamclaude.js";
 import { parseTimewebFinances } from "./timeweb.js";
 import { parseOpenRouterCredits } from "./openrouter.js";
 import { parseDeepSeekBalance } from "./deepseek.js";
-import { parseDeepgramBalances, parseDeepgramProjects } from "./deepgram.js";
+import {
+  MAX_DEEPGRAM_PROJECTS,
+  parseDeepgramBalances,
+  parseDeepgramProjects,
+} from "./deepgram.js";
 import {
   RECORDED_DEEPGRAM_BALANCES,
   RECORDED_DEEPGRAM_PROJECTS,
@@ -172,14 +176,26 @@ describe("server/limits: записанные ответы", () => {
     }
   });
 
-  it("Deepgram: проекты только буквы/цифры/дефис, пустой список — ошибка", () => {
+  it("Deepgram: проекты только буквы/цифры/дефис, пустой список и сверх предела — ошибка", () => {
     expect(parseDeepgramProjects(RECORDED_DEEPGRAM_PROJECTS)).toEqual([
       "project-1",
       "project-2",
     ]);
+    expect(
+      parseDeepgramProjects({
+        projects: Array.from({ length: MAX_DEEPGRAM_PROJECTS }, (_, index) => ({
+          project_id: `project-${index + 1}`,
+        })),
+      }),
+    ).toHaveLength(MAX_DEEPGRAM_PROJECTS);
     for (const bad of [
       {},
       { projects: [] },
+      {
+        projects: Array.from({ length: MAX_DEEPGRAM_PROJECTS + 1 }, (_, index) => ({
+          project_id: `project-${index + 1}`,
+        })),
+      },
       { projects: [{ project_id: "../other" }] },
       { projects: [{ project_id: "a/b" }] },
       { projects: [{ project_id: "a?b" }] },

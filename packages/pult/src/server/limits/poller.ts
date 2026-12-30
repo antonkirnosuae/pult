@@ -367,22 +367,25 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       }
       case "deepgram": {
         const headers = { accept: "application/json", authorization: `Token ${key}` };
+        // Общий срок на весь ключ, а не отдельный таймер на каждый проект:
+        // проектов может быть много, и один ключ не должен занимать опрос
+        // дольше общего бюджета.
+        const deadline = Date.now() + timeoutMs;
+        const fetchDeepgram = (url: string) => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            return Promise.reject(new PollFailure("unreachable", "таймаут"));
+          }
+          return fetchJson(fetchImpl, url, headers, remaining);
+        };
         const projects = parseDeepgramProjects(
-          await fetchJson(
-            fetchImpl,
-            `${SERVICES.deepgram.baseUrl}/v1/projects`,
-            headers,
-            timeoutMs,
-          ),
+          await fetchDeepgram(`${SERVICES.deepgram.baseUrl}/v1/projects`),
         );
         let amount = 0;
         for (const projectId of projects) {
           const balance = parseDeepgramBalances(
-            await fetchJson(
-              fetchImpl,
+            await fetchDeepgram(
               `${SERVICES.deepgram.baseUrl}/v1/projects/${projectId}/balances`,
-              headers,
-              timeoutMs,
             ),
           );
           amount += balance.amount;
@@ -453,7 +456,9 @@ export function createLimitsPoller(options: LimitsPollerOptions): LimitsPoller {
       // Личное подключение главнее ключа владельца: ресурс с собственным
       // ключом обновляет опрос подключения, а ключ окружения его не трогает.
       const connected = new Set(
-        listConnections(db).map((connection) => connection.resourceId),
+        listConnections(db)
+          .filter((connection) => isServiceEnabled(connection.service))
+          .map((connection) => connection.resourceId),
       );
       const resources = listResources(db).filter(
         (resource) => isTimewebBalanceResource(resource) && !connected.has(resource.id),

@@ -4,10 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import { resourceSchema } from "../contract/index.js";
+import {
+  connectionServiceEnabled,
+  connectionServiceSchema,
+  resourceSchema,
+  type ConnectionService,
+} from "../contract/index.js";
 import { buildApp, openDb, type PultConfig } from "./app.js";
 import { hashSessionKey } from "./auth.js";
-import { readConnectionKey, recordConnectionPoll } from "./connections.repo.js";
+import {
+  readConnectionKey,
+  recordConnectionPoll,
+  saveConnection,
+} from "./connections.repo.js";
 import {
   bootstrapOwnerSpace,
   createPerson,
@@ -33,6 +42,19 @@ afterEach(async () => {
 /** Выдуманные значения, свои на каждый запуск: настоящих ключей в тестах нет. */
 const randomKey = (): string => `test-${randomBytes(24).toString("hex")}`;
 const randomMasterKey = (): string => randomBytes(32).toString("base64");
+
+async function withServiceDisabled<T>(
+  service: ConnectionService,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = connectionServiceEnabled[service];
+  connectionServiceEnabled[service] = false;
+  try {
+    return await fn();
+  } finally {
+    connectionServiceEnabled[service] = previous;
+  }
+}
 
 function balance(id: string, kind: "balance" | "server" = "balance") {
   return resourceSchema.parse({
@@ -516,24 +538,72 @@ describe("server/connections: хранилище ключей сервисов",
     expect((await t.call(OWNER, "GET", "/api/connections")).json().connections).toEqual([]);
   });
 
-  it("выключенный сервис нельзя подключить через API и он не появляется в списке", async () => {
-    const t = await setup();
-    const key = randomKey();
-    for (const method of ["PUT", "DELETE"] as const) {
-      const response = await t.call(
-        OWNER,
-        method,
-        "/api/connections/deepgram",
-        method === "PUT" ? { resourceId: "owner-balance", key } : undefined,
-      );
-      expect(response.statusCode).toBe(404);
-      expect(response.body).not.toContain(key);
-    }
-    expect((await t.call(OWNER, "GET", "/api/connections")).json()).toEqual({
-      available: true,
-      connections: [],
+  it("выключенный сервис с сохранённым подключением: PUT нельзя, GET его не отдаёт, DELETE и ручной баланс работают", async () => {
+    await withServiceDisabled("deepgram", async () => {
+      const t = await setup();
+      const key = randomKey();
+      const enabledKey = randomKey();
+      const savedDisabledKey = randomKey();
+      // Непустая база: включённое подключение OpenRouter и сохранённая запись
+      // выключенного Deepgram на другом балансе.
+      expect(
+        (
+          await t.call(OWNER, "PUT", "/api/connections/openrouter", {
+            resourceId: "owner-balance",
+            key: enabledKey,
+          })
+        ).statusCode,
+      ).toBe(200);
+      saveConnection(t.ownerDb, {
+        secretsKey: t.box!,
+        spaceId: t.ownerSpaceId,
+        service: "deepgram",
+        resourceId: "owner-second",
+        key: savedDisabledKey,
+        now: NOW,
+      });
+
+      for (const service of connectionServiceSchema.options) {
+        await withServiceDisabled(service, async () => {
+          const put = await t.call(OWNER, "PUT", `/api/connections/${service}`, {
+            resourceId: "owner-second",
+            key,
+          });
+          expect(put.statusCode).toBe(404);
+          expect(put.body).not.toContain(key);
+        });
+      }
+
+      const list = await t.call(OWNER, "GET", "/api/connections");
+      expect(list.statusCode).toBe(200);
+      expect(list.json().connections).toEqual([
+        expect.objectContaining({ service: "openrouter", resourceId: "owner-balance" }),
+      ]);
+      expect(list.json().connections).toHaveLength(1);
+
+      // Выключенное подключение не блокирует ручной ввод остатка и валюты.
+      const patch = await t.call(OWNER, "PATCH", "/api/resources/owner-second", {
+        currency: "USD",
+        balance: {
+          amount: 77,
+          dailySpend: 4,
+          recordedAt: NOW.toISOString(),
+          source: "manual",
+        },
+      });
+      expect(patch.statusCode).toBe(200);
+      expect(patch.json()).toMatchObject({
+        currency: "USD",
+        balance: { amount: 77, dailySpend: 4, source: "manual" },
+      });
+
+      // Известный выключенный сервис удаляется по DELETE, как и раньше.
+      expect((await t.call(OWNER, "DELETE", "/api/connections/deepgram")).statusCode).toBe(204);
+      expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepgram")).toBeNull();
+      expect((await t.call(OWNER, "DELETE", "/api/connections/deepgram")).statusCode).toBe(404);
+      expect((await t.call(OWNER, "DELETE", "/api/connections/unknown")).statusCode).toBe(404);
+      expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "openrouter")).toBe(enabledKey);
     });
-    expect(readConnectionKey(t.ownerDb, t.box!, t.ownerSpaceId, "deepgram")).toBeNull();
   });
 
   it("ключ не попадает в журнал и в ответ при сбое записи", async () => {
